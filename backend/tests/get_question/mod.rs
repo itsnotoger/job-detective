@@ -1,40 +1,3 @@
-//! Plan 0109 inc 3 — the scoped `get_question` getter (D3) and the
-//! question-ID stamp into the recorded answer's tool_result (D4), driven
-//! end-to-end through the PUBLIC API (the mock seams `[MOCK_ASK_CALIBRATION: 2]`
-//! and `[MOCK_GET_QUESTION: <uuid>]` make the mock emit the PRODUCTION tools —
-//! test-only markers, no DSL hack: every run is driven by the same chat /
-//! continue endpoints a frontend user would call).
-//!
-//! Pins:
-//! - **D4 stamping**: a recorded `ask_calibration` answer's persisted R
-//!   tool_result content ends with the exact stamp line
-//!   `(question_id: <row id>)` on a NEW LINE after the verbatim answer — for
-//!   EVERY recorded answer (choice, free-form, the `[skipped]` signal); the
-//!   stamped id IS the recorded row's id; the `calibration_questions.answer`
-//!   column stays VERBATIM (the stamp never enters the library — invariants
-//!   (a) and (b): wire = DB, library = verbatim);
-//! - **D3 lookup**: the model calls `get_question` with the stamped id (a
-//!   FRESH conversation — the lookup is a legitimate standalone flow) and
-//!   receives the answer + metadata as JSON `{id, answer, created_at,
-//!   background_included, created_by}` (plan 0118 Inc 2; created_by plan 0127 Inc 1 —
-//!   the question text is NOT repeated; the model already has it from
-//!   `query_questions`);
-//! - **latest state**: after `PATCH /calibration/questions/{id}` edits the
-//!   answer, the same call returns the EDITED answer (the getter is the
-//!   latest-state surface, D3);
-//! - **unknown id**: a clear 404-shaped error surfaced to the model as a
-//!   failed tool_result (`is_error: true`) with no fallback and no text-match
-//!   fallback;
-//! - **no orphan data**: every test deletes its library row(s) (public
-//!   DELETE) and conversation(s) before finishing.
-//!
-//! Concurrency hygiene: the library is GLOBAL (plan 0048 D1) and the suite
-//! runs in parallel against one DB. The stamp tests use the depth-2 mock
-//! question (`MOCK_QUESTION_1_OF_2`), which no other module ever produces —
-//! so locating a row by its stamped id (read from the test's OWN R node) is
-//! unambiguous, and no other test's (question, answer) locator can match a
-//! row this module records. Each test cleans up after itself.
-
 use reqwest::{Client, StatusCode};
 use serde_json::json;
 use sqlx::sqlite::SqlitePool;
@@ -45,16 +8,8 @@ use crate::testkit::{
     record_answer, seed_conversation, BranchCtx, Tree,
 };
 
-/// The mock's deterministic question for a depth-2 `[MOCK_ASK_CALIBRATION: 2]`
-/// run's FIRST pause (only ever produced by this module's runs — distinct from
-/// the depth-1 `MOCK_QUESTION` used by `run_continuation::ask_calibration`, so
-/// the two modules never share a (question, answer) pair).
 const MOCK_QUESTION_1_OF_2: &str = "mock calibration question (pause 1/2 of the run)";
 
-// ── Local helpers ────────────────────────────────────────────────────────
-
-/// The content blocks of a node (regrouped from `content_blocks`): a JSON
-/// array of block objects — the wire form the legacy `content` column carried.
 async fn get_node_blocks(pool: &SqlitePool, node_id: &str) -> serde_json::Value {
     let rows = sqlx::query!(
         "SELECT content_type, payload, meta, is_error FROM content_blocks WHERE message_id = ? ORDER BY position",
@@ -96,8 +51,6 @@ async fn get_node_blocks(pool: &SqlitePool, node_id: &str) -> serde_json::Value 
     serde_json::Value::Array(blocks)
 }
 
-/// The recorded row's (question, answer), fetched by id (unambiguous — the id
-/// is unique per row; no (question, answer) matching needed).
 async fn row_by_id(pool: &SqlitePool, row_id: &str) -> (String, String) {
     let question: String = sqlx::query_scalar!("SELECT question FROM calibration_questions WHERE id = ?", row_id)
         .fetch_one(pool)
@@ -110,11 +63,6 @@ async fn row_by_id(pool: &SqlitePool, row_id: &str) -> (String, String) {
     (question, answer)
 }
 
-/// Drive a FRESH conversation with `[MOCK_GET_QUESTION: <q_id>]` (tools:
-/// `get_question`) to its terminal A and return `(r_blocks, reply, guard)` —
-/// the R node's blocks, the terminal reply (which echoes the tool result
-/// verbatim: the row JSON on success, the raw error
-/// text on the unknown-id failure — the 0069 Err transport).
 async fn run_get_question(
     client: &Client,
     base_url: &str,
@@ -143,14 +91,6 @@ async fn run_get_question(
     (r_blocks, reply, guard)
 }
 
-// ── 1-3. D4 stamping: choice / free-form / [skipped] ─────────────────────
-
-/// 1. A recorded CHOICE answer's persisted R tool_result content is EXACTLY
-///    the answer plus the stamp line on a new line —
-///    `Choice A\n(question_id: <row id>)` — and the stamped id IS the
-///    recorded row's id. The library's `answer` column stays VERBATIM (the
-///    choice label, no stamp): invariant (a) — the stamp never enters the
-///    library.
 #[tokio::test]
 async fn stamped_r_choice_answer() {
     let client = Client::new();
@@ -174,9 +114,6 @@ async fn stamped_r_choice_answer() {
     delete_row(&client, &base_url, &row_id).await;
 }
 
-/// 2. A recorded FREE-FORM answer is stamped the same way (the stamp applies
-///    to EVERY recorded answer, D4) — the R content is the free-form text plus
-///    the stamp line, and the library row stays verbatim.
 #[tokio::test]
 async fn stamped_r_free_form_answer() {
     let client = Client::new();
@@ -200,9 +137,6 @@ async fn stamped_r_free_form_answer() {
     delete_row(&client, &base_url, &row_id).await;
 }
 
-/// 3. The SKIP signal `[skipped]` is stamped like any other recorded answer
-///    (D4: the stamp is present for EVERY recorded answer, INCLUDING the skip)
-///    — the row stores the skip signal verbatim, and the R carries the stamp.
 #[tokio::test]
 async fn stamped_r_skipped_answer() {
     let client = Client::new();
@@ -226,18 +160,6 @@ async fn stamped_r_skipped_answer() {
     delete_row(&client, &base_url, &row_id).await;
 }
 
-// ── 4-6. D3 get_question: answer + metadata / latest state / unknown id ──
-
-/// 4. The model calls `get_question` with the stamped id (a FRESH
-///    conversation — the lookup is a standalone flow over the GLOBAL library)
-///    and receives the ANSWER + METADATA as JSON
-///    `{id, answer, created_at, background_included, created_by}` (plan 0118 Inc 2;
-///    created_by plan 0127 Inc 1): the id matches, the answer is the
-///    ORIGINAL verbatim answer, `created_at` a non-empty string, `background_included`
-///    is `false` (a freshly recorded row), `created_by` is the recording
-///    run's model id (`mock-chat-v1` — stamped server-side by the
-///    record-on-answer), and the question key is ABSENT. The tool succeeds
-///    (`is_error: false`) and the terminal A echoes the JSON.
 #[tokio::test]
 async fn get_question_returns_the_answer_and_metadata() {
     let client = Client::new();
@@ -285,10 +207,6 @@ async fn get_question_returns_the_answer_and_metadata() {
     delete_row(&client, &base_url, &row_id).await;
 }
 
-/// 5. Latest state (D3): after `PATCH /calibration/questions/{id}` edits the
-///    answer, the SAME `get_question` call returns the EDITED answer — the
-///    getter is the latest-state surface, not a snapshot of the recorded
-///    moment.
 #[tokio::test]
 async fn get_question_returns_latest_state_after_edit() {
     let client = Client::new();
@@ -319,11 +237,6 @@ async fn get_question_returns_latest_state_after_edit() {
     delete_row(&client, &base_url, &row_id).await;
 }
 
-/// 6. Unknown id: a `get_question` call with an id no row has returns a clear
-///    404-shaped error surfaced to the model as a FAILED tool_result
-///    (`is_error: true`, the content names the id) — no fallback, no
-///    text-match fallback. The terminal A echoes the error text (the 0069 Err
-///    transport), so the model sees exactly what failed.
 #[tokio::test]
 async fn get_question_unknown_id_surfaces_error() {
     let client = Client::new();
@@ -346,7 +259,4 @@ async fn get_question_unknown_id_surfaces_error() {
         reply.contains(&format!("no calibration question with id {UNKNOWN}")),
         "the error is surfaced to the model (no fallback): {reply}"
     );
-
-    // No row was created by the failed lookup — only the conversation is
-    // cleaned up.
 }
