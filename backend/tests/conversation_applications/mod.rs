@@ -1,55 +1,8 @@
-//! Conversation ↔ application membership (plan 0045): the backend half of
-//! the plan, pinned against the public API. Membership is no longer
-//! established at conversation birth — it is written by the application
-//! tools themselves:
-//! - §B — the three auto-link arms (`create_application`,
-//!   `update_application`, `get_application` with `take_ownership`);
-//! - §C — `query_applications` in `linked_only` mode restricts its result
-//!   set to the conversation's members;
-//! - §D — a fork's links are DERIVED FROM THE CLONED PATH (the apps whose
-//!   write markers the clone carries), not copied from the whole
-//!   conversation;
-//! - §E — link-at-birth is gone: `POST /` no longer accepts an
-//!   `application_id` (the field is dead — ignored, never linked).
-//!
-//! - **`create_application` links the conversation** (test 1): a
-//!   mock-gated turn that calls `create_application` leaves exactly the
-//!   created app in the conversation's linked set.
-//! - **`update_application` links the conversation** (test 2): a plain
-//!   `get_application` followed by `update_application` on an existing app
-//!   links it, and the run's tool_use sequence proves the update arm ran.
-//! - **`take_ownership` links and writes without a refetch** (test 3): the
-//!   take's `write` marker satisfies the staleness guard, so the follow-up
-//!   `update_application` passes with NO second `get`.
-//! - **`linked_only` returns exactly the linked apps** (test 4): with 2 of
-//!   3 apps linked, the mock-driven `linked_only` query returns exactly the
-//!   linked two — the unlinked app is absent.
-//! - **a fork links the apps the cloned path touched** (test 5): two
-//!   sibling branch runs each create a different app (sibling runs never
-//!   see each other's tool results); forking while viewing one run links
-//!   exactly that run's app — the sibling's app is not copied.
-//! - **a soft unlink is reversed by the next touch** (test 6): `DELETE
-//!   /conversations/:id/applications/:app` empties the linked set (and
-//!   destroys nothing); the next `take_ownership` turn re-links the same
-//!   app.
-//! - **link-at-birth is gone** (test 7): `POST /` with an `application_id`
-//!   field in the body still succeeds — the field is dead, not rejected —
-//!   and creates no link.
+//! Pins the application tools' conversation-linking behavior against the public API.
 //!
 //! Tests 4, 6, and 7 interleave raw `POST /` chat turns with the public
-//! link/unlink endpoints: `TreeSpec` is a declarative turn spec with no
-//! mid-grow HTTP seam (the links must exist BEFORE the query turn, and the
-//! unlink before the retake turn), and a raw chat POST is exactly what a
-//! frontend user sends — the same body the testkit itself builds
-//! (`conversation_id`, `message`, `model_id`, `parent_id`, dense `tools`
-//! and `branch_viewed_child_variant`).
-//!
-//! Every test leaves no rows behind: conversations are grown via [`Forest`]
-//! (RAII cleanup, forks included), test 7's raw-`POST /` conversation is
-//! deleted through the testkit DB seam (the public API has no
-//! conversation-delete endpoint), and applications created through the
-//! public endpoint are deleted by the tests' own `DELETE /applications/:id`
-//! (which cascades the link rows).
+//! link/unlink endpoints: `TreeSpec` has no mid-grow HTTP seam, so those
+//! turns are raw HTTP (the body a frontend user sends).
 
 use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
@@ -59,9 +12,6 @@ use crate::testkit::{
     linked_app_ids, mock, post_json_status, seed_app, AppSeed, BranchOp, Forest, ForestGrow, TreeSpec,
 };
 
-/// GET a URL and parse the body; returns `(status, parsed)`. A non-JSON body
-/// is wrapped in a diagnostic object (never a parse panic) so a caller
-/// asserting on `status` sees the real reason.
 async fn get_parsed(client: &Client, url: &str) -> (StatusCode, Value) {
     let (status, text) = get_json_status(client, url).await;
     let value: Value = serde_json::from_str(&text)
@@ -69,19 +19,16 @@ async fn get_parsed(client: &Client, url: &str) -> (StatusCode, Value) {
     (status, value)
 }
 
-/// `GET /conversations/:id` → the parsed conversation (asserts 200).
 async fn conversation_value(client: &Client, base_url: &str, conv_id: &str) -> Value {
     let (status, val) = get_parsed(client, &format!("{base_url}/conversations/{conv_id}")).await;
     asserts::status(status, StatusCode::OK);
     val
 }
 
-/// The conversation's message array (the GET's decoded block-array rows).
 fn messages_of(conv: &Value) -> &Vec<Value> {
     conv.get("messages").and_then(Value::as_array).expect("the conversation carries a messages array")
 }
 
-/// The root user node id (the one message with `parent_message_id` null).
 fn root_user_id(conv: &Value) -> String {
     messages_of(conv)
         .iter()
@@ -93,9 +40,6 @@ fn root_user_id(conv: &Value) -> String {
         .to_string()
 }
 
-/// The leaf message id — the one message no other message parents to.
-/// Order-independent on purpose: `created_at` has second granularity, so the
-/// array's last row is not a reliable leaf.
 fn leaf_message_id(conv: &Value) -> String {
     let messages = messages_of(conv);
     let referenced: std::collections::HashSet<&str> =
@@ -111,8 +55,6 @@ fn leaf_message_id(conv: &Value) -> String {
     leaves[0].get("id").and_then(Value::as_str).expect("the leaf carries an id").to_string()
 }
 
-/// The text of the first `text` block in the message (the final assistant
-/// reply carries exactly one).
 fn text_of_message(message: &Value) -> String {
     message
         .get("content")
@@ -127,8 +69,6 @@ fn text_of_message(message: &Value) -> String {
         .to_string()
 }
 
-/// The names of every `tool_use` block in the conversation, in message order
-/// (the run's tool sequence).
 fn tool_use_names(conv: &Value) -> Vec<String> {
     messages_of(conv)
         .iter()
@@ -138,11 +78,6 @@ fn tool_use_names(conv: &Value) -> Vec<String> {
         .collect()
 }
 
-/// The application id whose WRITE staleness marker heads a `tool_result`
-/// block in the message's decoded content (the write arms — create,
-/// take_ownership get, update — stamp `@@jd-app {id} write observed:{rev}`
-/// as the result's first line); `None` when the message carries no such
-/// marker.
 fn write_marker_app_id_in_message(message: &Value) -> Option<String> {
     let blocks = message.get("content")?.as_array()?;
     for block in blocks {
@@ -164,15 +99,10 @@ fn write_marker_app_id_in_message(message: &Value) -> Option<String> {
     None
 }
 
-/// Every application id whose write marker heads a tool_result in the
-/// conversation, in message order.
 fn write_marker_app_ids(conv: &Value) -> Vec<String> {
     messages_of(conv).iter().filter_map(write_marker_app_id_in_message).collect()
 }
 
-/// §B arm 1: `create_application` auto-links the conversation to the app it
-/// created — the linked set holds exactly the app whose write marker the
-/// run's tool_result carries.
 #[tokio::test]
 async fn create_application_tool_links_the_conversation() {
     let client = Client::new();
@@ -207,14 +137,9 @@ async fn create_application_tool_links_the_conversation() {
     );
 
     forest.delete_app(&app_id).await;
-    let _ = forest; // alive until here for RAII cleanup.
+    let _ = forest;
 }
 
-/// §B arm 3: `update_application` auto-links the conversation to the app it
-/// wrote. The mock drives a plain `get` (read marker) then an `update`; the
-/// linked set holds exactly the touched app, and the tool_use sequence
-/// proves the update arm actually executed (the staleness guard passed on
-/// the read marker).
 #[tokio::test]
 async fn update_application_tool_links_the_conversation() {
     let client = Client::new();
@@ -252,11 +177,9 @@ async fn update_application_tool_links_the_conversation() {
     let _ = forest;
 }
 
-/// §B arm 2: `get_application` with `take_ownership` auto-links the
-/// conversation and stamps a `write` marker — which counts as observed by
-/// the staleness guard, so the follow-up `update_application` passes
-/// WITHOUT a re-fetch (the run's tool_use sequence is exactly
-/// get → update, no second get).
+/// `take_ownership` auto-links the conversation and stamps a `write` marker
+/// that the staleness guard counts as observed, so the follow-up
+/// `update_application` passes without a re-fetch (no second `get`).
 #[tokio::test]
 async fn take_ownership_links_and_writes_without_refetch() {
     let client = Client::new();
@@ -295,21 +218,12 @@ async fn take_ownership_links_and_writes_without_refetch() {
     let _ = forest;
 }
 
-/// §C: `query_applications` in `linked_only` mode restricts the result set
-/// to the conversation's members. With 2 of 3 apps linked, the mock-driven
-/// query returns exactly the linked two — the unlinked app is absent.
-///
-/// The links are established with the public link endpoint BETWEEN the root
-/// turn and the query turn, and the query turn is a raw `POST /` — see the
-/// module doc for why the spec DSL can't interleave them.
 #[tokio::test]
 async fn query_linked_only_returns_exactly_the_linked_apps() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    // A root-only conversation: no tools offered, so the mock gate is inert
-    // (plain echo) — the query turn comes from the raw POST below.
     let mut forest = Forest::fresh()
         .await
         .grow(
@@ -324,7 +238,6 @@ async fn query_linked_only_returns_exactly_the_linked_apps() {
     let linked_two = seed_app(&client, &base_url, AppSeed::new("Linked Two")).await;
     let unlinked = seed_app(&client, &base_url, AppSeed::new("Unlinked")).await;
 
-    // Link exactly two of the three (the public endpoint a frontend uses).
     for app_id in [&linked_one, &linked_two] {
         let (status, _) =
             post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/applications/{app_id}"), &json!({}))
@@ -332,8 +245,6 @@ async fn query_linked_only_returns_exactly_the_linked_apps() {
         asserts::status(status, StatusCode::OK);
     }
 
-    // The query turn: a raw `POST /` on the root path with the query tool
-    // enabled — the body shape the testkit itself sends.
     let conv = conversation_value(&client, &base_url, &conv_id).await;
     let user_id = root_user_id(&conv);
     let parent_id = leaf_message_id(&conv);
@@ -354,8 +265,6 @@ async fn query_linked_only_returns_exactly_the_linked_apps() {
     .await;
     asserts::status(status, StatusCode::OK);
 
-    // The mock's terminal text echoes the tool result verbatim after the
-    // prefix: marker lines, then the compact result object.
     let conv2 = conversation_value(&client, &base_url, &conv_id).await;
     let leaf_id = leaf_message_id(&conv2);
     let leaf = messages_of(&conv2)
@@ -399,12 +308,6 @@ async fn query_linked_only_returns_exactly_the_linked_apps() {
     let _ = forest;
 }
 
-/// §D: a fork's membership is DERIVED FROM THE CLONED PATH — the apps whose
-/// write markers the clone carries, not the conversation's whole
-/// membership. Two sibling branch runs each create a different app (sibling
-/// runs never see each other's tool results, so each run creates its own);
-/// forking while viewing the first run links exactly that run's app — the
-/// sibling run's app stays out of the fork.
 #[tokio::test]
 async fn fork_links_derived_from_the_cloned_path() {
     let client = Client::new();
@@ -416,30 +319,19 @@ async fn fork_links_derived_from_the_cloned_path() {
         .grow(
             TreeSpec::new("Fork Links Derived From The Cloned Path")
                 .root_user(mock::app_create())
-                // No root tools: the gate is inert on the root run (plain
-                // echo); the two branch runs are the ones that create apps.
                 .root_assy(format!("mock llm response for user message: {}", mock::app_create()))
-                // Run 2: the left branch from the root run — creates app A.
                 .branch(BranchOp { target: "$root_assistant", assy: "", tools: vec!["create_application".to_string()] })
                 // Back to the root run: the branch response views the NEW
                 // run, and the switch target must be a direct child of the
                 // branch point (the new run's head) on the viewed path.
                 .switch_sibling("$root_assistant_branch_0_tool_use_1", 1)
-                // Run 3: the right branch from the same root run — creates
-                // app B (a distinct app: run 3's input carries no
-                // ToolResult, so the gate creates again).
                 .branch(BranchOp { target: "$root_assistant", assy: "", tools: vec!["create_application".to_string()] })
-                // Back to run 2: the fork point must be viewed.
                 .switch_sibling("$root_assistant_branch_1_tool_use_1", 2)
-                // Fork while viewing run 2: the clone carries only app A's
-                // write marker.
                 .fork("$root_assistant_branch_0", "Forked"),
         )
         .await;
     let conv_id = forest.first_conv_id();
 
-    // Resolve the two branch runs' tool_result nodes (the write-marker
-    // carriers) through the testkit's label index.
     let labels =
         forest.branches.get(&conv_id).expect("the grown conversation has a branch context").label_to_id.clone();
     let left_result_id =
@@ -459,7 +351,6 @@ async fn fork_links_derived_from_the_cloned_path() {
         "sibling runs never see each other's tool results, so each creates a distinct app; both gave: {left_app}"
     );
 
-    // The parent conversation links BOTH apps (both runs executed in it).
     let mut actual_parent = forest.linked_apps("Fork Links Derived From The Cloned Path").await;
     let mut expected_parent = vec![left_app.clone(), right_app.clone()];
     actual_parent.sort();
@@ -469,7 +360,6 @@ async fn fork_links_derived_from_the_cloned_path() {
         "the parent conversation links both branch runs' apps; linked: {actual_parent:?}"
     );
 
-    // The fork links EXACTLY the cloned path's app — not the sibling's.
     let linked_fork = forest.linked_apps("Forked").await;
     assert_eq!(
         linked_fork,
@@ -479,12 +369,9 @@ async fn fork_links_derived_from_the_cloned_path() {
 
     forest.delete_app(&left_app).await;
     forest.delete_app(&right_app).await;
-    let _ = forest; // alive until here for RAII cleanup (fork included).
+    let _ = forest;
 }
 
-/// §B + soft unlink: a `DELETE` of the link row is a soft unlink — it
-/// empties the linked set and destroys nothing. The next touch (a
-/// `take_ownership` get) re-links the same app.
 #[tokio::test]
 async fn soft_unlink_then_retake_relinks() {
     let client = Client::new();
@@ -504,7 +391,6 @@ async fn soft_unlink_then_retake_relinks() {
         .await;
     let conv_id = forest.first_conv_id();
 
-    // The take_ownership turn linked the app.
     let linked = forest.linked_apps("Soft Unlink Then Retake Relinks").await;
     assert_eq!(
         linked,
@@ -512,7 +398,6 @@ async fn soft_unlink_then_retake_relinks() {
         "the take_ownership arm must link the claimed app; linked: {linked:?}, app: {app_id}"
     );
 
-    // Soft-unlink it.
     let (status, _) =
         delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/applications/{app_id}"), &json!({}))
             .await;
@@ -521,8 +406,6 @@ async fn soft_unlink_then_retake_relinks() {
     let linked = forest.linked_apps("Soft Unlink Then Retake Relinks").await;
     assert!(linked.is_empty(), "the unlink must empty the linked set; still linked: {linked:?}");
 
-    // Re-touch: a raw `POST /` on the root path (the RETAKE gate takes
-    // ownership again on every turn start).
     let conv = conversation_value(&client, &base_url, &conv_id).await;
     let user_id = root_user_id(&conv);
     let parent_id = leaf_message_id(&conv);
@@ -543,7 +426,6 @@ async fn soft_unlink_then_retake_relinks() {
     .await;
     asserts::status(status, StatusCode::OK);
 
-    // The take re-linked the same app.
     let linked = forest.linked_apps("Soft Unlink Then Retake Relinks").await;
     assert_eq!(linked, vec![app_id.clone()], "the retake must re-link the same app; linked: {linked:?}, app: {app_id}");
 
@@ -551,9 +433,6 @@ async fn soft_unlink_then_retake_relinks() {
     let _ = forest;
 }
 
-/// §E: link-at-birth is gone. `POST /` with an `application_id` field in
-/// the body still succeeds (the field is dead — accepted and ignored, not
-/// rejected), and the new conversation's linked set is EMPTY.
 #[tokio::test]
 async fn link_at_birth_field_is_dead() {
     let client = Client::new();
@@ -562,8 +441,6 @@ async fn link_at_birth_field_is_dead() {
 
     let app_id = seed_app(&client, &base_url, AppSeed::new("Birth Co")).await;
 
-    // A raw `POST /` (conversation-creating chat) with the dead field
-    // present in the body.
     let (status, text) = post_json_status(
         &client,
         &format!("{base_url}/"),
@@ -576,23 +453,18 @@ async fn link_at_birth_field_is_dead() {
     )
     .await;
     asserts::status(status, StatusCode::OK);
-    // The run response is an NDJSON stream; the final (type-less) line is the
-    // full ChatResponse, verbatim.
     let final_line =
         text.lines().rfind(|line| !line.trim().is_empty()).expect("the NDJSON run response has a final line");
     let created: Value = serde_json::from_str(final_line)
         .unwrap_or_else(|_| panic!("the final NDJSON line is the full ChatResponse JSON; line: {final_line}"));
     let conv_id = created["conversation_id"].as_str().expect("chat response carries the conversation id").to_string();
 
-    // No link was created at birth.
     let linked = linked_app_ids(&client, &base_url, &conv_id).await;
     assert!(
         linked.is_empty(),
         "link-at-birth must be gone — no link may be created from the dead field; linked: {linked:?}, app: {app_id}"
     );
 
-    // Cleanup: delete the app, then the raw conversation (the public API
-    // has no conversation-delete endpoint — the testkit DB seam does).
     delete_app(&client, &base_url, &app_id).await;
     let pool = get_db_pool().await;
     sqlx::query!("DELETE FROM conversation_messages WHERE conversation_id = ?", &conv_id)
