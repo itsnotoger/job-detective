@@ -1,34 +1,8 @@
-//! `/query` endpoint: pins the hardened contract (plan 0025) —
-//!
-//! - the **relaxed guard** checks statement shape + table scope and nothing
-//!   else: `WITH`-started CTEs pass (test 2), string literals containing
-//!   formerly-blocked words or `--` pass (tests 3-4), while non-SELECT/WITH
-//!   starts (test 5), out-of-scope tables (test 7), and embedded `;`
-//!   (test 8) still 400 with the canonical guard strings;
-//! - **write prevention is engine-enforced**: a data-modifying CTE
-//!   (`WITH d AS (DELETE …)`) passes the guard and is rejected by the
-//!   read-only pool at execution (test 6 — non-2xx, code not pinned);
-//! - the **1000-row cap**: over-cap results return exactly 1000 rows with
-//!   `truncated: true` (test 9);
-//! - the **row value shapes**: the `row_to_json_value` type ladder —
-//!   INTEGER decodes as i64 in full range (above i32::MAX and below
-//!   i32::MIN), SQL NULL stays JSON null (not `0`), REAL stays f64, TEXT
-//!   stays string (test 10).
-//!
-//! Success shape pinned throughout: `{"data": [...], "truncated": bool}` —
-//! `data` is an array of row objects, `truncated` always present.
-//!
-//! Twelve plain `#[tokio::test]`s against a running backend (mock provider).
-//! The two seeding tests (9, 10) carry fresh-UUID `company` markers and
-//! delete their seed rows on the way out, so the run leaves no application
-//! rows behind.
-
 use reqwest::{Client, StatusCode};
 use serde_json::json;
 
 use crate::testkit::{asserts, check_backend, get_backend_url, get_db_pool, post_json_status};
 
-/// POST /query with the given SQL; returns (status, parsed body).
 async fn send_query(client: &Client, base_url: &str, query: &str) -> (StatusCode, serde_json::Value) {
     let (status, body) = post_json_status(client, &format!("{base_url}/query"), &json!({ "query": query })).await;
     let value: serde_json::Value =
@@ -36,10 +10,6 @@ async fn send_query(client: &Client, base_url: &str, query: &str) -> (StatusCode
     (status, value)
 }
 
-/// Assert the guard rejected with 400 and the body carries the EXACT
-/// canonical error pair — `error` = the guard message (never a weakened
-/// fragment), `details` = the `AppError::ValidationError` format
-/// (`"Validation error: <msg>"`).
 fn assert_guard_400(status: StatusCode, value: &serde_json::Value, expected_error: &str) {
     asserts::status(status, StatusCode::BAD_REQUEST);
     let expected_details = format!("Validation error: {expected_error}");
@@ -47,8 +17,6 @@ fn assert_guard_400(status: StatusCode, value: &serde_json::Value, expected_erro
     asserts::field(value, "/details", &json!(expected_details));
 }
 
-/// 1. Simple SELECT: the baseline success path. 200 with a 1-row `data`
-///    array (the `COUNT(*) AS x` row object) and `truncated: false`.
 #[tokio::test]
 async fn query_simple_select() {
     let client = Client::new();
@@ -64,9 +32,6 @@ async fn query_simple_select() {
     asserts::field(&value, "/truncated", &json!(false));
 }
 
-/// 2. CTE allowed: `WITH`-started statements pass the relaxed guard
-///    (RED before the keyword blocklist was deleted — the guard now checks
-///    shape + scope only). 200 with the success shape.
 #[tokio::test]
 async fn query_cte_allowed() {
     let client = Client::new();
@@ -81,9 +46,6 @@ async fn query_cte_allowed() {
     asserts::field(&value, "/truncated", &json!(false));
 }
 
-/// 3. Literal containing a formerly-blocked word: `'update'` inside a
-///    string literal must not false-positive (the `contains()` blocklist is
-///    gone — write prevention lives in the engine). 200.
 #[tokio::test]
 async fn query_literal_blocked_word() {
     let client = Client::new();
@@ -97,8 +59,6 @@ async fn query_literal_blocked_word() {
     assert!(value["data"].is_array(), "success shape carries a data array: {value}");
 }
 
-/// 4. Literal containing `--`: the comment ban is gone; `'--'` inside a
-///    string literal is ordinary data (the `reasons` column). 200.
 #[tokio::test]
 async fn query_literal_comment() {
     let client = Client::new();
@@ -111,8 +71,6 @@ async fn query_literal_comment() {
     assert!(value["data"].is_array(), "success shape carries a data array: {value}");
 }
 
-/// 5. Non-SELECT/WITH start: the statement-shape check stays. 400 with the
-///    canonical "Only SELECT statements" string.
 #[tokio::test]
 async fn query_rejects_update() {
     let client = Client::new();
@@ -129,10 +87,6 @@ async fn query_rejects_update() {
     assert_guard_400(status, &value, "Only SELECT statements are allowed for safety.");
 }
 
-/// 6. Data-modifying CTE: `WITH d AS (DELETE …)` passes the guard (shape +
-///    scope only — defense in depth) and is rejected by the READ-ONLY pool
-///    at execution. Pin the rejection only; the status code is the engine
-///    error path's, not a contract this test owns.
 #[tokio::test]
 async fn query_data_modifying_cte_rejected() {
     let client = Client::new();
@@ -148,11 +102,6 @@ async fn query_data_modifying_cte_rejected() {
     );
 }
 
-/// 7. Table scope: `sqlite_master` exists in the engine but is not one of
-///    the seven user tables — the guard rejects it BEFORE execution (the
-///    read-only pool would happily serve it), so this pins the scope check
-///    itself. 400 with the canonical "must target" string (all seven user
-///    tables named, plan 0109 D2; `content_blocks` added by plan 0087 inc 2).
 #[tokio::test]
 async fn query_rejects_disallowed_table() {
     let client = Client::new();
@@ -168,8 +117,6 @@ async fn query_rejects_disallowed_table() {
     );
 }
 
-/// 8. Multi-statement: any embedded `;` is rejected by the
-///    single-statement check. 400 with the canonical string.
 #[tokio::test]
 async fn query_rejects_multi_statement() {
     let client = Client::new();
@@ -182,11 +129,6 @@ async fn query_rejects_multi_statement() {
     assert_guard_400(status, &value, "Multiple statements are not allowed.");
 }
 
-/// 9. Row cap: seed 1001 rows directly via the testkit pool under a
-///    distinctive `company` marker (fresh UUID — no collision), then query
-///    for them: the response carries EXACTLY 1000 rows with `truncated:
-///    true`. The seeded rows are deleted on the way out (fresh-UUID marker,
-///    see the cleanup below) so the run leaves no application rows behind.
 #[tokio::test]
 async fn query_row_cap() {
     let client = Client::new();
@@ -211,22 +153,12 @@ async fn query_row_cap() {
     assert_eq!(data.len(), 1000, "exactly 1000 rows returned (the cap): got {} rows", data.len());
     asserts::field(&value, "/truncated", &json!(true));
 
-    // Stop the DB leak: delete this run's seeded rows. The fresh-UUID marker
-    // is unique to this run, so the delete is precise and cannot touch any
-    // other row. A failed cleanup surfaces rather than being swallowed.
     sqlx::query!("DELETE FROM applications WHERE company = ?", &marker)
         .execute(&pool)
         .await
         .expect("cleanup: failed to delete the rowcap seed rows");
 }
 
-/// 10. Row value shapes: the `row_to_json_value` type ladder (plan 0027
-///     Fix A) — INTEGER decodes as i64 in full range (above i32::MAX and
-///     below i32::MIN), SQL NULL stays JSON null (not `0`), REAL stays
-///     f64, TEXT stays string. One guard-passing query over a freshly
-///     seeded row (fresh-UUID `company` marker, deleted on the way out):
-///     the test owns its single row, so the exactly-one-row assertion
-///     holds whether or not the table is otherwise empty.
 #[tokio::test]
 async fn query_row_value_shapes() {
     let client = Client::new();
@@ -257,18 +189,12 @@ async fn query_row_value_shapes() {
     asserts::field(&value, "/data/0/half", &json!(1.5f64));
     asserts::field(&value, "/data/0/t", &json!("text"));
 
-    // Stop the DB leak: delete this run's seeded row. The fresh-UUID marker
-    // is unique to this run, so the delete is precise and cannot touch any
-    // other row. A failed cleanup surfaces rather than being swallowed.
     sqlx::query!("DELETE FROM applications WHERE company = ?", &marker)
         .execute(&pool)
         .await
         .expect("cleanup: failed to delete the rowshapes seed row");
 }
 
-/// 11. Whitelisted `calibration_questions` (plan 0109 D2): the calibration
-///     Q&A library is one of the seven user tables — a plain SELECT passes the
-///     guard and returns the success shape (rows may be legitimately empty).
 #[tokio::test]
 async fn query_calibration_questions_select() {
     let client = Client::new();
@@ -283,10 +209,6 @@ async fn query_calibration_questions_select() {
     asserts::field(&value, "/truncated", &json!(false));
 }
 
-/// 12. Whitelisted `user_background` (plan 0109 D2): the keyed background
-///     table is one of the seven user tables — a plain SELECT passes the guard
-///     and returns the success shape (the seeded `default` row may carry
-///     empty content).
 #[tokio::test]
 async fn query_user_background_select() {
     let client = Client::new();
