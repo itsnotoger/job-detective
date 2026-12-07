@@ -1,52 +1,3 @@
-//! Dynamic job links (plan 0044, backend): the `conversation_applications`
-//! m2m replaces the single `conversations.application_id` column. This module
-//! grows incrementally — Inc 3 adds the link/unlink/list endpoints; Inc 4
-//! adds the most-recently-active resolver.
-//!
-//! (Plan 0045 removed link-at-birth: `POST /` no longer accepts an
-//! `application_id` — the field is dead and ignored, and membership is
-//! established only by the application tools' auto-link and the explicit
-//! link endpoint. The former Inc 1 at-birth 404 contract is gone with it;
-//! the `conversation_applications` module's `link_at_birth_field_is_dead`
-//! test pins the new behavior.)
-//!
-//! **Inc 3 — the link / unlink / list endpoints:**
-//! - **link round-trips through both list endpoints** (test 2): a conversation
-//!   grown with no link is linked to an application created via the public
-//!   `POST /applications`; the conversation's jobs then shows the app's full
-//!   row (matching id) and the job's conversations shows the conversation
-//!   (matching id).
-//! - **unlink removes links but destroys nothing** (test 3): unlinking empties
-//!   both lists, yet the conversation still fetches 200 with its messages
-//!   intact (unlink ≠ destroy).
-//! - **unknown ids 404 and name the id** (test 4): link on an unknown
-//!   conversation, link on an unknown application, and each GET list on an
-//!   unknown id all 404, each body naming the offending id.
-//! - **a duplicate link is a 400 naming BOTH ids** (test 5) — never a 500 on
-//!   the unique constraint.
-//! - **unlinking a pair that is not linked is a loud 404 naming BOTH ids**
-//!   (test 6) — never a silent no-op.
-//!
-//! **Inc 4 — the most-recently-active resolver (D4):**
-//! - **the resolver ranks by newest last message, not newest creation**
-//!   (test 7): two linked conversations, the *older-created* one given the
-//!   *newer* last-message timestamp via the testkit's DB seam (the public API
-//!   can't set timestamps, and `CURRENT_TIMESTAMP` has second granularity) →
-//!   the resolver returns the newer-last-message one, not the newer-created
-//!   one.
-//! - **a zero-message conversation ranks by its `created_at`** (test 8): a
-//!   directly-seeded empty conversation (no public op produces one) with the
-//!   newest `created_at` among the job's links wins — the ranking falls back
-//!   to `conversations.created_at`.
-//! - **an unlinked job is a legitimate 200-null; an unknown job is a 404**
-//!   (test 9): `{"conversation_id": null}` for a known job with no links
-//!   (D3), and a 404 naming the id for an unknown job.
-//!
-//! Every test leaves no rows behind: conversations are grown via [`Forest`]
-//! (RAII cleanup), and applications created through the public endpoint are
-//! deleted by the test's own `DELETE /applications/:id` (which cascades the
-//! link row).
-
 use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
 
@@ -55,9 +6,6 @@ use crate::testkit::{
     post_json_status, seed_app, AppSeed, Forest, ForestGrow, TreeSpec,
 };
 
-/// GET a URL and parse the body; returns `(status, parsed)`. A non-JSON body is
-/// wrapped in a diagnostic object (never a parse panic) so a caller asserting
-/// on `status` sees the real reason.
 async fn get_parsed(client: &Client, url: &str) -> (StatusCode, Value) {
     let (status, text) = get_json_status(client, url).await;
     let value: Value = serde_json::from_str(&text)
@@ -65,24 +13,18 @@ async fn get_parsed(client: &Client, url: &str) -> (StatusCode, Value) {
     (status, value)
 }
 
-/// Link a conversation to an application, then read it back through BOTH list
-/// endpoints: the conversation's jobs shows the app's FULL row (matching id),
-/// and the job's conversations shows the conversation (matching id).
 #[tokio::test]
 async fn link_round_trips_through_both_list_endpoints() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    // A conversation grown with NO job link at birth.
     let mut forest =
         Forest::fresh().await.grow(TreeSpec::new("Link Round Trip").root_user("hello").root_assy("mock: hello")).await;
     let conv_id = forest.first_conv_id();
 
-    // An application created the way a frontend user would (public endpoint).
     let app_id = seed_app(&client, &base_url, AppSeed::new("Round Trip Co")).await;
 
-    // Link it.
     let (status, text) =
         post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/applications/{app_id}"), &json!({}))
             .await;
@@ -92,7 +34,6 @@ async fn link_round_trips_through_both_list_endpoints() {
     asserts::field(&link_val, "/conversation_id", &json!(conv_id));
     asserts::field(&link_val, "/application_id", &json!(app_id));
 
-    // The conversation's jobs shows the app — a FULL row with the matching id.
     let (status, jobs) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}/applications")).await;
     asserts::status(status, StatusCode::OK);
     let job_arr = jobs.as_array().expect("the conversation's jobs is an array");
@@ -102,7 +43,6 @@ async fn link_round_trips_through_both_list_endpoints() {
         .unwrap_or_else(|| panic!("the linked app must appear in the conversation's jobs: {jobs}"));
     assert_eq!(app_row["company"], json!("Round Trip Co"), "the entry must be the app's FULL row (not a stub): {jobs}");
 
-    // The job's conversations shows the conversation (matching id).
     let (status, convs) = get_parsed(&client, &format!("{base_url}/applications/{app_id}/conversations")).await;
     asserts::status(status, StatusCode::OK);
     let conv_arr = convs.as_array().expect("the job's conversations is an array");
@@ -111,15 +51,11 @@ async fn link_round_trips_through_both_list_endpoints() {
         "the linked conversation must appear in the job's conversations: {convs}"
     );
 
-    // Cleanup: delete the app (cascades the link row). The conversation is
-    // cleaned by the forest.
     forest.delete_app(&app_id).await;
 
-    let _ = forest; // alive until here for RAII cleanup.
+    let _ = forest;
 }
 
-/// Unlinking empties BOTH lists, yet the conversation still fetches 200 with
-/// its messages intact — unlink ≠ destroy.
 #[tokio::test]
 async fn unlink_removes_links_but_keeps_the_conversation() {
     let client = Client::new();
@@ -131,13 +67,11 @@ async fn unlink_removes_links_but_keeps_the_conversation() {
     let conv_id = forest.first_conv_id();
     let app_id = seed_app(&client, &base_url, AppSeed::new("Unlink Co")).await;
 
-    // Link first (so there is something to unlink).
     let (status, _) =
         post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/applications/{app_id}"), &json!({}))
             .await;
     asserts::status(status, StatusCode::OK);
 
-    // Unlink.
     let (status, text) =
         delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/applications/{app_id}"), &json!({}))
             .await;
@@ -147,7 +81,6 @@ async fn unlink_removes_links_but_keeps_the_conversation() {
     asserts::field(&unlink_val, "/conversation_id", &json!(conv_id));
     asserts::field(&unlink_val, "/application_id", &json!(app_id));
 
-    // Both lists are now empty.
     let (status, jobs) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}/applications")).await;
     asserts::status(status, StatusCode::OK);
     assert!(jobs.as_array().expect("array").is_empty(), "the conversation's jobs must be empty after unlink: {jobs}");
@@ -155,7 +88,6 @@ async fn unlink_removes_links_but_keeps_the_conversation() {
     asserts::status(status, StatusCode::OK);
     assert!(convs.as_array().expect("array").is_empty(), "the job's conversations must be empty after unlink: {convs}");
 
-    // The conversation SURVIVES the unlink with its messages intact.
     let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{conv_id}")).await;
     asserts::status(status, StatusCode::OK);
     assert!(
@@ -163,15 +95,11 @@ async fn unlink_removes_links_but_keeps_the_conversation() {
         "the conversation's messages must survive the unlink: {conv}"
     );
 
-    // Cleanup.
     forest.delete_app(&app_id).await;
 
-    let _ = forest; // alive until here for RAII cleanup.
+    let _ = forest;
 }
 
-/// Unknown ids 404 and NAME the id, on every endpoint: link on an unknown
-/// conversation, link on an unknown application, and each GET list on an
-/// unknown id.
 #[tokio::test]
 async fn unknown_ids_404_naming_the_id() {
     let client = Client::new();
@@ -181,9 +109,6 @@ async fn unknown_ids_404_naming_the_id() {
     let missing_conv = uuid::Uuid::new_v4().to_string();
     let missing_app = uuid::Uuid::new_v4().to_string();
 
-    // (a) Link on an unknown conversation -> 404 naming the conversation.
-    //     (The conversation is checked first, so the application is irrelevant
-    //     here; a missing application is covered separately in (b).)
     let (status, text) = post_json_status(
         &client,
         &format!("{base_url}/conversations/{missing_conv}/applications/{missing_app}"),
@@ -193,8 +118,6 @@ async fn unknown_ids_404_naming_the_id() {
     asserts::status(status, StatusCode::NOT_FOUND);
     assert!(text.contains(&missing_conv), "the 404 must name the unknown conversation id: {text}");
 
-    // (b) Link a KNOWN conversation to an unknown application -> 404 naming
-    //     the application.
     let forest =
         Forest::fresh().await.grow(TreeSpec::new("Unknown App Link").root_user("hi").root_assy("mock: hi")).await;
     let conv_id = forest.first_conv_id();
@@ -207,23 +130,19 @@ async fn unknown_ids_404_naming_the_id() {
     asserts::status(status, StatusCode::NOT_FOUND);
     assert!(text.contains(&missing_app), "the 404 must name the unknown application id: {text}");
 
-    // (c) GET the conversation's jobs for an unknown conversation -> 404.
     let (status, text) =
         get_json_status(&client, &format!("{base_url}/conversations/{missing_conv}/applications")).await;
     asserts::status(status, StatusCode::NOT_FOUND);
     assert!(text.contains(&missing_conv), "the 404 must name the unknown conversation id: {text}");
 
-    // (d) GET the job's conversations for an unknown application -> 404.
     let (status, text) =
         get_json_status(&client, &format!("{base_url}/applications/{missing_app}/conversations")).await;
     asserts::status(status, StatusCode::NOT_FOUND);
     assert!(text.contains(&missing_app), "the 404 must name the unknown application id: {text}");
 
-    let _ = forest; // alive until here for RAII cleanup (no app was created).
+    let _ = forest;
 }
 
-/// Linking a pair that is ALREADY linked is a 400 naming BOTH ids — never a
-/// 500 on the unique constraint.
 #[tokio::test]
 async fn duplicate_link_400_naming_both_ids() {
     let client = Client::new();
@@ -237,24 +156,19 @@ async fn duplicate_link_400_naming_both_ids() {
 
     let link_url = format!("{base_url}/conversations/{conv_id}/applications/{app_id}");
 
-    // First link succeeds.
     let (status, _) = post_json_status(&client, &link_url, &json!({})).await;
     asserts::status(status, StatusCode::OK);
 
-    // Second link is a 400 naming BOTH ids.
     let (status, text) = post_json_status(&client, &link_url, &json!({})).await;
     asserts::status(status, StatusCode::BAD_REQUEST);
     assert!(text.contains(&conv_id), "the 400 must name the conversation id: {text}");
     assert!(text.contains(&app_id), "the 400 must name the application id: {text}");
 
-    // Cleanup.
     forest.delete_app(&app_id).await;
 
-    let _ = forest; // alive until here for RAII cleanup.
+    let _ = forest;
 }
 
-/// Unlinking a pair that is NOT linked is a loud 404 naming BOTH ids — never a
-/// silent no-op. (Both ids name real, existing rows; only the link is absent.)
 #[tokio::test]
 async fn unlink_of_a_missing_link_404_naming_both_ids() {
     let client = Client::new();
@@ -266,7 +180,6 @@ async fn unlink_of_a_missing_link_404_naming_both_ids() {
     let conv_id = forest.first_conv_id();
     let app_id = seed_app(&client, &base_url, AppSeed::new("Missing Unlink Co")).await;
 
-    // The pair is NOT linked. Unlinking must 404 naming BOTH ids.
     let (status, text) =
         delete_json_status(&client, &format!("{base_url}/conversations/{conv_id}/applications/{app_id}"), &json!({}))
             .await;
@@ -274,25 +187,17 @@ async fn unlink_of_a_missing_link_404_naming_both_ids() {
     assert!(text.contains(&conv_id), "the 404 must name the conversation id: {text}");
     assert!(text.contains(&app_id), "the 404 must name the application id: {text}");
 
-    // Cleanup.
     forest.delete_app(&app_id).await;
 
-    let _ = forest; // alive until here for RAII cleanup.
+    let _ = forest;
 }
 
-/// The resolver ranks by the **newest last message**, not by newest creation
-/// (D4): two linked conversations, the *older-created* one given the *newer*
-/// last-message timestamp via the testkit's DB seam (the public API can't set
-/// timestamps, and `CURRENT_TIMESTAMP` has second granularity) → the resolver
-/// returns the newer-last-message one, NOT the newer-created one.
 #[tokio::test]
 async fn resolver_ranks_by_newest_last_message_not_newest_creation() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    // Two conversations on one forest (RAII cleans up both): the first grown
-    // is the older-created one.
     let mut forest = Forest::fresh()
         .await
         .grow(TreeSpec::new("Resolver Older Created").root_user("old").root_assy("mock: old"))
@@ -312,7 +217,6 @@ async fn resolver_ranks_by_newest_last_message_not_newest_creation() {
 
     let app_id = seed_app(&client, &base_url, AppSeed::new("Resolver Rank Co")).await;
 
-    // Link BOTH to the job (the public link endpoint).
     for conv_id in [&older, &newer] {
         let (status, _) =
             post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/applications/{app_id}"), &json!({}))
@@ -320,9 +224,6 @@ async fn resolver_ranks_by_newest_last_message_not_newest_creation() {
         asserts::status(status, StatusCode::OK);
     }
 
-    // Set the last-message timestamps DIRECTLY (the public API can't set
-    // timestamps): the OLDER-created conversation gets the NEWER last message,
-    // the newer-created one gets an older one.
     let pool = get_db_pool().await;
     sqlx::query!(
         "UPDATE conversation_messages SET created_at = ? WHERE conversation_id = ?",
@@ -341,32 +242,22 @@ async fn resolver_ranks_by_newest_last_message_not_newest_creation() {
     .await
     .expect("set the newer-created conversation's message timestamps");
 
-    // The resolver must return the OLDER-created conversation (the one with
-    // the newer last message) — not the newer-created one.
     let (status, value) =
         get_parsed(&client, &format!("{base_url}/applications/{app_id}/conversations/most-recent")).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&value, "/conversation_id", &json!(older));
 
-    // Cleanup: delete the job (cascades both link rows). The forest cleans up
-    // both conversations (and their messages).
     forest.delete_app(&app_id).await;
 
-    let _ = forest; // alive until here for RAII cleanup.
+    let _ = forest;
 }
 
-/// A zero-message conversation ranks by its own `created_at` (D4): seed an
-/// empty conversation directly (no public op produces one — the creation path
-/// always inserts a user node), linked to the job with the *newest*
-/// `created_at` among the job's links → the resolver must return it (the
-/// ranking falls back to `conversations.created_at`).
 #[tokio::test]
 async fn resolver_falls_back_to_created_at_for_an_empty_conversation() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    // A normal (message-bearing) conversation linked to the job.
     let mut forest = Forest::fresh()
         .await
         .grow(TreeSpec::new("Resolver Empty Fallback").root_user("hi").root_assy("mock: hi"))
@@ -379,9 +270,6 @@ async fn resolver_falls_back_to_created_at_for_an_empty_conversation() {
             .await;
     asserts::status(status, StatusCode::OK);
 
-    // Seed a zero-message conversation directly: its created_at is the NEWEST
-    // among the job's links (the message-bearing conversation's last message
-    // is "now"; 2099 beats it).
     let pool = get_db_pool().await;
     let empty_id = uuid::Uuid::new_v4().to_string();
     sqlx::query!(
@@ -394,22 +282,16 @@ async fn resolver_falls_back_to_created_at_for_an_empty_conversation() {
     .await
     .expect("seed the empty conversation");
 
-    // Link it the way a frontend user would (the public link endpoint).
     let (status, _) =
         post_json_status(&client, &format!("{base_url}/conversations/{empty_id}/applications/{app_id}"), &json!({}))
             .await;
     asserts::status(status, StatusCode::OK);
 
-    // The resolver must return the empty conversation — the ranking fell back
-    // to conversations.created_at (it has no messages at all).
     let (status, value) =
         get_parsed(&client, &format!("{base_url}/applications/{app_id}/conversations/most-recent")).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&value, "/conversation_id", &json!(empty_id));
 
-    // Cleanup: remove the seeded conversation's link row and its row (the
-    // forest only cleans up rows it grew itself), then delete the job
-    // (cascades the grown conversation's link row).
     sqlx::query!("DELETE FROM conversation_applications WHERE conversation_id = ?", &empty_id)
         .execute(&pool)
         .await
@@ -421,30 +303,23 @@ async fn resolver_falls_back_to_created_at_for_an_empty_conversation() {
 
     forest.delete_app(&app_id).await;
 
-    let _ = forest; // alive until here for RAII cleanup.
+    let _ = forest;
 }
 
-/// The resolver's two boundary results (D3): a KNOWN job with no links is a
-/// legitimate 200 `{"conversation_id": null}` (0042's Chat action branches on
-/// it to create a fresh linked conversation); an UNKNOWN job id is a 404
-/// naming the id.
 #[tokio::test]
 async fn resolver_null_for_unlinked_job_and_404_for_unknown_job() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    // (a) A known job with no links → 200 with conversation_id null.
     let app_id = seed_app(&client, &base_url, AppSeed::new("Unlinked Resolver Co")).await;
     let (status, value) =
         get_parsed(&client, &format!("{base_url}/applications/{app_id}/conversations/most-recent")).await;
     asserts::status(status, StatusCode::OK);
     assert_eq!(value["conversation_id"], json!(null), "the body must be {{\"conversation_id\": null}}: {value}");
 
-    // Cleanup.
     delete_app(&client, &base_url, &app_id).await;
 
-    // (b) An unknown job id → 404 naming the id.
     let missing_app = uuid::Uuid::new_v4().to_string();
     let (status, text) =
         get_json_status(&client, &format!("{base_url}/applications/{missing_app}/conversations/most-recent")).await;
