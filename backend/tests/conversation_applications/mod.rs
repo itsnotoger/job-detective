@@ -1,9 +1,3 @@
-//! Pins the application tools' conversation-linking behavior against the public API.
-//!
-//! Tests 4, 6, and 7 interleave raw `POST /` chat turns with the public
-//! link/unlink endpoints: `TreeSpec` has no mid-grow HTTP seam, so those
-//! turns are raw HTTP (the body a frontend user sends).
-
 use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
 
@@ -177,9 +171,6 @@ async fn update_application_tool_links_the_conversation() {
     let _ = forest;
 }
 
-/// `take_ownership` auto-links the conversation and stamps a `write` marker
-/// that the staleness guard counts as observed, so the follow-up
-/// `update_application` passes without a re-fetch (no second `get`).
 #[tokio::test]
 async fn take_ownership_links_and_writes_without_refetch() {
     let client = Client::new();
@@ -321,9 +312,7 @@ async fn fork_links_derived_from_the_cloned_path() {
                 .root_user(mock::app_create())
                 .root_assy(format!("mock llm response for user message: {}", mock::app_create()))
                 .branch(BranchOp { target: "$root_assistant", assy: "", tools: vec!["create_application".to_string()] })
-                // Back to the root run: the branch response views the NEW
-                // run, and the switch target must be a direct child of the
-                // branch point (the new run's head) on the viewed path.
+                // A branch leaves the view on the NEW run, so switch back to the root run before the second branch can target $root_assistant.
                 .switch_sibling("$root_assistant_branch_0_tool_use_1", 1)
                 .branch(BranchOp { target: "$root_assistant", assy: "", tools: vec!["create_application".to_string()] })
                 .switch_sibling("$root_assistant_branch_1_tool_use_1", 2)
