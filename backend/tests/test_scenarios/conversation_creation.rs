@@ -1,18 +1,3 @@
-//! Conversation creation paths (POST /): pin the model_id semantics of the
-//! three creation-adjacent request shapes:
-//!
-//! 1. new conversation + model_id Some → 200; the response echoes the
-//!    requested model_id (the conversation is created under it).
-//! 2. new conversation + neither field → 400 "model_id is required when
-//!    creating a new conversation" — rejected before any row is written.
-//! 3. existing conversation + a DIFFERENT model_id → the response carries
-//!    the STORED model_id, not the request's — the conversation's stored
-//!    model is authoritative.
-//!
-//! Cleanup: each successful test mints a fresh conversation (server-
-//! generated UUID per run); a `ConvGuard` deletes it on drop — success or
-//! panic — so no test row is left in the dev DB (messages cascade).
-
 use reqwest::{Client, StatusCode};
 use serde_json::json;
 
@@ -23,10 +8,6 @@ const FOLLOWUP_MSG: &str = "What if the roadmap owners push back on a retreat?";
 const STORED_MODEL: &str = "creation-test-stored-model";
 const FOREIGN_MODEL: &str = "creation-test-foreign-model";
 
-/// RAII cleanup for the server-generated conversation a successful test
-/// creates: deletes it (messages first, then the row) on drop — success or
-/// panic — mirroring `ConvGuard` in `malformed_bvcv.rs`. Only the two
-/// successful tests arm one; the rejected test writes nothing.
 struct ConvGuard {
     conv_id: Option<String>,
 }
@@ -53,14 +34,10 @@ impl Drop for ConvGuard {
             }
             let _ = tx.send(());
         });
-        // Block until the cleanup thread finishes.
         let _ = rx.recv();
     }
 }
 
-/// 1. New conversation with a model_id: the POST succeeds and the response
-///    echoes the requested model_id — the conversation is created under the
-///    caller's model, not a default.
 #[tokio::test]
 async fn test_create_with_model_id_echoes() {
     let client = Client::new();
@@ -83,9 +60,6 @@ async fn test_create_with_model_id_echoes() {
     asserts::field(&chat, "/model_id", &json!(STORED_MODEL));
 }
 
-/// 2. New conversation with NEITHER conversation_id nor model_id: the
-///    creation path rejects with the canonical 400 — a conversation cannot
-///    be created without knowing which model serves it.
 #[tokio::test]
 async fn test_create_without_model_id_rejected() {
     let client = Client::new();
@@ -108,17 +82,12 @@ async fn test_create_without_model_id_rejected() {
     );
 }
 
-/// 3. Follow-up chat on an EXISTING conversation carrying a different
-///    model_id: the response model_id is the STORED one — a follow-up
-///    request cannot retarget a conversation's model; the stored value is
-///    authoritative (and the follow-up stays in the same conversation).
 #[tokio::test]
 async fn test_existing_conversation_ignores_request_model_id() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    // Create the conversation under STORED_MODEL.
     let chat: serde_json::Value = post_run(
         &client,
         &base_url,
@@ -133,9 +102,6 @@ async fn test_existing_conversation_ignores_request_model_id() {
     let root_user = chat["user_message_id"].as_str().expect("user_message_id").to_string();
     let root_assistant = chat["assistant_message_id"].as_str().expect("assistant_message_id").to_string();
 
-    // Follow-up chat with FOREIGN_MODEL: the dense bvcv payload is the
-    // complete post-creation map ({ root_user: 1 }) — the stored map — and
-    // the parent is the root assistant (the viewed leaf).
     let root_user_key = root_user.clone(); // json! consumes the key variable
     let followup: serde_json::Value = post_run(
         &client,
