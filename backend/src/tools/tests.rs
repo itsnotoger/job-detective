@@ -2,9 +2,6 @@ use super::*;
 use crate::db::{AppState, ProviderType};
 use sqlx::sqlite::SqliteTransaction;
 
-/// Throwaway `AppState` for the `execute_tool` unit tests. In-memory pools
-/// keep these unit tests independent of the live `./data` database (the
-/// validation-only cases error before any query runs).
 async fn test_state() -> AppState {
     let in_memory = || sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:");
     let db = in_memory().await.expect("failed to open in-memory sqlite pool");
@@ -21,24 +18,14 @@ async fn test_state() -> AppState {
         inclusion_prompt: String::new(),
         default_model: None,
         generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
-        // `execute_tool` ignores the registry, so an empty one keeps the
-        // execute_tool tests free of config-dir file I/O.
         tools: Vec::new(),
     }
 }
 
-/// Loads the real registry from the committed `backend/.config/tools/` for the
-/// registry-shape tests (`all_bags` / `all_specs` / `specs_for`). The registry
-/// is the single source of truth for the wire's tool set and order.
 fn loaded_registry() -> Vec<ToolBagSpec> {
     load_tools(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".config"))
 }
 
-/// Begin a throwaway unit-2 transaction for the `execute_tool` calls
-/// (plan 0099 inc 1): the tool now writes through the tx, so each test
-/// opens ONE and holds it across its calls (the writes stay visible to
-/// later calls in the same test; the tx is a required parameter even for
-/// the validation-only cases, which error before any query runs).
 async fn tool_tx<'a>(state: &'a AppState) -> SqliteTransaction<'a> {
     state.db.begin().await.expect("failed to begin the tool test transaction")
 }
@@ -50,14 +37,12 @@ fn specs_for_resolves_in_order_and_rejects_unknown() {
     assert_eq!(ok.len(), 1);
     assert_eq!(ok[0].name, "get_application");
 
-    // An unknown name is a clear error naming it — no silent drop.
     let err = specs_for(&registry, &["get_application".to_string(), "nope".to_string()]).unwrap_err();
     assert!(err.to_string().contains("nope"));
-    // Even a lone unknown name fails (the whole call errors, not a filter).
     assert!(specs_for(&registry, &["nope".to_string()]).is_err());
 }
 
-/// The D1 invariant (plan 0047), asserted against the LIVE registry:
+/// The D1 invariant, asserted against the LIVE registry:
 /// flattening the bag tree yields exactly the registry's tool names,
 /// both directions — a tool missing from the tree would be silently
 /// un-toggleable (omission); a bag entry naming a tool the registry
@@ -77,11 +62,6 @@ fn all_bags_flatten_to_the_registry_exactly_once() {
     );
 }
 
-/// The four input-validation guards fire before any DB round-trip: a
-/// missing or wrong-typed required field is a ValidationError naming the
-/// contract, in every case erroring before the pool is ever touched. The
-/// mock provider can only emit well-formed app-tool inputs, so no
-/// integration test reaches these arms — this is the sole coverage.
 #[tokio::test]
 async fn execute_tool_validation_guards_reject_malformed_inputs() {
     let state = test_state().await;
@@ -97,9 +77,6 @@ async fn execute_tool_validation_guards_reject_malformed_inputs() {
         ),
         ("create_application", serde_json::json!({}), "create_application requires an object `fields`"),
         ("create_application", serde_json::json!({"fields": "acme"}), "create_application requires an object `fields`"),
-        // Absent `filters` (no `linked_only`): the "at least one filter"
-        // rule fires — the object-shape error is only for a PRESENT
-        // non-object `filters` (the next case).
         ("query_applications", serde_json::json!({}), "query_applications requires at least one filter"),
         (
             "query_applications",
@@ -116,13 +93,6 @@ async fn execute_tool_validation_guards_reject_malformed_inputs() {
     }
 }
 
-/// The `get_question` arm's 404-shaped error (plan 0109 D3): an unknown
-/// id is a clear ValidationError (surfaced as a failed tool_result via
-/// the 0069 Err transport) — no fallback, no text-match fallback. The
-/// in-memory unit pool has no schema, so the (migrated) table is created
-/// at runtime first; the lookup then runs and finds nothing. (The
-/// end-to-end coverage lives in the `get_question` integration module
-/// over the live DB.)
 #[tokio::test]
 async fn execute_tool_get_question_unknown_id_is_a_404_validation_error() {
     let state = test_state().await;
@@ -144,12 +114,6 @@ async fn execute_tool_get_question_unknown_id_is_a_404_validation_error() {
     );
 }
 
-/// `get_question` returns the recorded answer + metadata ONLY (plan 0118
-/// Inc 2; + `created_by` plan 0127 Inc 1): the exact keys are
-/// `{id, answer, created_at, background_included, created_by}` — the question text
-/// is NOT repeated (the model has it from `query_questions`), `background_included`
-/// is `false` for a freshly recorded (never-derived) row, and
-/// `created_by` is `null` for the pre-column-shaped seeded rows.
 #[tokio::test]
 async fn get_question_returns_the_answer_without_the_question() {
     let state = seeded_query_questions_state(&[("q-not-1", "0116 unit not-derived one")], &[]).await;
@@ -174,13 +138,6 @@ async fn get_question_returns_the_answer_without_the_question() {
     assert!(!row["created_at"].as_str().unwrap_or_default().is_empty(), "created_at is a non-empty string: {out}");
 }
 
-/// `query_questions` unit fixture (plan 0116 D3): a throwaway `AppState`
-/// with the `calibration_questions` table created on the in-memory
-/// `db_ro` pool (the search reads there, like `get_question`) and seeded
-/// with rows at KNOWN `background_included` values. Unlike the live library (global,
-/// mutated by parallel tests' derives), the in-memory pool is private, so
-/// these assertions are exact. Every answer carries the
-/// `ANSWER-ONLY-TOKEN` to pin question-text-only matching.
 async fn seeded_query_questions_state(not_derived: &[(&str, &str)], derived: &[(&str, &str)]) -> AppState {
     let state = test_state().await;
     sqlx::query(
@@ -215,8 +172,6 @@ async fn seeded_query_questions_state(not_derived: &[(&str, &str)], derived: &[(
 /// An (id, question) seed row.
 type SeedRow = (&'static str, &'static str);
 
-/// The shared five-row seed: three not-derived + two derived, in
-/// insertion order (ids `q-not-1..3`, `q-der-1..2`).
 fn five_rows() -> (Vec<SeedRow>, Vec<SeedRow>) {
     (
         vec![
@@ -228,9 +183,6 @@ fn five_rows() -> (Vec<SeedRow>, Vec<SeedRow>) {
     )
 }
 
-/// Run `query_questions` on the fixture and parse the output (the
-/// `{"truncated", "limit", "questions"}` object — always JSON, so the
-/// parse cannot fail on a well-behaved run).
 async fn run_query_questions(state: &AppState, input: &serde_json::Value) -> serde_json::Value {
     let mut tx = tool_tx(state).await;
     let out = execute_tool(&mut tx, &state.db_ro, "query_questions", input, &[], "conv-test")
@@ -239,16 +191,11 @@ async fn run_query_questions(state: &AppState, input: &serde_json::Value) -> ser
     serde_json::from_str(&out).expect("the query_questions output is a JSON object")
 }
 
-/// Default (bare) call: the result is EXACTLY the `background_included = 0` rows, in
-/// insertion order, with the pinned object shape — `truncated` false at
-/// this size, `limit` 10, and each question is `{id, question}` only
-/// (no answer — the model pairs the id with `get_question`).
 #[tokio::test]
 async fn query_questions_defaults_to_not_derived_only() {
     let (not_derived, derived) = five_rows();
     let state = seeded_query_questions_state(&not_derived, &derived).await;
     let result = run_query_questions(&state, &serde_json::json!({})).await;
-    // The object has exactly the spec's three keys.
     let keys: Vec<&str> = result.as_object().expect("the output is a JSON object").keys().map(|s| s.as_str()).collect();
     let mut sorted_keys = keys.clone();
     sorted_keys.sort();
@@ -262,7 +209,6 @@ async fn query_questions_defaults_to_not_derived_only() {
         .map(|q| q["id"].as_str().expect("each question carries an id"))
         .collect();
     assert_eq!(ids, vec!["q-not-1", "q-not-2", "q-not-3"], "{result}");
-    // Pinned per-question shape: id + question ONLY (no answer key).
     assert_eq!(
         result["questions"][0],
         serde_json::json!({ "id": "q-not-1", "question": "0116 unit not-derived one" }),
@@ -270,9 +216,6 @@ async fn query_questions_defaults_to_not_derived_only() {
     );
 }
 
-/// `search_deep: true` lifts the `background_included = 0` restriction: the same
-/// fixture yields ALL five rows (the two derived rows appear, in
-/// insertion order after the not-derived ones).
 #[tokio::test]
 async fn query_questions_search_deep_lifts_the_derived_restriction() {
     let (not_derived, derived) = five_rows();
@@ -288,15 +231,10 @@ async fn query_questions_search_deep_lifts_the_derived_restriction() {
     assert_eq!(ids, vec!["q-not-1", "q-not-2", "q-not-3", "q-der-1", "q-der-2"], "{result}");
 }
 
-/// `query` is a case-insensitive substring over the QUESTION TEXT only:
-/// an upper-cased probe matches the not-derived rows in default mode and
-/// (with `search_deep`) all five rows; the answer-only token matches
-/// NOTHING in either mode (answers are not searched).
 #[tokio::test]
 async fn query_questions_query_is_a_case_insensitive_substring_of_question_text_only() {
     let (not_derived, derived) = five_rows();
     let state = seeded_query_questions_state(&not_derived, &derived).await;
-    // Case-insensitive substring (default mode — not-derived only).
     let result = run_query_questions(&state, &serde_json::json!({ "query": "0116 UNIT NOT-DERIVED" })).await;
     let ids: Vec<&str> = result["questions"]
         .as_array()
@@ -305,7 +243,6 @@ async fn query_questions_query_is_a_case_insensitive_substring_of_question_text_
         .map(|q| q["id"].as_str().expect("each question carries an id"))
         .collect();
     assert_eq!(ids, vec!["q-not-1", "q-not-2", "q-not-3"], "{result}");
-    // The same probe in deep mode reaches the derived rows too.
     let result = run_query_questions(&state, &serde_json::json!({ "query": "0116 unit", "search_deep": true })).await;
     let ids: Vec<&str> = result["questions"]
         .as_array()
@@ -314,7 +251,6 @@ async fn query_questions_query_is_a_case_insensitive_substring_of_question_text_
         .map(|q| q["id"].as_str().expect("each question carries an id"))
         .collect();
     assert_eq!(ids, vec!["q-not-1", "q-not-2", "q-not-3", "q-der-1", "q-der-2"], "{result}");
-    // The answer-only token matches nothing (question text only).
     let result = run_query_questions(&state, &serde_json::json!({ "query": "ANSWER-ONLY-TOKEN" })).await;
     assert_eq!(result["questions"], serde_json::json!([]), "{result}");
     let result =
@@ -322,9 +258,6 @@ async fn query_questions_query_is_a_case_insensitive_substring_of_question_text_
     assert_eq!(result["questions"], serde_json::json!([]), "{result}");
 }
 
-/// LIKE metacharacters in `query` match LITERALLY (the `escape_like`
-/// contract): a bare `%` or `_` probe matches no row, instead of
-/// wildcard-matching every row.
 #[tokio::test]
 async fn query_questions_query_escapes_like_metacharacters() {
     let (not_derived, derived) = five_rows();
@@ -337,9 +270,6 @@ async fn query_questions_query_escapes_like_metacharacters() {
     }
 }
 
-/// The cap: 11 not-derived rows → exactly 10 returned (the first 10 in
-/// insertion order, the 11th cut) with `truncated: true`. (Exact here —
-/// the in-memory pool has no parallel writers.)
 #[tokio::test]
 async fn query_questions_truncates_at_the_limit_with_the_flag() {
     let questions: Vec<String> = (1..=11).map(|i| format!("0116 unit truncation row {i}")).collect();
@@ -362,8 +292,6 @@ async fn query_questions_truncates_at_the_limit_with_the_flag() {
 
 #[tokio::test]
 async fn execute_tool_query_applications_requires_at_least_one_filter() {
-    // Empty `filters` and all-null `filters` are the same: no field is
-    // Some — the "no list endpoint" rule errors before any DB call.
     let state = test_state().await;
     let mut tx = tool_tx(&state).await;
     let err = execute_tool(
@@ -400,7 +328,6 @@ async fn execute_tool_query_applications_requires_at_least_one_filter() {
     assert!(err.to_string().contains("query_applications requires at least one filter"));
 }
 
-/// A full `Application` for the pure formatter tests (no DB).
 fn sample_app(id: &str, score: i64, revision: i64) -> Application {
     Application {
         id: id.to_string(),
@@ -434,14 +361,8 @@ fn format_query_result_marks_each_app_then_the_json_object() {
     let out = format_query_result(&apps, false).expect("known-good sample apps serialize");
     let lines: Vec<&str> = out.split('\n').collect();
     assert_eq!(lines.len(), 3, "{out}");
-    // One `read` marker line per app, in slice order (= the query's
-    // ORDER BY id), at each app's current revision.
     assert_eq!(lines[0], "@@jd-app id-1 read observed:3");
     assert_eq!(lines[1], "@@jd-app id-2 read observed:7");
-    // Then the compact JSON object (pinned field-for-field; the records
-    // keep the struct field order the sibling `get_application` arm uses).
-    // Compared as the raw line — re-serializing a parsed `Value` would
-    // sort object keys alphabetically and hide the ordering we pin here.
     assert_eq!(
         lines[2],
         r#"{"truncated":false,"limit":10,"apps":[{"id":"id-1","company":"company-id-1","company_score":null,"llm_score":null,"source":null,"resume_version":null,"job_title":null,"job_description":null,"applicants":null,"cover_letter":null,"response_delay":null,"initial_response":null,"interview_invite":false,"code_challenge":false,"first_interview":false,"tech_interview":false,"declined_referred":false,"score":1,"reasons":null,"job_type":null,"extra_stats":"{}","revision":3},{"id":"id-2","company":"company-id-2","company_score":null,"llm_score":null,"source":null,"resume_version":null,"job_title":null,"job_description":null,"applicants":null,"cover_letter":null,"response_delay":null,"initial_response":null,"interview_invite":false,"code_challenge":false,"first_interview":false,"tech_interview":false,"declined_referred":false,"score":2,"reasons":null,"job_type":null,"extra_stats":"{}","revision":7}]}"#
@@ -459,9 +380,6 @@ fn format_query_result_empty_match_is_the_bare_empty_object() {
 
 #[test]
 fn format_query_result_slices_to_the_cap_and_flags_truncated() {
-    // Feed N+2 apps: the returned payload carries exactly the first N (in
-    // slice order) and the flag is set. (The end-to-end cap is covered by
-    // the DB-backed tests below; this pins the formatter's own slicing.)
     let n = QUERY_RESULT_LIMIT;
     let apps: Vec<Application> = (0..(n + 2)).map(|i| sample_app(&format!("id-{i}"), i as i64, i as i64)).collect();
     let out = format_query_result(&apps, true).expect("sample apps serialize");
@@ -479,14 +397,12 @@ fn format_query_result_slices_to_the_cap_and_flags_truncated() {
 }
 
 /// A functional in-memory `AppState` with the real `applications` schema
-/// (migrations 0001 + 0018, verbatim) seeded with four distinct rows —
-/// the DB-backed half of the `query_applications` coverage. (The shared
-/// `test_state()` pools are schema-less on purpose: the validation-only
-/// tests above error before any query runs.) It also creates the
-/// `conversations` table (0017, verbatim) with the `conv-test` row the
-/// application tools' auto-link FK validates against (sqlx 0.9 runs
-/// `PRAGMA foreign_keys` ON, matching production). The rows are distinct
-/// on every filtered property:
+/// (migrations 0001 + 0018, verbatim) seeded with four rows, plus the
+/// `conversations` (0017) and `conversation_applications` (0017) tables so the
+/// auto-link FK is live (sqlx 0.9 runs `PRAGMA foreign_keys` ON, matching
+/// production). The `update_guard_*` tests below use it to exercise the
+/// write-guard and auto-link path against a real schema (the shared
+/// `test_state()` pools are schema-less on purpose). Seed rows:
 ///
 /// | id      | company         | job_type   | score | invite | challenge | apply_date         | rev |
 /// |---------|-----------------|------------|-------|--------|-----------|--------------------|-----|
@@ -535,10 +451,6 @@ async fn seeded_applications_state() -> AppState {
         .await
         .expect("failed to add the revision column");
 
-    // Migration 0017 (verbatim): the parent of the m2m's FK. sqlx 0.9
-    // defaults `PRAGMA foreign_keys` to ON on every connection (matching
-    // production), so the auto-link INSERT below validates `conv-test`
-    // against this table — the seeded row is its parent.
     sqlx::query(
         "CREATE TABLE conversations (
                 id TEXT NOT NULL PRIMARY KEY,
@@ -557,9 +469,9 @@ async fn seeded_applications_state() -> AppState {
         .await
         .expect("failed to seed the test conversation row");
 
-    // Plan 0045 B: the auto-link target. Migration 0017 verbatim — its
-    // `REFERENCES` are live: FK enforcement is ON (sqlx 0.9 default), and
-    // both parent tables exist above.
+    // The auto-link target: the create/update arms `INSERT OR IGNORE`
+    // (conversation_id, application_id) here, so its live `REFERENCES` are
+    // exercised (FK ON, both parents above). Migration 0017 verbatim.
     sqlx::query(
         "CREATE TABLE conversation_applications (
                 conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
@@ -617,15 +529,10 @@ async fn seeded_applications_state() -> AppState {
         inclusion_prompt: String::new(),
         default_model: None,
         generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
-        // `execute_tool` ignores the registry, so an empty one keeps the
-        // execute_tool tests free of config-dir file I/O.
         tools: Vec::new(),
     }
 }
 
-/// Wrap marker text in the one-message model input a guard scan sees: a
-/// User message whose only block is the tool_result carrying the
-/// `@@jd-app` marker line(s).
 fn input_with_marker(content: &str) -> Vec<Message> {
     vec![Message {
         role: crate::llm::MessageRole::User,
@@ -642,7 +549,6 @@ fn input_with_marker(content: &str) -> Vec<Message> {
 async fn update_guard_blocks_a_never_observed_application() {
     let state = seeded_applications_state().await;
     let mut tx = tool_tx(&state).await;
-    // No marker on the input → observed 0 < live 1 → strict block.
     let err = execute_tool(
         &mut tx,
         &state.db_ro,
@@ -656,11 +562,7 @@ async fn update_guard_blocks_a_never_observed_application() {
     let msg = err.to_string();
     assert!(matches!(err, AppError::ValidationError(_)));
     assert!(msg.contains("you observed revision 0, live is 1"), "{msg}");
-    // Drop the tx before the post-hoc fetch: a second acquire on the
-    // single-connection pool while the tx holds its only connection
-    // deadlocks (PoolTimedOut after the 30s acquire timeout).
     drop(tx);
-    // The write never landed: score and revision unchanged.
     let app = fetch_application(&state.db, "app-1").await.unwrap();
     assert_eq!(app.score, Some(80));
     assert_eq!(app.revision, 1);
@@ -670,8 +572,6 @@ async fn update_guard_blocks_a_never_observed_application() {
 async fn update_guard_counts_the_create_marker_as_observation() {
     let state = seeded_applications_state().await;
     let mut tx = tool_tx(&state).await;
-    // The model created the app this run — the create tool's own output
-    // (a `write` marker at the new revision) is the observation.
     let created = execute_tool(
         &mut tx,
         &state.db_ro,
@@ -683,7 +583,6 @@ async fn update_guard_counts_the_create_marker_as_observation() {
     .await
     .unwrap();
     let created_app: Application = serde_json::from_str(created.lines().last().unwrap()).expect("create result JSON");
-    // Same run, same input: the update sees the write marker at revision 1.
     let input = input_with_marker(&created);
     let out = execute_tool(
         &mut tx,
@@ -702,10 +601,6 @@ async fn update_guard_counts_the_create_marker_as_observation() {
 async fn update_guard_treats_a_notice_line_as_not_observation() {
     let state = seeded_applications_state().await;
     let mut tx = tool_tx(&state).await;
-    // app-2 is seeded at revision 2. A prior notice line on the path
-    // (`observed:1 notified:2`) means the model was ALERTED at revision 2
-    // but never SAW it — the guard must still block (observed 1 < live 2):
-    // being notified is not seeing the data.
     let input = input_with_marker("@@jd-app app-2 notice observed:1 notified:2");
     let err = execute_tool(
         &mut tx,
@@ -720,9 +615,6 @@ async fn update_guard_treats_a_notice_line_as_not_observation() {
     let msg = err.to_string();
     assert!(matches!(err, AppError::ValidationError(_)));
     assert!(msg.contains("you observed revision 1, live is 2"), "{msg}");
-    // Drop the tx before the post-hoc fetch: a second acquire on the
-    // single-connection pool while the tx holds its only connection
-    // deadlocks (PoolTimedOut after the 30s acquire timeout).
     drop(tx);
     let app = fetch_application(&state.db, "app-2").await.unwrap();
     assert_eq!(app.score, Some(50));
@@ -733,9 +625,6 @@ async fn update_guard_treats_a_notice_line_as_not_observation() {
 async fn update_guard_falls_through_for_an_unknown_id() {
     let state = seeded_applications_state().await;
     let mut tx = tool_tx(&state).await;
-    // The guard's revision lookup returns None (no row) → the pre-check
-    // (`assert_application_exists`) emits the 404 `NotFound`, not a guard
-    // error.
     let err = execute_tool(
         &mut tx,
         &state.db_ro,
