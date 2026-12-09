@@ -2,58 +2,24 @@
 /// <reference path="../global.d.ts" />
 import { CONVA, current } from "./error_guard_harness.js";
 
-/**
- * error_guard_helpers.js — the shared helpers for the error-guard test family
- * (plans 0147/0150; extracted from the former u11_error_guard_test.js).
- *
- * These operate on the harness state of the most recent setup() (the `current`
- * live binding from error_guard_harness.js) and on the globals setup() installs
- * (window / document / JD). A consuming test file does `const st = await setup();`
- * at its top and then imports the helpers it needs. The state-referencing
- * helpers read `current` (=== the st of the most recent setup() in this worker),
- * so they always target the active harness. `w` is the untyped accessor for the
- * plan-0147 meaning-class API (see its doc below).
- *
- * Not a test file (no `_test` suffix) — Deno's collector ignores it; it is
- * imported by the four concern test files. Run via those: `deno task --cwd
- * frontend validate`.
- */
+// Shared helpers for the error-guard test family. Not a test file (no `_test`
+// suffix): imported by the four concern test files (grace/unified/late/record).
+// Operates on the most recent setup()'s harness state via the `current` live
+// binding from error_guard_harness.js.
 
-// --- State access ----------------------------------------------------------------
-
-/**
- * The active harness state (the st the most recent setup() produced in this
- * worker). A live read of the current binding from the harness module; throws
- * if setup() has not yet been called (a helper must never run before setup).
- */
 function requireSt() {
 	const s = current;
 	if (!s) throw new Error("harness: setup() has not been called");
 	return s;
 }
 
-/**
- * The UNTYPED accessor for the NEW meaning-class API (plan 0147). The new
- * names (showRunFailure, showTransientError, showHint, clearRunFailure,
- * clearTransientSurfaces, rerenderRunFailure, registerTransientSurface) are
- * not yet in types/notices.d.ts (agent 2's file), so referencing them through
- * the typed `window` would hit a TYPECHECK wall before the tests could fail on
- * their genuine assertions. Routing through an `any` accessor keeps the red
- * phase lint/typecheck-clean: the new facets fail on a real TypeError (an
- * undefined name) or a genuine assertion — never a compile error.
- *
- * `globalThis` (which === `window` once setup() has run) is used rather than
- * `window` so this module is safe to import before any setup() has run —
- * `window` may not exist yet at module-load time, but `globalThis` always does.
- */
+// Untyped accessor for the meaning-class API (showTransientError/showHint/
+// showRunFailure/...): keeps the red phase typecheck-clean; the names are
+// declared in types/notices.d.ts. globalThis rather than window, so importing
+// this module before any setup() has run is safe (window may not exist yet).
 export const w = /** @type {any} */ (globalThis);
 
-// --- The helpers -----------------------------------------------------------------
-
 /**
- * The committed U-node row the POST / stub streamed for the most recent send
- * (null before any send) — see the harness stub for the `u_${convId}_${seq}` id
- * scheme.
  * @returns {JDWireMessage | null}
  */
 export function lastSendUWireRow() {
@@ -62,8 +28,6 @@ export function lastSendUWireRow() {
 }
 
 /**
- * Set the open conversation (the #current-conversation-id input the guard and
- * the render-on-open path read). "" = none open.
  * @param {string} value
  */
 export function setOpenConversation(value) {
@@ -76,8 +40,7 @@ export function setOpenConversation(value) {
 
 /**
  * @param {string} needle
- * @returns {boolean} whether any stray (data-msg-id="") bubble in #messages
- * contains the needle text.
+ * @returns {boolean}
  */
 export function bubbleContains(needle) {
 	const bubbles = [...document.querySelectorAll('#messages [data-msg-id=""]')];
@@ -85,8 +48,6 @@ export function bubbleContains(needle) {
 }
 
 /**
- * The sidebar row's status span for a conversation (throws if the row is
- * missing — the conversation list must have rendered).
  * @param {string} convId
  * @returns {HTMLElement}
  */
@@ -113,8 +74,6 @@ export function hasErrorStatus(convId) {
 }
 
 /**
- * Assert the live-only record for convId is exactly { text, viewed } (throws
- * on any mismatch, including the record being absent).
  * @param {string} convId
  * @param {string} text
  * @param {boolean} viewed
@@ -128,7 +87,7 @@ export function expectRecord(convId, text, viewed) {
 	}
 }
 
-/** Assert there is no live-only record for convId. @param {string} convId */
+/** @param {string} convId */
 export function expectNoRecord(convId) {
 	if (JD.state.conversationErrors[convId] !== undefined) {
 		throw new Error(
@@ -138,9 +97,6 @@ export function expectNoRecord(convId) {
 }
 
 /**
- * Assert the live-only record for convId exists, its text contains the
- * needle, and its viewed flag matches (throws on any mismatch, including the
- * record being absent).
  * @param {string} convId
  * @param {string} needle
  * @param {boolean} viewed
@@ -159,9 +115,6 @@ export function expectRecordWith(convId, needle, viewed) {
 }
 
 /**
- * The held run's minted id (throws if no run is in flight). A function read of
- * the active harness state (the stub's closure assigns s.heldError, which
- * defeats a narrowed direct read).
  * @returns {string}
  */
 export function heldErrorId() {
@@ -170,11 +123,6 @@ export function heldErrorId() {
 	return s.heldError.id;
 }
 
-/**
- * Release the held error line of the in-flight chat run: the stream's ERROR
- * line (carrying the minted conversation_id) is enqueued and the stream
- * closes.
- */
 export function releaseHeldError() {
 	const s = requireSt();
 	if (!s.heldError) throw new Error("test: no held error line to release");
@@ -195,10 +143,6 @@ export function releaseHeldError() {
 }
 
 /**
- * Release the held terminal of the in-flight chat run as a STOPPED line (an
- * explicit user Stop — the run ended at a resumable leaf): the stream's
- * `{type:"stopped", seq}` line is enqueued and the stream closes, so
- * readRunResponse throws a RunStoppedError and sendMessage's stopped arm runs.
  * @param {number} seq
  */
 export function releaseHeldStopped(seq) {
@@ -214,8 +158,6 @@ export function releaseHeldStopped(seq) {
 }
 
 /**
- * One macrotask tick: drains every pending microtask chain (the stub's
- * immediately-resolving fetches and their follow-on state updates).
  * @returns {Promise<void>}
  */
 export function settle() {
@@ -223,12 +165,7 @@ export function settle() {
 }
 
 /**
- * Release the held terminal of the in-flight CONTINUE run as an ERROR line:
- * the stream's `{type:"error", error: detail}` line is enqueued and the stream
- * closes, so readRunResponse throws a RunFailedError(detail) and continueRun's
- * catch arm records it (keyed to the captured id, CONVA).
- * @param {string} detail the error line's detail (becomes the RunFailedError's
- * "run failed: <detail>" message body).
+ * @param {string} detail
  */
 export function releaseHeldContinue(detail) {
 	const s = requireSt();
@@ -251,12 +188,7 @@ export function releaseHeldContinue(detail) {
 }
 
 /**
- * Release the held terminal of the in-flight BRANCH run as an ERROR line (the
- * branch is not adopted — it simply fails): the stream's `{type:"error",
- * error: detail}` line is enqueued and the stream closes, so readRunResponse
- * throws a RunFailedError(detail) and branchMessage's catch arm records it
- * (keyed to the captured id, CONVA).
- * @param {string} detail the error line's detail.
+ * @param {string} detail
  */
 export function releaseHeldBranch(detail) {
 	const s = requireSt();
@@ -278,8 +210,6 @@ export function releaseHeldBranch(detail) {
 }
 
 /**
- * A longer macrotask wait (for the streaming idle-timer timeout facet, where
- * the JDTimeoutError fires after REQUEST_TIMEOUT_SECS, not on a microtask).
  * @param {number} ms
  * @returns {Promise<void>}
  */
@@ -287,29 +217,16 @@ export function wait(ms) {
 	return new Promise((r) => setTimeout(r, ms));
 }
 
-/**
- * Isolation reset for the plan-0147 facets: clear every U11 record, refresh
- * the sidebar, and reset the one-shot stub controls (so a facet's opt-in stub
- * mode cannot leak into the next). The seeded CONVA/CONVB rows and the minted
- * new-chat rows from I–K / a–c are left alone (they are the sidebar's
- * pre-existing rows; the new facets key on CONVA/CONVB).
- */
 export function resetSurfaces() {
 	const s = requireSt();
 	for (const k of Object.keys(JD.state.conversationErrors)) {
 		delete JD.state.conversationErrors[k];
 	}
 	window.renderConversationList();
-	// Clear the in-flight op/generation guards. A facet that throws mid-op in
-	// the RED phase (e.g. M's step-3 continueRun, left in-flight because it
-	// threw before releasing its held line) would otherwise leak
-	// inflightOps[CONVA] and make the NEXT facet's sendMessage/continueRun/
-	// branchMessage early-return at the inflight guard (conversation.js)
-	// without ever reaching the fetch — surfacing as a spurious "no held line
-	// to release". The leaked op's dangling stream is left open on purpose
-	// (consistent with the null-without-close of heldError/Continue/Branch
-	// below): never read to completion, it never settles, so it cannot
-	// pollute the next facet's shared state.
+	// Clearing these prevents a facet that threw mid-op from leaking
+	// inflightOps[CONVA], which would make the next facet's ops early-return
+	// at the inflight guards (conversation.js / branching.js:85) before any
+	// fetch.
 	for (const k of Object.keys(JD.state.inflightOps)) {
 		delete JD.state.inflightOps[k];
 	}
@@ -341,9 +258,7 @@ export function resetSurfaces() {
 	if (s.heldHang) {
 		try {
 			s.heldHang.close();
-		} catch {
-			// already closed/errored by the timeout — nothing to do
-		}
+		} catch {}
 		s.heldHang = null;
 	}
 }
