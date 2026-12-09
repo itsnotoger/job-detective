@@ -1,46 +1,22 @@
-//! Forest assertion methods.
-//!
-//! Contains the `ForestAssert` trait with typed assertions against DB state.
-
 use super::Forest;
 
-/// Trait for Forest assertion methods.
 pub trait ForestAssert {
-    /// Assert total message count across all conversations.
-    ///
-    /// Sums across ALL conversations in the forest: a fork scenario must
-    /// assert per-tree via `Tree` instead of relying on this aggregate.
     fn assert_node_count(&self, expected: usize) -> &Self;
 
-    /// Assert variant number for a node in the first conversation.
     fn assert_variant(&self, label: &str, expected: i64) -> &Self;
 
-    /// Assert child count for a node in the first conversation.
     fn assert_child_count(&self, label: &str, expected: usize) -> &Self;
 
-    /// Assert that reply content contains a substring.
     fn assert_reply_contains(&self, label: &str, substring: &str) -> &Self;
 
-    /// Assert that reply content equals the expected string exactly.
-    ///
-    /// Use when a substring assertion cannot discriminate (the fragment
-    /// appears nested inside a wrong output as well as in the right one).
     fn assert_reply_eq(&self, label: &str, expected: &str) -> &Self;
 
-    /// Assert parent relationship in the first conversation.
     fn assert_parent(&self, child_label: &str, expected_parent_label: &str) -> &Self;
 
-    /// Assert the first conversation's persisted dense bvcv map equals the
-    /// expected (label → variant) entries **exactly** — missing or extra
-    /// entries both fail. The expected list must be the COMPLETE dense key
-    /// set (every node with ≥1 child, including `=1` entries); labels are
-    /// resolved via the first conv's BranchCtx.
     fn assert_persisted_bvcv(&self, expected: &[(&str, i64)]) -> &Self;
 
-    /// Assert the first conversation contains no message with the label.
     fn assert_absent(&self, label: &str) -> &Self;
 
-    /// Assert that two specs produce the same tree structure.
     fn assert_same_structure(&self, spec_a: super::TreeSpec, spec_b: super::TreeSpec) -> &Self;
 }
 
@@ -209,8 +185,6 @@ impl ForestAssert for Forest {
         self
     }
 }
-
-// ── Helpers ────────────────────────────────────────────────────────────
 
 impl Forest {
     fn panic_assert(&self, label: &str, expected: impl std::fmt::Display, actual: impl std::fmt::Display) -> ! {
