@@ -1,18 +1,3 @@
-//! Grow steps for the RUN family: `Branch`, `Chat`, `Continue`
-//! (happy and rejection arms), `Navigate`, and the
-//! `ExpectChatRejected` / `ExpectBranchRejected` / `ExpectBranchRejectedRun`
-//! rejected-attempt steps.
-//!
-//! Each function is one `grow()` match arm's body, moved here (extended
-//! with per-op response capture — each op function records its op's
-//! response and returns its op auto-label); the locals the arm used
-//! (`tree`, `ctx`, `conv_id`, `chat_counts`, `branch_counts`,
-//! `op_counts`, `nav_op_idx`, `active_path`) are passed as parameters named
-//! exactly as those locals.
-//!
-//! The expect_*_rejected arms check only the error substring — the
-//! 400 status is a trailing TreeStep::ExpectStatus the builder pushes.
-
 use std::collections::HashMap;
 
 use serde_json::json;
@@ -43,11 +28,6 @@ impl Forest {
         branch_counts.insert(target_label.clone(), branch_n + 1);
         let op_label = format!("{}_branch_{branch_n}", target_label);
 
-        // Resolve the source run: any member walks up to the run's U node
-        // (the branch point) and its head (the member directly below the U).
-        // The run_id is "r_" + the head's id (the namespacing invariant,
-        // pinned in the DB). No DB read: the head id is a registered label,
-        // so the run_id is minted from the label here.
         let (_u_label, head_label) = run_anchor(tree, target_label);
         let head_id = ctx.require_id(&head_label);
         let source_run_id = format!("r_{head_id}");
@@ -83,10 +63,6 @@ impl Forest {
 
             let new_messages =
                 branch_resp["new_messages"].as_array().expect("branch response missing the new_messages array");
-            // The role IS the node kind: it discriminates the branch-flow
-            // staleness notice (DD5) from the tool nodes. Collected before
-            // run_labels so the notice node gets its `_notice` label; reused
-            // below for mark_synthetic.
             let roles: Vec<String> = new_messages
                 .iter()
                 .map(|nm| nm["role"].as_str().expect("new_messages[].role is string").to_string())
@@ -113,15 +89,6 @@ impl Forest {
                 ctx.register(label, nm["id"].as_str().expect("new_messages[].id is string"));
             }
 
-            // Record the new run in the structure tree: the run's first node
-            // hangs off the BRANCH POINT — the U node for a chat-kind
-            // conversation, the user-run-member kind notice N for an insight
-            // conversation (the branch point moved from U to N). The branch
-            // point is the first node's literal parent in the response
-            // (`new_messages[0].parent_message_id`); each subsequent node
-            // hangs off the previous (a linear run tail). Must run BEFORE the
-            // sync: the key-set assert below compares the response against
-            // this post-op mirror.
             let branch_point_label = ctx
                 .id_to_label
                 .get(
@@ -138,23 +105,11 @@ impl Forest {
             for j in 1..run_node_labels.len() {
                 tree.add(&run_node_labels[j], &run_node_labels[j - 1]);
             }
-            // Mark a branch-flow notice (stale branch — role `synthetic`): a
-            // run MEMBER of the new assistant run (carries the new run id),
-            // NOT a user-run-member, so it is never a branching point.
-            // `run_anchor` skips it to resolve the real head.
             for (i, role) in roles.iter().enumerate() {
                 if role == "synthetic" {
                     tree.mark_synthetic(&run_node_labels[i]);
                 }
             }
-            // Record run membership: a branch run's members are ALL its new
-            // nodes (head + tail) — the branch-flow notice, once modeled, IS a
-            // run member (carries the new run id, unlike the root/chat
-            // run-boundary notices), so it is included. `run_id = r_{head_id}`
-            // (head = the run's first node; the same id the testkit mints for
-            // the delete URL, modify.rs). Must run BEFORE the sync: the
-            // key-set assert below compares the response against this post-op
-            // mirror.
             let run_id = format!("r_{}", ctx.require_id(&run_node_labels[0]));
             tree.record_run_members(&run_node_labels, &run_id);
 
@@ -208,8 +163,6 @@ impl Forest {
             final_line.unwrap_or_else(|| panic!("no final (type-less) line in the NDJSON run response: {raw_text}"));
 
         let new_messages = resp["new_messages"].as_array().expect("chat response missing the new_messages array");
-        // The role IS the node kind: it discriminates the synthetic
-        // staleness notice from the tool nodes.
         let roles: Vec<String> = new_messages
             .iter()
             .map(|nm| nm["role"].as_str().expect("new_messages[].role is string").to_string())
@@ -252,28 +205,12 @@ impl Forest {
             let parent = if i == 0 { target_label } else { &labels[i - 1] };
             tree.add(&labels[i], parent);
         }
-        // The chain's first node is the turn user (U) node — the ONLY
-        // node that carries a dense bvcv entry. Marking it narrows the
-        // U-key oracles (nodes_with_children / derive_active_path) to the
-        // turn anchor; the run-internal (non-U) nodes are never bvcv keys
-        // even though they have a forced linear child.
         tree.mark_user(&labels[0]);
-        // Mark synthetic run-boundary notices (the staleness notice — role
-        // `synthetic`, `run_id NULL`, a run-boundary node the run head
-        // hangs off). `run_anchor` skips these to resolve the real head
-        // (the first non-synthetic node below the U).
         for (i, role) in roles.iter().enumerate() {
             if role == "synthetic" {
                 tree.mark_synthetic(&labels[i]);
             }
         }
-        // Record run membership: the run's members are the chain's
-        // non-synthetic, non-user nodes (head + internals); the chat-flow
-        // staleness notice (role `synthetic`, run_id NULL) is NOT a member
-        // and is excluded, so it survives a run delete by construction.
-        // `run_id = r_{head_id}` — the same id the testkit mints for the
-        // delete URL (modify.rs). Must run BEFORE the sync: the key-set
-        // assert below compares the response against this post-op mirror.
         let members: Vec<String> =
             labels.iter().filter(|l| !tree.is_synthetic(l) && !tree.is_user(l)).cloned().collect();
         let head = members.first().expect("chat run must have a head (the first run member)");
@@ -542,15 +479,9 @@ impl Forest {
             Some(rid) => Some(rid.to_string()),
             None => None,
         };
-        // Happy-arm gate: form A with a `run_id` that resolves to a head
-        // registered in THIS tree — the run must be the viewed run: the
-        // backend's TargetViewed check is on the run's derived leaf, which
-        // is on the active path iff the run's head is (the run's spine is
-        // linear and the active path is a contiguous root→leaf chain). A
-        // frontend user only continues a run they are viewing. An
-        // unresolvable `run_id` (a malformed / cross-conv raw literal) and
-        // form B (the viewed head is implicit) are ungateable here — the
-        // backend's own validation decides (404 / 400).
+        // Only form A is gated: unresolvable run_id and form B cannot be
+        // validated test-side; the backend's TargetViewed check on the run's
+        // derived leaf decides 404/400.
         if expected_error.is_none() {
             if let Some(rid) = run_id.as_deref() {
                 if let Some(head_id) = rid.strip_prefix("r_") {
@@ -638,11 +569,6 @@ impl Forest {
                 tree.add(&position_labels[i], &position_labels[i - 1]);
             }
         }
-        // Mark synthetic new nodes (a truncation notice in the [N, A]
-        // resume shape, or a staleness notice) so run_anchor skips them.
-        // Idempotent, so safe over all positions (a re-reported node is a
-        // tool_result, never synthetic — the loop simply sees no synthetic
-        // role for it).
         for i in 0..position_labels.len() {
             if new_messages[i]["role"].as_str() == Some("synthetic") {
                 tree.mark_synthetic(&position_labels[i]);
