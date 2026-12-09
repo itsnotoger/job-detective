@@ -2,45 +2,7 @@
 /// <reference path="../global.d.ts" />
 import { Window as HappyDomWindow } from "happy-dom";
 
-/**
- * connectivity_chip_dom_test.js — the top-bar connectivity chip: the chip as
- * the first line of defense (sole in-row elastic), whole-block wrap as the
- * fallback (the 0090 mobile fit).
- *
- * `setConnectivity` (app.js) takes `(status, detail)`, sets the status class
- * on `#connectivity-status`, and always writes a single flat text node —
- * `text.textContent = detail` — never split into spans, never parsed, so a
- * detail containing " (" cannot split.
- *
- * Layout (shell.css): `#top-bar` and `.top-bar-right` are `flex-wrap: wrap`
- * (a two-tier space budget). The chip is the first line of defense, the
- * sole in-row elastic (`flex: 0 1 auto; min-width: 0`): it grows to its
- * natural one-line width and absorbs tight-space pressure by wrapping its
- * flat text (the spaces in the string ARE the soft linebreaks) via
- * `overflow-wrap: break-word`, with no max-width cap. Only when the
- * non-elastic floor exceeds the row width do whole blocks drop to a second
- * row (the 0090 mobile fit, restored by 0155). The settings blocks
- * (`.top-bar-left`, `.selection-area`, `.tool-toggle`) and the dot are
- * `flex-shrink: 0` and refuse to shrink, which keeps the shrink staged.
- *
- * The states are driven via `window.setConnectivity` directly (the export
- * exists for exactly this) after the real app init runs against the stubbed
- * fetch — the assertions read the DOM the real code produced. Reverting the
- * flat path to a slice or span design makes the ok and err cases fail (a
- * " (" in the detail would split into spans), and removing the
- * wrap/shrink rules makes the layout-invariant assertions fail, so the
- * tests are not vacuous.
- *
- * Run: `deno task --cwd frontend test-one test/connectivity_chip_dom_test.js`;
- * also part of `deno task --cwd frontend validate`.
- */
-
-// --- The self-contained classic-script-faithful harness -----------------------
-
 const win = new HappyDomWindow();
-// `window` === the global object (classic-script `window.X` assignments land
-// on the global, as in the browser); `document` === this test's happy-dom
-// document.
 globalThis.window = /** @type {Window & typeof globalThis} */ (globalThis);
 globalThis.document = /** @type {Document} */ (
 	/** @type {unknown} */ (win.document)
@@ -54,13 +16,8 @@ if (!document.body)
 	throw new Error("harness: happy-dom's document has no body");
 document.body.innerHTML = bodyMatch[1];
 
-// The real stylesheet — the layout invariants (flex-wrap, flex-shrink,
-// overflow-wrap) live here. Loaded as a cascade source so the computed-style assertions
-// read what the app actually ships (pattern: apps_scroll_dom_test.js).
 const css = await Deno.readTextFile(new URL("../shell.css", import.meta.url));
 document.head.innerHTML = `<style>${css}</style>`;
-
-// --- The stub's questions (the GET /calibration/questions source of truth) ----
 
 /** @returns {Array<CalibrationQuestion>} */
 function makeQuestions() {
@@ -168,17 +125,11 @@ for (const resolved of resolvedSrcs) {
 // biome-ignore lint/security/noGlobalEval: deliberate — classic-script fidelity
 globalThis.eval(loadedTexts.join(";\n"));
 
-// No-op the generations poll: a recurring timer that would hang the Deno runner.
 window.discoverActiveGenerations = async () => {};
 
 await new Promise((r) => setTimeout(r, 10));
 
-// --- Helpers -------------------------------------------------------------------
-
 /**
- * Computed style via happy-dom. Cross-library interop boundary: `document`
- * is DOM-lib-typed, but the nodes are happy-dom's (pattern:
- * sidebar_menu_dom_test.js).
  * @param {Element} el
  * @returns {CSSStyleDeclaration}
  */
@@ -195,7 +146,6 @@ function computedStyle(el) {
 }
 
 /**
- * The chip + its text element (precondition-checked once per case).
  * @returns {{ chip: HTMLElement, text: HTMLElement }}
  */
 function chipEls() {
@@ -212,8 +162,6 @@ function chipEls() {
 	return { chip, text };
 }
 
-// --- The tests -------------------------------------------------------------------
-
 Deno.test("ok state: flat full string, wrap + staged-shrink layout invariants", () => {
 	window.setConnectivity("ok", "Connected (anthropic_compatible)");
 	const { chip, text } = chipEls();
@@ -223,9 +171,6 @@ Deno.test("ok state: flat full string, wrap + staged-shrink layout invariants", 
 			`FAIL: chip missing class "ok" (classes: ${chip.className})`,
 		);
 
-	// The flat path never splits the detail: no element children at all
-	// (a slicing or suffix-span regression would split " (anthropic_
-	// compatible)" into spans).
 	if (text.children.length !== 0)
 		throw new Error(
 			`FAIL: expected a single flat text node (no element children), got ${text.children.length} (slicing/span regression?)`,
@@ -240,9 +185,6 @@ Deno.test("ok state: flat full string, wrap + staged-shrink layout invariants", 
 			`FAIL: flat text (got ${JSON.stringify(text.textContent)}, expected "Connected (anthropic_compatible)")`,
 		);
 
-	// Layout invariants (shell.css): whole blocks wrap to a second row only
-	// below the non-elastic floor (the 0090 mobile fit, restored by 0155);
-	// in-row, the staged shrink is the chip ALONE.
 	const topBar = /** @type {HTMLElement | null} */ (
 		document.getElementById("top-bar")
 	);
@@ -262,8 +204,6 @@ Deno.test("ok state: flat full string, wrap + staged-shrink layout invariants", 
 			`FAIL: shell.css: .top-bar-right must compute flex-wrap: wrap (computed: ${JSON.stringify(topRightCs.flexWrap)})`,
 		);
 
-	// The chip is the sole elastic: it shrinks (flex-shrink non-zero) and
-	// floors at min-width 0.
 	const chipCs = computedStyle(chip);
 	if (chipCs.flexShrink === "0" || chipCs.flexShrink === "")
 		throw new Error(
@@ -274,7 +214,6 @@ Deno.test("ok state: flat full string, wrap + staged-shrink layout invariants", 
 			`FAIL: shell.css: #connectivity-status must floor at min-width: 0 (computed: ${JSON.stringify(chipCs.minWidth)})`,
 		);
 
-	// The dot never squashes as the chip yields.
 	const dot = /** @type {HTMLElement | null} */ (chip.querySelector(".dot"));
 	if (!dot) throw new Error("precondition: #connectivity-status .dot missing");
 	const dotCs = computedStyle(dot);
@@ -283,7 +222,6 @@ Deno.test("ok state: flat full string, wrap + staged-shrink layout invariants", 
 			`FAIL: shell.css: #connectivity-status .dot must compute flex-shrink: 0 (computed: ${JSON.stringify(dotCs.flexShrink)})`,
 		);
 
-	// The flat text wraps as the chip narrows — with no growth cap.
 	const textCs = computedStyle(text);
 	if (textCs.overflowWrap !== "break-word")
 		throw new Error(
@@ -294,8 +232,6 @@ Deno.test("ok state: flat full string, wrap + staged-shrink layout invariants", 
 			`FAIL: shell.css: #connectivity-text must carry no max-width cap (computed: ${JSON.stringify(textCs.maxWidth)})`,
 		);
 
-	// The settings blocks refuse to shrink — what makes the shrink staged,
-	// not simultaneous.
 	const sel = /** @type {HTMLElement | null} */ (
 		document.querySelector(".selection-area")
 	);
@@ -325,9 +261,6 @@ Deno.test("err state: the detail stays a single flat text node (no slice)", () =
 			`FAIL: chip missing class "err" (classes: ${chip.className})`,
 		);
 
-	// The flat path must not parse the detail: no element children at all
-	// (a string-slice regression would split " (HTTP 500: boom)" into
-	// main/suffix spans — this case is the gate for the no-slice rule).
 	if (text.children.length !== 0)
 		throw new Error(
 			`FAIL: expected a single flat text node (no element children), got ${text.children.length} (string-slicing regression?)`,
