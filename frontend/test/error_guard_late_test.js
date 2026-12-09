@@ -1,13 +1,6 @@
 /// <reference lib="deno.ns" />
 /// <reference path="../global.d.ts" />
 
-/**
- * error_guard_late_test.js — the LATE-rejection facets
- * (XCD-send/continue/branch + XAF-send/continue/branch): a
- * late failure re-emission wiggles the HELD record bubble in
- * place.
- */
-
 import { CONVA, setup } from "./error_guard_harness.js";
 import {
 	expectRecord,
@@ -27,18 +20,16 @@ Deno.test("U11 XCD-send (existing chat, backend down, LATE rejection): a repeate
 	setOpenConversation(CONVA);
 	const needle = "Failed to fetch (XCD-send)";
 	const recordText = `Error: ${needle}`;
-	const LATE_MS = 500; // > CLEAR_GRACE_MS (200): a fixed clock cannot outlast it
+	const LATE_MS = 500; // LATE_MS 500 > CLEAR_GRACE_MS (200): a fixed clock would have expired before this late rejection arrived; the mechanism is event-based, so the hold survives
 
-	/** @type {HTMLElement | null} send 1's bubble - the identity reference. */
+	/** @type {HTMLElement | null} */
 	let bubble1 = null;
-	/** @type {number} shake-once re-triggers observed on send 1's bubble. */
+	/** @type {number} */
 	let shakeAdds = 0;
-	/** @type {number} fade-out-once adds on send 1's bubble (the flash detector). */
+	/** @type {number} */
 	let fadeAdds = 0;
 
 	/**
-	 * Assert exactly one stray bubble containing the needle; when bubble1 is
-	 * set, check element identity against it.
 	 * @param {string} stage
 	 * @returns {HTMLElement} the asserted bubble.
 	 */
@@ -60,9 +51,6 @@ Deno.test("U11 XCD-send (existing chat, backend down, LATE rejection): a repeate
 		return b;
 	};
 
-	// Send 1: the backend is down and the transport rejection arrives LATE
-	// (no response ever arrives, so event (a) never fires). The op's catch
-	// re-emit records against the EXISTING conversation id (kind "record").
 	st.nextSendConvId = CONVA;
 	st.nextSendThrowMsg = needle;
 	st.nextSendThrowDelayMs = LATE_MS;
@@ -82,10 +70,6 @@ Deno.test("U11 XCD-send (existing chat, backend down, LATE rejection): a repeate
 	};
 	const shakesAfterOp1 = shakeAdds;
 
-	// Send 2: the SAME late failure on the SAME conversation. The op-start
-	// clear must HOLD the record bubble (not destroy it); the late re-emission
-	// must WIGGLE the held element in place (event (b) only fires at settle,
-	// AFTER the catch re-emit, so no clock has been armed yet).
 	st.nextSendConvId = CONVA;
 	st.nextSendThrowMsg = needle;
 	st.nextSendThrowDelayMs = LATE_MS;
@@ -107,8 +91,6 @@ Deno.test("U11 XCD-send (existing chat, backend down, LATE rejection): a repeate
 		throw new Error(
 			"FAIL (XCD-send op2): the late re-emission must re-trigger shake-once on the existing record bubble",
 		);
-	// The wiggle UN-HOLDS the bubble: it persists well past any grace window,
-	// and the record stays consistent with it.
 	await wait(300);
 	assertOneBubble("op2-survive");
 	if (fadeAdds !== 0)
@@ -141,18 +123,16 @@ Deno.test("U11 XCD-continue (existing chat, backend down, LATE rejection): a rep
 	setOpenConversation(CONVA);
 	const needle = "Failed to fetch (XCD-continue)";
 	const recordText = `Continue: Error: ${needle}`;
-	const LATE_MS = 500; // > CLEAR_GRACE_MS (200): a fixed clock cannot outlast it
+	const LATE_MS = 500; // LATE_MS 500 > CLEAR_GRACE_MS (200): a fixed clock would have expired before this late rejection arrived; the mechanism is event-based, so the hold survives
 
-	/** @type {HTMLElement | null} continue 1's bubble - the identity reference. */
+	/** @type {HTMLElement | null} */
 	let bubble1 = null;
-	/** @type {number} shake-once re-triggers observed on continue 1's bubble. */
+	/** @type {number} */
 	let shakeAdds = 0;
-	/** @type {number} fade-out-once adds on continue 1's bubble (the flash detector). */
+	/** @type {number} */
 	let fadeAdds = 0;
 
 	/**
-	 * Assert exactly one stray bubble containing the needle; when bubble1 is
-	 * set, check element identity against it.
 	 * @param {string} stage
 	 * @returns {HTMLElement} the asserted bubble.
 	 */
@@ -174,10 +154,6 @@ Deno.test("U11 XCD-continue (existing chat, backend down, LATE rejection): a rep
 		return b;
 	};
 
-	// Continue 1: the backend is down and the transport rejection arrives
-	// LATE (no response ever arrives, so event (a) never fires). The op's
-	// catch re-emit records against the EXISTING conversation id (kind
-	// "record"), prefixed with the operation name.
 	st.nextContinueThrowMsg = needle;
 	st.nextContinueThrowDelayMs = LATE_MS;
 	const p1 = window.continueRun("u1");
@@ -197,10 +173,6 @@ Deno.test("U11 XCD-continue (existing chat, backend down, LATE rejection): a rep
 	};
 	const shakesAfterOp1 = shakeAdds;
 
-	// Continue 2: the SAME late failure. The op-start clear must HOLD the
-	// record bubble (not destroy it); the late re-emission must WIGGLE the
-	// held element in place (event (b) only fires at settle, AFTER the catch
-	// re-emit, so no clock has been armed yet).
 	st.nextContinueThrowMsg = needle;
 	st.nextContinueThrowDelayMs = LATE_MS;
 	const p2 = window.continueRun("u1");
@@ -222,8 +194,6 @@ Deno.test("U11 XCD-continue (existing chat, backend down, LATE rejection): a rep
 		throw new Error(
 			"FAIL (XCD-continue op2): the late re-emission must re-trigger shake-once on the existing record bubble",
 		);
-	// The wiggle UN-HOLDS the bubble: it persists well past any grace window,
-	// and the record stays consistent with it.
 	await wait(300);
 	assertOneBubble("op2-survive");
 	if (fadeAdds !== 0)
@@ -270,18 +240,16 @@ Deno.test("U11 XCD-branch (existing chat, backend down, LATE rejection): a repea
 	setOpenConversation(CONVA);
 	const needle = "Failed to fetch (XCD-branch)";
 	const recordText = `Branch: Error: ${needle}`;
-	const LATE_MS = 500; // > CLEAR_GRACE_MS (200): a fixed clock cannot outlast it
+	const LATE_MS = 500; // LATE_MS 500 > CLEAR_GRACE_MS (200): a fixed clock would have expired before this late rejection arrived; the mechanism is event-based, so the hold survives
 
-	/** @type {HTMLElement | null} branch 1's bubble - the identity reference. */
+	/** @type {HTMLElement | null} */
 	let bubble1 = null;
-	/** @type {number} shake-once re-triggers observed on branch 1's bubble. */
+	/** @type {number} */
 	let shakeAdds = 0;
-	/** @type {number} fade-out-once adds on branch 1's bubble (the flash detector). */
+	/** @type {number} */
 	let fadeAdds = 0;
 
 	/**
-	 * Assert exactly one stray bubble containing the needle; when bubble1 is
-	 * set, check element identity against it.
 	 * @param {string} stage
 	 * @returns {HTMLElement} the asserted bubble.
 	 */
@@ -303,10 +271,6 @@ Deno.test("U11 XCD-branch (existing chat, backend down, LATE rejection): a repea
 		return b;
 	};
 
-	// Branch 1: the backend is down and the transport rejection arrives LATE
-	// (no response ever arrives, so event (a) never fires). The op's catch
-	// re-emit records against the EXISTING conversation id (kind "record"),
-	// prefixed with the operation name.
 	st.nextBranchThrowMsg = needle;
 	st.nextBranchThrowDelayMs = LATE_MS;
 	const p1 = window.branchMessage("a1");
@@ -324,10 +288,6 @@ Deno.test("U11 XCD-branch (existing chat, backend down, LATE rejection): a repea
 	};
 	const shakesAfterOp1 = shakeAdds;
 
-	// Branch 2: the SAME late failure. The op-start clear must HOLD the
-	// record bubble (not destroy it); the late re-emission must WIGGLE the
-	// held element in place (event (b) only fires at settle, AFTER the catch
-	// re-emit, so no clock has been armed yet).
 	st.nextBranchThrowMsg = needle;
 	st.nextBranchThrowDelayMs = LATE_MS;
 	const p2 = window.branchMessage("a1");
@@ -347,8 +307,6 @@ Deno.test("U11 XCD-branch (existing chat, backend down, LATE rejection): a repea
 		throw new Error(
 			"FAIL (XCD-branch op2): the late re-emission must re-trigger shake-once on the existing record bubble",
 		);
-	// The wiggle UN-HOLDS the bubble: it persists well past any grace window,
-	// and the record stays consistent with it.
 	await wait(300);
 	assertOneBubble("op2-survive");
 	if (fadeAdds !== 0)
@@ -358,33 +316,21 @@ Deno.test("U11 XCD-branch (existing chat, backend down, LATE rejection): a repea
 	expectRecord(CONVA, recordText, true);
 });
 
-// --- Inc 10 (plan 0150): 2xx-accepted-then-relay-failure wiggle (XAF) --------
-// The three streaming run ops return 200 at ACCEPTANCE; the provider failure
-// arrives LATER as a relayed error line (RunFailedError). The 2xx acceptance
-// must NOT arm the grace (the relay can still fail): the grace arms only on a
-// NON-2xx response (synchronous failure) or at op settle. A same-text
-// re-failure must wiggle the SAME bubble in place (hold + grace), including
-// across the mid-op full re-render that relaying the U node triggers (the
-// held element is re-attached - same DOM element identity, no fade, no fresh
-// append).
-
 Deno.test("U11 XAF-send (existing chat, 2xx accepted, LATE relay failure): a repeated failed SEND wiggles the SAME record bubble in place (the 2xx acceptance never arms the grace)", async () => {
 	resetSurfaces();
 	setOpenConversation(CONVA);
 	const needle = "provider exploded: convA-boom";
 	const recordText = `run failed: ${needle}`;
-	const LATE_MS = 500; // > CLEAR_GRACE_MS (200): a 2xx-armed clock would fire first
+	const LATE_MS = 500; // LATE_MS 500 > CLEAR_GRACE_MS (200): a grace clock armed at the 2xx acceptance would have expired before the relayed failure; the event-based hold survives because the settle event arms it in time
 
-	/** @type {HTMLElement | null} send 1's bubble - the identity reference. */
+	/** @type {HTMLElement | null} */
 	let bubble1 = null;
-	/** @type {number} shake-once re-triggers observed on send 1's bubble. */
+	/** @type {number} */
 	let shakeAdds = 0;
-	/** @type {number} fade-out-once adds on send 1's bubble (the flash detector). */
+	/** @type {number} */
 	let fadeAdds = 0;
 
 	/**
-	 * Assert exactly one stray bubble containing the needle; when bubble1 is
-	 * set, check element identity against it.
 	 * @param {string} stage
 	 * @returns {HTMLElement} the asserted bubble.
 	 */
@@ -406,11 +352,6 @@ Deno.test("U11 XAF-send (existing chat, 2xx accepted, LATE relay failure): a rep
 		return b;
 	};
 
-	// Send 1: the 200 acceptance arrives (the U node is relayed, holding the
-	// stream open); the provider failure is relayed LATE (past CLEAR_GRACE_MS,
-	// so a grace clock armed at the 2xx would have expired the held record by
-	// then). The op's catch re-emit records against the EXISTING conversation
-	// id (kind "record").
 	st.nextSendConvId = CONVA;
 	const p1 = window.sendMessage("XAF-send one");
 	await settle();
@@ -435,11 +376,6 @@ Deno.test("U11 XAF-send (existing chat, 2xx accepted, LATE relay failure): a rep
 	};
 	const shakesAfterOp1 = shakeAdds;
 
-	// Send 2: the SAME late relay failure. The op-start clear HOLDS the record
-	// bubble; the 200 acceptance must NOT arm the grace (the relay can still
-	// fail); the late re-emission must WIGGLE the held element in place -
-	// re-attaching it across the mid-op full re-render the relayed U node
-	// triggers (same DOM element identity, no fade, no fresh append).
 	st.nextSendConvId = CONVA;
 	const p2 = window.sendMessage("XAF-send two");
 	await settle();
@@ -466,8 +402,6 @@ Deno.test("U11 XAF-send (existing chat, 2xx accepted, LATE relay failure): a rep
 		throw new Error(
 			"FAIL (XAF-send op2): the late re-emission must re-trigger shake-once on the existing record bubble",
 		);
-	// The wiggle UN-HOLDS the bubble: it persists well past any grace window,
-	// and the record stays consistent with it.
 	await wait(300);
 	assertOneBubble("op2-survive");
 	if (fadeAdds !== 0)
@@ -500,18 +434,16 @@ Deno.test("U11 XAF-continue (existing chat, 2xx accepted, LATE relay failure): a
 	setOpenConversation(CONVA);
 	const needle = "provider exploded: xaf-continue-boom";
 	const recordText = `Continue: run failed: ${needle}`;
-	const LATE_MS = 500; // > CLEAR_GRACE_MS (200): a 2xx-armed clock would fire first
+	const LATE_MS = 500; // LATE_MS 500 > CLEAR_GRACE_MS (200): a grace clock armed at the 2xx acceptance would have expired before the relayed failure; the event-based hold survives because the settle event arms it in time
 
-	/** @type {HTMLElement | null} continue 1's bubble - the identity reference. */
+	/** @type {HTMLElement | null} */
 	let bubble1 = null;
-	/** @type {number} shake-once re-triggers observed on continue 1's bubble. */
+	/** @type {number} */
 	let shakeAdds = 0;
-	/** @type {number} fade-out-once adds on continue 1's bubble (the flash detector). */
+	/** @type {number} */
 	let fadeAdds = 0;
 
 	/**
-	 * Assert exactly one stray bubble containing the needle; when bubble1 is
-	 * set, check element identity against it.
 	 * @param {string} stage
 	 * @returns {HTMLElement} the asserted bubble.
 	 */
@@ -533,10 +465,6 @@ Deno.test("U11 XAF-continue (existing chat, 2xx accepted, LATE relay failure): a
 		return b;
 	};
 
-	// Continue 1: the 200 acceptance arrives (only the status line is relayed
-	// before the hold - no re-render); the provider failure is relayed LATE.
-	// The op's catch re-emit records against the EXISTING conversation id
-	// (kind "record"), prefixed with the operation name.
 	const p1 = window.continueRun("u1");
 	await settle();
 	if (!st.heldContinue)
@@ -560,9 +488,6 @@ Deno.test("U11 XAF-continue (existing chat, 2xx accepted, LATE relay failure): a
 	};
 	const shakesAfterOp1 = shakeAdds;
 
-	// Continue 2: the SAME late relay failure. The op-start clear HOLDS the
-	// record bubble; the 200 acceptance must NOT arm the grace; the late
-	// re-emission must WIGGLE the held element in place.
 	const p2 = window.continueRun("u1");
 	await settle();
 	if (!st.heldContinue)
@@ -588,8 +513,6 @@ Deno.test("U11 XAF-continue (existing chat, 2xx accepted, LATE relay failure): a
 		throw new Error(
 			"FAIL (XAF-continue op2): the late re-emission must re-trigger shake-once on the existing record bubble",
 		);
-	// The wiggle UN-HOLDS the bubble: it persists well past any grace window,
-	// and the record stays consistent with it.
 	await wait(300);
 	assertOneBubble("op2-survive");
 	if (fadeAdds !== 0)
@@ -636,18 +559,16 @@ Deno.test("U11 XAF-branch (existing chat, 2xx accepted, LATE relay failure): a r
 	setOpenConversation(CONVA);
 	const needle = "provider exploded: xaf-branch-boom";
 	const recordText = `Branch: run failed: ${needle}`;
-	const LATE_MS = 500; // > CLEAR_GRACE_MS (200): a 2xx-armed clock would fire first
+	const LATE_MS = 500; // LATE_MS 500 > CLEAR_GRACE_MS (200): a grace clock armed at the 2xx acceptance would have expired before the relayed failure; the event-based hold survives because the settle event arms it in time
 
-	/** @type {HTMLElement | null} branch 1's bubble - the identity reference. */
+	/** @type {HTMLElement | null} */
 	let bubble1 = null;
-	/** @type {number} shake-once re-triggers observed on branch 1's bubble. */
+	/** @type {number} */
 	let shakeAdds = 0;
-	/** @type {number} fade-out-once adds on branch 1's bubble (the flash detector). */
+	/** @type {number} */
 	let fadeAdds = 0;
 
 	/**
-	 * Assert exactly one stray bubble containing the needle; when bubble1 is
-	 * set, check element identity against it.
 	 * @param {string} stage
 	 * @returns {HTMLElement} the asserted bubble.
 	 */
@@ -669,10 +590,6 @@ Deno.test("U11 XAF-branch (existing chat, 2xx accepted, LATE relay failure): a r
 		return b;
 	};
 
-	// Branch 1: the 200 acceptance arrives (the stream holds immediately - no
-	// status line, no rows: the branch is never adopted); the provider failure
-	// is relayed LATE. The op's catch re-emit records against the EXISTING
-	// conversation id (kind "record"), prefixed with the operation name.
 	const p1 = window.branchMessage("a1");
 	await settle();
 	if (!st.heldBranch)
@@ -695,9 +612,6 @@ Deno.test("U11 XAF-branch (existing chat, 2xx accepted, LATE relay failure): a r
 	};
 	const shakesAfterOp1 = shakeAdds;
 
-	// Branch 2: the SAME late relay failure. The op-start clear HOLDS the
-	// record bubble; the 200 acceptance must NOT arm the grace; the late
-	// re-emission must WIGGLE the held element in place.
 	const p2 = window.branchMessage("a1");
 	await settle();
 	if (!st.heldBranch)
@@ -722,8 +636,6 @@ Deno.test("U11 XAF-branch (existing chat, 2xx accepted, LATE relay failure): a r
 		throw new Error(
 			"FAIL (XAF-branch op2): the late re-emission must re-trigger shake-once on the existing record bubble",
 		);
-	// The wiggle UN-HOLDS the bubble: it persists well past any grace window,
-	// and the record stays consistent with it.
 	await wait(300);
 	assertOneBubble("op2-survive");
 	if (fadeAdds !== 0)
