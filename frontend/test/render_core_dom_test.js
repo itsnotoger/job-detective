@@ -2,14 +2,6 @@
 /// <reference path="../global.d.ts" />
 import { Window as HappyDomWindow } from "happy-dom";
 
-/**
- * Probes the provisional window end-to-end: the provisional node's chrome and
- * click resolve through the regular run-resolution path (no provisional
- * shortcut), in both shapes (quiet head, stale notice).
- *
- * Run: `deno test --config test/deno.json test/render_core_dom_test.js` (from frontend/).
- */
-
 const win = new HappyDomWindow();
 globalThis.window = /** @type {Window & typeof globalThis} */ (globalThis);
 globalThis.document = /** @type {Document} */ (
@@ -25,9 +17,6 @@ window.isConversationGenerating = () => false;
 
 /** @type {string[]} */
 const loadedTexts = [];
-// render_notices.js is a dependency of branching.js (the U11
-// clearRunFailure call in navigateBranch) — the harness must load the
-// real set, not a shortcut around it.
 for (const file of [
 	"state.js",
 	"tree.js",
@@ -279,9 +268,6 @@ Deno.test("provisional navigation (quiet head): ◀ re-points to the old sibling
 	cancelViewFlush();
 });
 
-// --- X6: the attach-replay ellipsis is location-aware ---------------------------
-// Gate: reapplyInProgressEllipsis (doc in types/tree.d.ts) — exercised directly, no reload/SSE.
-
 /** @type {Message} */
 const x6U = {
 	id: "u1",
@@ -483,16 +469,6 @@ Deno.test("X7 gate (0131): no ghost at an unrelated single-variant tail; the gen
 	window.isConversationGenerating = () => false;
 });
 
-// --- D4 (0147): the send's provisional ellipsis derives from reload-
-// surviving data, not the send-time-only bits -------------------------------
-// A send (chat) learns no run identity before the first real message: the
-// backend U row's run_id is NULL and the assistant node is persisted only
-// with the first assistant message. After a reload the send-time bits are
-// gone and the replay never seeds a run identity (there is no node to carry
-// one) - so the gate must derive the provisional from what survives: the
-// path reconstructed from the DB snapshot (which ends at the send's anchor
-// U) and the server's active-generation set.
-
 /** @type {Message} */
 const d4U = {
 	id: "u1",
@@ -548,10 +524,6 @@ Deno.test("D4 (navigate-back): with the send-time bits gone, the ellipsis restor
 	);
 	messagesDiv.innerHTML = "";
 
-	// The post-reload state: the path reconstructed from the DB ends at the
-	// send's anchor U (run_id NULL); the server says the conversation is
-	// generating; the send-time bits and the run identity are all empty (the
-	// chat replay never seeds a run id - no provisional node to carry one).
 	JD.state.messageById = { u1: d4U, d4a: d4a, d4b: d4b, d4u: d4Anchor };
 	JD.state.bvcv = { u1: 1, d4a: 1 };
 	buildTree();
@@ -559,8 +531,6 @@ Deno.test("D4 (navigate-back): with the send-time bits gone, the ellipsis restor
 	window.isConversationGenerating = () => true;
 	JD.state.inflightGenerations = {};
 	JD.state.activeGenerationRun = {};
-	// The poll's anchor_node: the send's anchor U (d4u) is the node id the
-	// identity gate compares the visible tail against.
 	JD.state.activeGenerationAnchor = { c1: "d4u" };
 	JD.state.activePath = [
 		["u1", 0],
@@ -568,7 +538,6 @@ Deno.test("D4 (navigate-back): with the send-time bits gone, the ellipsis restor
 		["d4u", 0],
 	];
 
-	// Navigate to the completed sibling: the ellipsis must not land there.
 	navigateBranch("d4a", 1);
 	cancelViewFlush();
 	if (!renderedPath) {
@@ -589,7 +558,6 @@ Deno.test("D4 (navigate-back): with the send-time bits gone, the ellipsis restor
 		);
 	}
 
-	// Navigate back to the generating branch: the ellipsis MUST restore.
 	navigateBranch("d4b", -1);
 	cancelViewFlush();
 	if (!renderedPath) {
@@ -603,7 +571,7 @@ Deno.test("D4 (navigate-back): with the send-time bits gone, the ellipsis restor
 			`D4 (ii): navigation back must land on the send's anchor U (d4u) - got ${JSON.stringify(back)}`,
 		);
 	}
-	window.reapplyInProgressEllipsis(); // renderNavigation's chokepoint (tree.js)
+	window.reapplyInProgressEllipsis();
 	if (!messagesDiv.querySelector(".in-progress")) {
 		throw new Error(
 			"D4 (ii): navigating back to the generating branch MUST restore the in-pane ellipsis - it derives from reload-surviving data (the DB path ending at the send's anchor U + the server's active-generation set), not the send-time-only bits",
@@ -660,11 +628,6 @@ Deno.test("D4 (reconnect): a fresh render on the generating branch shows the ell
 	);
 	messagesDiv.innerHTML = "";
 
-	// Fresh page state after a reload mid-send: the path is reconstructed from
-	// the DB snapshot (the U row is committed before the run starts, so the
-	// path ends at the send's anchor U - run_id NULL); the server's
-	// active-generation set is seeded by the sync/poll; the send-time bits and
-	// the run identity are empty (the chat replay never seeds a run id).
 	JD.state.messageById = { x9u: x9U, x9a: x9A, x9u2: x9U2 };
 	JD.state.bvcv = { x9u: 1, x9a: 1 };
 	buildTree();
@@ -672,8 +635,6 @@ Deno.test("D4 (reconnect): a fresh render on the generating branch shows the ell
 	window.isConversationGenerating = () => true;
 	JD.state.inflightGenerations = {};
 	JD.state.activeGenerationRun = {};
-	// The poll's anchor_node: the send's anchor U (x9u2) is the node id the
-	// identity gate compares the visible tail against.
 	JD.state.activeGenerationAnchor = { c1: "x9u2" };
 	JD.state.activePath = [
 		["x9u", 0],
@@ -693,13 +654,6 @@ Deno.test("D4 (reconnect): a fresh render on the generating branch shows the ell
 	window.openConversationId = () => null;
 	window.isConversationGenerating = () => false;
 });
-
-// --- D5 (0147): the ellipsis is the anchor id, not the shape ----------------
-// The D4 shape gate (a user tail with run_id NULL) fires on ANY sibling whose
-// tail is a childless U, not just the live send's anchor. The fix carries the
-// generation's ANCHOR NODE ID on the wire (the poll's anchor_node) and makes
-// the gate pure identity: tail.id === activeGenerationAnchor[convId]. A
-// sibling ending in a childless U is NOT the anchor, so it gets no ellipsis.
 
 /** @type {Message} */
 const d5U = {
@@ -768,10 +722,6 @@ Deno.test("D5 (anchor identity): a sibling ending in a childless U (run_id NULL)
 	);
 	messagesDiv.innerHTML = "";
 
-	// The anchor branch (u1 -> d5a -> d5anchor) is the send's own branch: its
-	// tail d5anchor is the anchor U (run_id NULL). The sibling branch
-	// (u1 -> d5b -> d5sib) ends in ANOTHER childless U (d5sib, run_id NULL),
-	// the exact shape the D4 heuristic mistook for the anchor.
 	JD.state.messageById = {
 		u1: d5U,
 		d5a: d5a,
@@ -785,8 +735,6 @@ Deno.test("D5 (anchor identity): a sibling ending in a childless U (run_id NULL)
 	window.isConversationGenerating = () => true;
 	JD.state.inflightGenerations = {};
 	JD.state.activeGenerationRun = {};
-	// The poll's anchor_node: d5anchor is the send's anchor U, the ONLY node
-	// the identity gate may put an ellipsis on.
 	JD.state.activeGenerationAnchor = { c1: "d5anchor" };
 	JD.state.activePath = [
 		["u1", 0],
@@ -794,7 +742,6 @@ Deno.test("D5 (anchor identity): a sibling ending in a childless U (run_id NULL)
 		["d5anchor", 0],
 	];
 
-	// (i) On the anchor branch: the tail IS the anchor, so the ellipsis shows.
 	window.reapplyInProgressEllipsis();
 	if (!messagesDiv.querySelector(".in-progress")) {
 		throw new Error(
@@ -802,10 +749,6 @@ Deno.test("D5 (anchor identity): a sibling ending in a childless U (run_id NULL)
 		);
 	}
 
-	// (ii) Navigate to the SIBLING branch (tail d5sib, a childless U with
-	// run_id NULL, the shape the D4 heuristic fired on). THE D5 ASSERTION:
-	// the gate is the anchor id, not the shape - d5sib is NOT the anchor, so
-	// no ellipsis.
 	navigateBranch("d5a", 1);
 	cancelViewFlush();
 	if (!renderedPath) {
@@ -831,8 +774,6 @@ Deno.test("D5 (anchor identity): a sibling ending in a childless U (run_id NULL)
 		);
 	}
 
-	// (iii) Navigate back to the anchor branch: the tail IS the anchor again,
-	// so the ellipsis restores.
 	navigateBranch("d5b", -1);
 	cancelViewFlush();
 	if (!renderedPath) {
@@ -846,8 +787,6 @@ Deno.test("D5 (anchor identity): a sibling ending in a childless U (run_id NULL)
 			`D5 (iii): navigation back must land on the anchor U (d5anchor) - got ${JSON.stringify(back)}`,
 		);
 	}
-	// Same fresh-render simulation: clear the DOM before the gate re-derives
-	// the ellipsis for the anchor tail.
 	messagesDiv.innerHTML = "";
 	window.reapplyInProgressEllipsis();
 	if (!messagesDiv.querySelector(".in-progress")) {
