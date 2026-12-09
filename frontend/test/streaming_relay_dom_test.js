@@ -2,26 +2,6 @@
 /// <reference path="../global.d.ts" />
 import { Window as HappyDomWindow } from "happy-dom";
 
-/**
- * ROOT-CAUSE REPRO (plan-0087 streaming regression): drives the live
- * streaming render path - `placeRelayedRow` (conversation.js) - with
- * realistic NDJSON wire rows, the same way the live app feeds rows from
- * `readRunResponse`/`attachStream`. The existing DOM tests bypass this path
- * entirely (they seed messageById and call renderNavigation/renderTree
- * directly), so this is the first test that exercises the actual relay.
- *
- * Harness: the full classic-script closure of index.html (every local
- * `<script src>`, in document order) is loaded in a single indirect eval,
- * exactly as the browser resolves the cross-file refs - matching the other
- * DOM tests.
- *
- * Run: `deno test --config test/deno.json test/streaming_relay_dom_test.js`
- * (from frontend/).
- *
- * Captures [renderTree]/[appendMessage] console logs + DOM state on failure
- * to expose the runtime state where streamed nodes are dropped.
- */
-
 const win = new HappyDomWindow();
 globalThis.window = /** @type {Window & typeof globalThis} */ (globalThis);
 globalThis.document = /** @type {Document} */ (
@@ -37,7 +17,6 @@ if (!document.body)
 document.body.innerHTML = bodyMatch[1];
 
 /**
- * fetch stub: valid JSON per route (init's bootstrapping hits these).
  * @param {string | Request | URL} input
  * @returns {Promise<Response>}
  */
@@ -86,10 +65,8 @@ for (const resolved of resolvedSrcs) {
 // biome-ignore lint/security/noGlobalEval: classic-script harness
 globalThis.eval(loadedTexts.join(";\n"));
 
-// No-op the recurring generations poll (it would hang the runner).
 window.discoverActiveGenerations = async () => {};
 
-// --- console capture -------------------------------------------------------
 /** @type {Array<{ level: string, text: string }>} */
 const capturedLogs = [];
 const origErr = console.error;
@@ -155,7 +132,6 @@ function assertCards(label, expected, actualIds = null) {
 }
 
 /**
- * Dump captured logs + DOM for failure diagnostics.
  * @param {string} label
  */
 function dump(label) {
@@ -174,7 +150,6 @@ function dump(label) {
 	origErr(lines.join("\n"));
 }
 
-/** Reset the state + DOM between scenarios. */
 function resetState() {
 	JD.state.messageById = {};
 	JD.state.activePath = [];
@@ -192,7 +167,6 @@ function resetState() {
 	capturedLogs.length = 0;
 }
 
-/** Build a faithful JDWireMessage row (ApiConversationMessage shape). */
 /**
  * @param {{ id: string, role: string, content: Array<Record<string, unknown>>, parent_id?: string|null, variant?: number, run_id?: string|null, stop_reason?: string|null, provisional?: boolean, unseen?: boolean }} spec
  * @returns {JDWireMessage}
@@ -220,13 +194,11 @@ function wire(spec) {
 const textBlock = (text) =>
 	/** @type {Record<string, unknown>} */ ({ type: "text", text });
 
-/** Relay a list of rows in order via the live streaming path. */
 /** @param {Array<JDWireMessage>} rows */
 function relay(rows) {
 	for (const row of rows) placeRelayedRow(row);
 }
 
-// --- Scenario 1: fresh chat, U -> A (simplest) -----------------------------
 Deno.test("S1 fresh chat U->A streams into the DOM", () => {
 	resetState();
 	const u = wire({ id: "u1", role: "user", content: [textBlock("q")] });
@@ -256,13 +228,9 @@ Deno.test("S1 fresh chat U->A streams into the DOM", () => {
 		dump("S1: the A node text did not stream in after relaying the A row");
 		throw new Error("S1: A node missing from DOM after relay");
 	}
-	// One card per run: the U card (keyed u1) + the A terminal card (keyed
-	// a1). After the A relay the in-progress ellipsis nests INSIDE the
-	// assistant card, so it adds no top-level card.
 	assertCards("S1 (U -> A)", ["u1", "a1"]);
 });
 
-// --- Scenario 2: existing conv, new chat (U1,A1) + (U2->A2) -----------------
 Deno.test("S2 existing conv, follow-up chat streams the new run", () => {
 	resetState();
 	const u1 = wire({ id: "u1", role: "user", content: [textBlock("q1")] });
@@ -316,12 +284,9 @@ Deno.test("S2 existing conv, follow-up chat streams the new run", () => {
 		dump("S2: the new A node did not stream in");
 		throw new Error("S2: new A node missing from DOM after relay");
 	}
-	// Two runs in DOM order: [U1, A1] then [U2, A2] - U card + A terminal
-	// card per run, in path order.
 	assertCards("S2 (U1,A1,U2,A2)", ["u1", "a1", "u2", "a2"]);
 });
 
-// --- Scenario 3: tool-use chat, U -> C -> R -> A ----------------------------
 Deno.test("S3 tool-use chat U->C->R->A streams the final answer", () => {
 	resetState();
 	const u = wire({ id: "u1", role: "user", content: [textBlock("q")] });
@@ -381,9 +346,7 @@ Deno.test("S3 tool-use chat U->C->R->A streams the final answer", () => {
 	origErr(`[S3] after R: cards=${cardCount()} text=${JSON.stringify(afterR)}`);
 	origErr(`[S3] after A: cards=${cardCount()} text=${JSON.stringify(afterA)}`);
 
-	// C node: the tool_use block renders as a "tool call: <name>" activity
-	// entry (buildActivityEntry) inside the run terminal card. The R node's
-	// result must NOT be present yet - the R row has not been relayed.
+	// R row not yet relayed: its result must not be in the DOM.
 	if (!afterC.includes("tool call: query_sql")) {
 		dump(
 			"S3: the C node's tool-call activity did not stream in after relaying the C row (run [U, C])",
@@ -396,9 +359,6 @@ Deno.test("S3 tool-use chat U->C->R->A streams the final answer", () => {
 			"S3: tool result present in DOM before the R row was relayed",
 		);
 	}
-	// R node: the tool_result block renders as a "tool result" activity entry
-	// (buildActivityEntry), and the terminal card KEEPS the C node's
-	// tool-call entry (the card's body is the run's full C/R member span).
 	if (!afterR.includes("tool result")) {
 		dump(
 			"S3: the R node's tool-result activity did not stream in after relaying the R row (run [U, C, R])",
@@ -415,17 +375,11 @@ Deno.test("S3 tool-use chat U->C->R->A streams the final answer", () => {
 		);
 		throw new Error("S3: tool-use final A node missing from DOM after relay");
 	}
-	// An in-progress run terminal is keyed on its CURRENT terminal node
-	// (appendRunCard): the C card after the C row, the R card after the R
-	// row - so a stale/mis-keyed C card is caught at the R snapshot.
 	assertCards("S3 after C", ["u1", "c1"], afterCCards);
 	assertCards("S3 after R", ["u1", "r1"], afterRCards);
-	// Completed run: the U card + the A terminal card (keyed a1); the C/R
-	// nodes render as activity entries INSIDE the A card, not as cards.
 	assertCards("S3 (U -> C -> R -> A)", ["u1", "a1"]);
 });
 
-// --- Scenario 4: user-run notice, U -> N(user-run) -> A ---------------------
 Deno.test("S4 user-run notice U->N->A streams the answer", () => {
 	resetState();
 	const u = wire({ id: "u1", role: "user", content: [textBlock("q")] });
@@ -455,13 +409,9 @@ Deno.test("S4 user-run notice U->N->A streams the answer", () => {
 		dump("S4: the A node behind a user-run notice did not stream in");
 		throw new Error("S4: A node missing from DOM after relay");
 	}
-	// The user-run N renders as part of the chrome-less U card
-	// (appendUserRun) - no separate N card outside developer mode - and the
-	// A terminal card is keyed a1.
 	assertCards("S4 (U -> N(user-run) -> A)", ["u1", "a1"]);
 });
 
-// --- Scenario 5: stale branch - provisional notice -> promoted notice + head -
 Deno.test("S5 stale branch: promoted notice + new assistant head stream in", () => {
 	resetState();
 	const u1 = wire({ id: "u1", role: "user", content: [textBlock("q1")] });
@@ -480,7 +430,6 @@ Deno.test("S5 stale branch: promoted notice + new assistant head stream in", () 
 		`[S5] base: cards=${cardCount()} active=${JSON.stringify(JD.state.activePath)}`,
 	);
 
-	// Provisional branch-flow notice (stale run): synthetic, child of u1, v2.
 	const pn = wire({
 		id: "pn",
 		role: "synthetic",
@@ -495,8 +444,6 @@ Deno.test("S5 stale branch: promoted notice + new assistant head stream in", () 
 		`[S5] after adopt: cards=${cardCount()} active=${JSON.stringify(JD.state.activePath)}`,
 	);
 
-	// Promoted notice (same id, provisional cleared) + new assistant head (v1
-	// under the notice) - the stale-run head is a NEW child of the notice.
 	const pnPromoted = wire({
 		id: "pn",
 		role: "synthetic",
@@ -532,14 +479,9 @@ Deno.test("S5 stale branch: promoted notice + new assistant head stream in", () 
 		);
 		throw new Error("S5: stale branch head missing from DOM");
 	}
-	// Completed run [U, N(branch), A]: the U card (u1) + the A terminal card
-	// (a2), keyed on the run's final node. Mid-stream the terminal card was
-	// keyed on the provisional notice ("pn") via appendRunCard; appending the
-	// head re-keys it to a2 (appendTurn).
 	assertCards("S5 (stale branch head under promoted notice)", ["u1", "a2"]);
 });
 
-// --- Scenario 6: quiet branch - provisional assistant promoted in place ------
 Deno.test("S6 quiet branch: in-place-promoted assistant streams in", () => {
 	resetState();
 	const u1 = wire({ id: "u1", role: "user", content: [textBlock("q1")] });
@@ -555,7 +497,6 @@ Deno.test("S6 quiet branch: in-place-promoted assistant streams in", () => {
 	placeRelayedRow(u1);
 	placeRelayedRow(a1);
 
-	// Provisional quiet run: assistant, child of u1, v2, empty content.
 	const pa = wire({
 		id: "pa",
 		role: "assistant",
@@ -571,7 +512,6 @@ Deno.test("S6 quiet branch: in-place-promoted assistant streams in", () => {
 		`[S6] after adopt: cards=${cardCount()} active=${JSON.stringify(JD.state.activePath)}`,
 	);
 
-	// Promoted in place: same id, content filled, provisional cleared.
 	const paPromoted = wire({
 		id: "pa",
 		role: "assistant",
@@ -594,18 +534,9 @@ Deno.test("S6 quiet branch: in-place-promoted assistant streams in", () => {
 		);
 		throw new Error("S6: quiet branch promoted assistant missing from DOM");
 	}
-	// The quiet branch's run is [U, A] with the assistant promoted IN PLACE
-	// (same node id "pa") - so the terminal card stays keyed "pa" throughout,
-	// and the in-progress ellipsis nests inside it (no "?" card).
 	assertCards("S6 (in-place-promoted quiet branch)", ["u1", "pa"]);
 });
 
-// --- Scenario 7: production shape (conv 700b9575, last run) ----------------
-// U -> N(user-run notice) -> C(tool_use head) -> R -> A. The N node is a
-// user-run-notice branching point (run_id=r_U) whose children are the variant
-// runs. The last run (v57 in production) is a tool_use-head run. Relay each
-// row via placeRelayedRow, exactly as the live app feeds them, and assert the
-// streamed assistant text reaches the DOM.
 Deno.test("S7 production shape U->N(user-run)->C(tool_use)->R->A streams", () => {
 	resetState();
 	const u = wire({ id: "u1", role: "user", content: [textBlock("q")] });
@@ -698,9 +629,5 @@ Deno.test("S7 production shape U->N(user-run)->C(tool_use)->R->A streams", () =>
 		);
 		throw new Error("S7: A node missing from DOM after relay");
 	}
-	// One card per run: the U card (u1) + the A terminal card (a1). The
-	// user-run N renders as part of the chrome-less U card (appendUserRun,
-	// no separate N card outside developer mode) and the C/R nodes render as
-	// activity entries INSIDE the A card.
 	assertCards("S7 (production shape U -> N -> C -> R -> A)", ["u1", "a1"]);
 });
