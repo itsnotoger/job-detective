@@ -1,16 +1,5 @@
 //! Forest bootstrap, tree growth, and navigation simulation.
-//!
-//! `ForestGrow::grow` walks a tree spec step by step over the public API
-//! (root, chat, branch, edit, delete, fork, navigate, the expect-rejected
-//! variants, and the expect-status assertions) — the spec is the complete
-//! operation history, positive and negative — and captures every executed
-//! op's response (see `Forest::op_response`).
-//!
-//! Navigation is modeled faithfully: `.switch_sibling()` updates the
-//! testkit's internal `branch_viewed_child_variant` (frontend state, no DB
-//! write), and edit ops persist that state as a side effect. The testkit
-//! never sets navigation state via the view endpoint — see the no-force-sync
-//! note in `replay_steps`.
+//! Navigation contract: see the no-force-sync note in `replay_steps`.
 
 use reqwest::StatusCode;
 use serde_json::{json, Value};
@@ -50,9 +39,7 @@ pub(super) fn sync_bvcv_to_labels(resp_bvcv: &HashMap<String, i64>, ctx: &Branch
 /// Dense key-set oracle: after every edit-op response sync, the response's
 /// label key set must equal exactly the set of CreatedTree branching-point
 /// nodes with >=1 child. The arm's structural step must have run BEFORE the
-/// sync, so `tree` is the post-op mirror when this compares. On any mismatch:
-/// panic loudly with the op name, the target label, and BOTH sets (sorted, as
-/// labels). No fallbacks, no warnings, no partial comparison.
+/// sync, so `tree` is the post-op mirror when this compares.
 pub(super) fn assert_dense_keyset(op: &str, target_label: &str, tracked: &HashMap<String, i64>, tree: &CreatedTree) {
     let response_keys: BTreeSet<&str> = tracked.keys().map(String::as_str).collect();
     let structural_keys: BTreeSet<&str> = tree.nodes_with_children().map(String::as_str).collect();
@@ -66,7 +53,6 @@ pub(super) fn assert_dense_keyset(op: &str, target_label: &str, tracked: &HashMa
     }
 }
 
-/// Label the chat chain's intermediate tool/notice nodes deterministically.
 pub(super) fn chain_labels(roles: &[String], first_label: &str, last_label: &str, base: &str) -> Vec<String> {
     let len = roles.len();
     assert!(len >= 2, "chain_labels: a chat chain has at least 2 nodes (user + assistant), got {len}");
@@ -160,16 +146,14 @@ pub(super) fn require_on_active_path(op: &str, target: &str, active_path: &[Stri
     }
 }
 
-/// The visibility gate for delete operations: broader than the edit gate —
-/// any visible node (on the active path, or a sibling of one) is deletable,
-/// matching the backend's PathCheck::None for delete (bvcv.rs); exercised by
-/// `test_delete_nonviewed_leaf`.
+/// Delete gate is broader than the edit gate: mirrors backend PathCheck::None
+/// (bvcv.rs); exercised by `test_delete_nonviewed_leaf`.
 pub(super) fn require_visible(op: &str, target: &str, active_path: &[String], tree: &CreatedTree) {
     if is_on_active_path(target, active_path) {
         return;
     }
     match tree.parent_of(target) {
-        Some(parent) if active_path.contains(parent) => {} // sibling of a viewed node
+        Some(parent) if active_path.contains(parent) => {}
         _ => panic!(
             "{op}: target '{target}' is not visible: it is neither on the active path \
              {:?} nor a sibling of a node on it\n\
@@ -179,17 +163,6 @@ pub(super) fn require_visible(op: &str, target: &str, active_path: &[String], tr
     }
 }
 
-/// Resolve a run member's run anchor.
-///
-/// `label` is a member of a run (a non-U node). Walks up to the run's turn
-/// user (U) node and returns `(u_label, head_label)`:
-/// - `u_label` is the U node — the run's turn anchor, and the parent under
-///   which a branch creates the new sibling run;
-/// - `head_label` is the run head — `run_anchor` skips ALL synthetic nodes
-///   (the insight kind notice included) to resolve the ASSISTANT-run head,
-///   the first non-synthetic node below the U.
-///
-/// No DB access: the head id is a registered label.
 pub(super) fn run_anchor(tree: &CreatedTree, label: &str) -> (String, String) {
     let mut path: Vec<String> = Vec::new();
     let mut cur = label.to_string();
@@ -247,16 +220,10 @@ impl ForestGrow for Forest {
     }
 
     async fn grow(mut self, spec: TreeSpec) -> Self {
-        // Two conversation-creation modes:
-        //   Mode A (pre-create): `application_id` is set (the app link needs a
-        //       pre-created row — ChatRequest carries no app link) OR `root_kind` is
-        //       absent (schema default 'chat'). Pre-create the row and send
-        //       `conversation_id` (the backend's existing-conversation path).
-        //   Mode B (public creation): `root_kind` is set (and `application_id`
-        //       absent). Send `kind` with NO `conversation_id` — the backend creates
-        //       the row (and the insight kind-notice row) and mints the id.
-        // `application_id` and `root_kind` are mutually exclusive — an authoring
-        // error (asserted below).
+        // Two conversation-creation modes: Mode A (pre-create — `application_id` set,
+        // or `root_kind` absent (schema default 'chat')) sends `conversation_id`;
+        // Mode B (public creation — `root_kind` set, no `conversation_id`) lets the
+        // backend create the row (and the insight kind-notice row) and mint the id.
         assert!(
             !(spec.application_id.is_some() && spec.root_kind.is_some()),
             "root_kind and application_id are mutually exclusive: the public \
@@ -264,8 +231,8 @@ impl ForestGrow for Forest {
              app-linked conversation must be pre-created — set only one of the two"
         );
         // Grow-time app setup: `link_application` / `bump_application` run between
-        // conversation creation and the root chat so a staleness scan during the root
-        // run sees the link / bumped revision (incompatibilities asserted below).
+        // conversation creation and the root chat, so the staleness scan during the
+        // root run sees the link/bumped revision.
         if spec.link_application.is_some() || spec.bump_application.is_some() {
             assert!(
                 spec.root_kind.is_none(),
@@ -357,8 +324,6 @@ impl ForestGrow for Forest {
             assert!(fields_updated >= 1, "bump_application bumped the application (fields_updated >= 1): {bump_body}");
         }
 
-        // Per-conversation nav state: reset so a grow(a).grow(b) chain does not
-        // leak a's entries.
         self.branch_viewed_child_variant.clear();
         self.clear_op_responses();
 
@@ -381,8 +346,8 @@ impl ForestGrow for Forest {
             },
             "model_id": "mock-chat-v1",
             // Always sent (empty `[]` when none) — mirrors the frontend's dense-in tool
-            // set; the mock's native tool-calling branch fires only when this set is
-            // non-empty AND the message carries the `[MOCK_NATIVE_TOOL]` marker (mock.rs).
+            // set; the mock's native-tool branch only fires when this set is non-empty
+            // AND the message carries the mock marker (backend/src/llm/mock.rs).
             "tools": spec.root_tools.clone(),
         });
         if let Some(ref id) = pre_created_conv_id {
@@ -448,10 +413,10 @@ impl ForestGrow for Forest {
             tree.add(&labels[i], &labels[i - 1]);
         }
         tree.mark_user(&labels[0]);
-        // The synthetic notice on the creation chain is the insight KIND notice
-        // (role `synthetic`): a USER-RUN MEMBER — it carries the user run's `run_id`
-        // (`'r_' || U.id`), NOT a run-boundary node — so it is a branching point and
-        // is keyed in the dense bvcv. `run_anchor` still skips it to resolve the
+        // The synthetic notice on the creation chain is the insight KIND notice: a
+        // USER-RUN member carrying the user run's run_id (`'r_' || U.id`), so it is a
+        // dense-keyed branching point — not a run-boundary node — and survives the
+        // assistant run's delete by construction. `run_anchor` skips it to resolve the
         // ASSISTANT-run head (the first non-synthetic node below the U).
         for (i, role) in roles.iter().enumerate() {
             if role == "synthetic" {
@@ -459,11 +424,6 @@ impl ForestGrow for Forest {
                 tree.mark_user_run_member(&labels[i]);
             }
         }
-        // Record run membership: the run's members are the chain's non-synthetic,
-        // non-user nodes. The kind notice is a member of the USER run, not this
-        // (assistant) run, so it survives the assistant run's delete by
-        // construction; `run_id = r_{head_id}` is the same id the testkit mints for
-        // the delete URL (modify.rs).
         let members: Vec<String> =
             labels.iter().filter(|l| !tree.is_synthetic(l) && !tree.is_user(l)).cloned().collect();
         let head = members.first().expect("root chat run must have a head (the first run member)");
@@ -479,11 +439,10 @@ impl ForestGrow for Forest {
 }
 
 impl Forest {
-    /// Pre-seeded root mode: adopt a pre-seeded childless-U conversation
-    /// (optionally + the run-boundary notice N, both run_id NULL) as this spec's
-    /// root instead of running the conversation-creating root chat. The seeder
-    /// owns the row and its cleanup (ConvGuard) — grow registers none. No op
-    /// label is minted: the spec's first step is the first executed op.
+    /// Pre-seeded root mode: adopt a pre-seeded conversation as this spec's root
+    /// instead of running the conversation-creating root chat. The seeder owns the
+    /// row and its cleanup (ConvGuard) — grow registers none. No op label is minted:
+    /// the spec's first step is the first executed op.
     async fn grow_pre_seeded(mut self, spec: &TreeSpec, conv_id: String) -> Self {
         assert!(
             spec.root_messages.is_empty(),
@@ -586,15 +545,9 @@ impl Forest {
         mut tree: CreatedTree,
         last_op: Option<String>,
     ) -> Self {
-        // The viewed path is derived fresh at every step — a pure function of the
-        // tree + tracked bvcv (NavOps were captured by switch_sibling() during spec
-        // construction).
         let mut nav_op_idx = 0usize;
         let mut chat_counts: HashMap<String, usize> = HashMap::new();
-        // Per-target branch count for auto-labeling branch nodes (`{target}_branch_{n}`
-        // and the branch run's tool nodes) — n is the target's prior branch count,
-        // known at label-generation time, never derived from backend-assigned
-        // variant numbers, so two branches from the same target never share a label.
+        // Branch labels use the target's prior branch count, never backend-assigned variant numbers, so two branches from the same target never share a label.
         let mut branch_counts: HashMap<String, usize> = HashMap::new();
         let mut op_counts: HashMap<String, usize> = HashMap::new();
         let mut last_op = last_op;
@@ -674,9 +627,6 @@ impl Forest {
                         .await,
                     );
                 }
-                // The continuation protocol: resume a paused run (forms A / bare / multi) or
-                // start a run off a viewed head (form B, run_id absent); the rejection form
-                // (expected_error Some) asserts the 4xx body and records no trace.
                 TreeStep::Continue { run_id, tools, answers, conv, expected_error } => {
                     last_op = Some(
                         self.grow_continue(
@@ -694,8 +644,6 @@ impl Forest {
                         .await,
                     );
                 }
-                // Mid-run app mutation: the app is mutated BETWEEN continue ops — the
-                // staleness-divergence case (see the grow-time app-setup note above).
                 TreeStep::BumpApp { app_id, patch } => {
                     let k = op_counts.entry("app_bump".to_string()).or_insert(0);
                     let op_label = format!("app_bump_{k}");
@@ -714,10 +662,6 @@ impl Forest {
                     self.record_op_response(op_label.clone(), StatusCode::OK, resp);
                     last_op = Some(op_label);
                 }
-                // A rejected attempt is a real user action on a visible (not necessarily
-                // on-path) node — gate require_visible, payload identical to the positive
-                // arm, 400 body must contain the expected error substring; no state moves on
-                // rejection.
                 TreeStep::ExpectEditRejected { target_label, new_content, expected_error } => {
                     last_op = Some(
                         self.expect_edit_rejected(
@@ -870,18 +814,13 @@ impl Forest {
         // call the view endpoint (PUT /conversations/:id/view) to SET navigation
         // state — it navigates (edit ops + `switch_sibling`); persisting the legally
         // reached tracked state via `flush_bvcv` IS the seen/unseen surface. A fresh
-        // GET reflects the last edit (or explicit persist), not implicit navigation,
-        // so a test that needs a node visible must navigate then edit.
+        // GET reflects the last edit (or explicit persist), not implicit navigation.
 
         let tree_ctx = ctx.clone();
         let api_tree = Tree::from_api(&self.client, &self.base_url, &conv_id, tree_ctx).await;
 
-        // Dense size oracle: the GET's bvcv key set must be exactly the
-        // BRANCHING-POINT nodes with >=1 child — the U nodes that appear as some
-        // message's parent, OR a synthetic user-run-member N (a kind notice carrying
-        // the user run's run_id `'r_'||U.id`). Values may lag (they are the last
-        // edit's; navigation never persists), but the key set is complete at all
-        // times.
+        // The GET's bvcv values may lag (they are the last edit's; navigation never
+        // persists), but the key set is complete at all times.
         let parents_with_children: HashSet<&String> = api_tree
             .messages
             .values()
@@ -929,10 +868,8 @@ impl Forest {
     }
 }
 
-/// Build the bvcv payload for an edit op: the complete tracked map, wholesale
-/// (dense in) — the backend validates the full key set and the target's path
-/// consistency against it (bvcv.rs). A tracked label without a registered
-/// UUID is a testkit desync (panic, never skip).
+/// Build the bvcv payload for an edit op, wholesale — the backend validates the
+/// full key set and the target's path consistency against it (bvcv.rs).
 pub(super) fn dense_bvcv_payload(
     tracked: &HashMap<String, i64>,
     label_to_id: &HashMap<String, String>,
@@ -954,11 +891,7 @@ pub(super) fn dense_bvcv_payload(
 }
 
 impl Forest {
-    /// Persist the tracked map via PUT /view and record the response as `view_{k}`
-    /// (k = the view-op execution order — see `Forest::op_response`). The handler
-    /// validates, echoes the payload verbatim, and marks the selected path seen
-    /// (conversations.rs) — so the tracked map is not modified. The seen/unseen
-    /// surface — see the no-force-sync note in `replay_steps`.
+    /// Persist the tracked map via PUT /view — see the no-force-sync note in `replay_steps`.
     pub(super) async fn persist_view(&mut self, conv_id: &str) -> (StatusCode, Value) {
         let ctx = self
             .branches
