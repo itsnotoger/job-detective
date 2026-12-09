@@ -2,44 +2,7 @@
 /// <reference path="../global.d.ts" />
 import { Window as HappyDomWindow } from "happy-dom";
 
-/**
- * questions_scroll_dom_test.js — atomic-swap refetch of the
- * calibration-questions subpage: no empty phase, scroll-position preserved,
- * fresh data landed (full classic-script closure harness).
- *
- * The defect: `renderQuestionsList` used to render clear-then-rebuild — the
- * pending pass emptied `#questions-list` (innerHTML = "", then an early
- * return on status !== "done"), and the done pass repopulated it. The empty
- * phase caused a visible flicker AND collapsed `#background-view`'s
- * scrollable height — a browser clamps its scrollTop to 0, so every
- * edit/create/delete (and every view-transition re-entry) snapped the user
- * back to the top.
- *
- * The fix: atomic swap. The done pass builds the fresh list in a detached
- * DocumentFragment and writes it in a single `replaceChildren`; the pending
- * pass leaves existing content in place (and `openCalibrationQuestions` no
- * longer clears `slot.questions` on re-open). The list is therefore never
- * emptied mid-frame, the container never collapses, and the scroll survives
- * for free — no save/restore needed.
- *
- * happy-dom has no layout engine, so the browser's clamp never happens on
- * its own (scrollTop is a plain stored number). The clamp is emulated below
- * with a MutationObserver on `#questions-list` that zeroes
- * #background-view's scrollTop when the list empties — the pending pass's
- * exact side effect under the old clear-then-rebuild. (The stub emulates
- * the BROWSER's behavior; it is not an app-behavior hook.) The test asserts
- * the list is NEVER emptied during the refetch (the regression this test
- * must catch — if the clear comes back, the observer counts an empty phase
- * and the test fails), AND that the scroll position survived, AND that the
- * fresh data landed.
- */
-
-// --- The self-contained classic-script-faithful harness -----------------------
-
 const win = new HappyDomWindow();
-// `window` === the global object (classic-script `window.X` assignments land
-// on the global, as in the browser); `document` === this test's happy-dom
-// document.
 globalThis.window = /** @type {Window & typeof globalThis} */ (globalThis);
 globalThis.document = /** @type {Document} */ (
 	/** @type {unknown} */ (win.document)
@@ -52,8 +15,6 @@ if (!bodyMatch)
 if (!document.body)
 	throw new Error("harness: happy-dom's document has no body");
 document.body.innerHTML = bodyMatch[1];
-
-// --- The stub's questions (the GET /calibration/questions source of truth) ----
 
 /** @returns {Array<CalibrationQuestion>} */
 function makeQuestions() {
@@ -161,18 +122,13 @@ for (const resolved of resolvedSrcs) {
 // biome-ignore lint/security/noGlobalEval: deliberate — classic-script fidelity
 globalThis.eval(loadedTexts.join(";\n"));
 
-// No-op the generations poll: a recurring timer that would hang the Deno runner.
 window.discoverActiveGenerations = async () => {};
 // biome-ignore lint/complexity/useLiteralKeys: undeclared browser global
 /** @type {Record<string, unknown>} */ (globalThis)["confirm"] = () => true;
 
 await new Promise((r) => setTimeout(r, 10));
 
-// --- Helpers -------------------------------------------------------------------
-
 /**
- * Find the rendered list item for a question (items carry no id; match on the
- * frozen question text).
  * @param {string} questionText
  * @returns {Element}
  */
@@ -204,15 +160,9 @@ function buttonIn(scope, label) {
 }
 
 /**
- * Watch for an empty phase in #questions-list — the regression this test
- * exists to catch. Under the old clear-then-rebuild render, the pending pass
- * emptied the list, and (in a real browser) the browser collapsed
- * #background-view's scrollable height and clamped its scrollTop to 0.
- * happy-dom has no layout engine, so the clamp is emulated here: the
- * observer zeroes #background-view's scrollTop whenever it sees the list
- * empty. The MutationObserver fires as a microtask right after the
- * synchronous clear (validated against happy-dom's timing), i.e.
- * mid-refetch — the atomic swap must keep the count at zero.
+ * happy-dom has no layout engine, so the browser's clamp on an emptied list
+ * is emulated here: the observer zeroes #background-view's scrollTop whenever
+ * #questions-list empties — the atomic swap must keep the count at zero.
  * @returns {{ emptied: () => number, disconnect: () => void }}
  */
 function installEmptyPhaseWatcher() {
@@ -231,8 +181,6 @@ function installEmptyPhaseWatcher() {
 			scrollEl.scrollTop = 0;
 		}
 	});
-	// `listEl` is DOM-lib-typed (from `document`) but happy-dom's MutationObserver
-	// observes happy-dom Nodes — a cross-library interop boundary, hence the cast.
 	mo.observe(/** @type {any} */ (listEl), { childList: true, subtree: true });
 	return {
 		emptied: () => emptied,
@@ -240,13 +188,9 @@ function installEmptyPhaseWatcher() {
 	};
 }
 
-// --- The test -------------------------------------------------------------------
-
 Deno.test("edit-save refetch swaps the list atomically (no empty phase, scroll preserved, fresh data)", async () => {
 	questions = makeQuestions();
 
-	// Enter the subpage the way the user does: the background view, then the
-	// "Recorded questions" subpage.
 	window.switchView("background");
 	window.openCalibrationQuestions();
 	await new Promise((r) => setTimeout(r, 20));
@@ -260,18 +204,14 @@ Deno.test("edit-save refetch swaps the list atomically (no empty phase, scroll p
 	if (!scrollEl || !listEl)
 		throw new Error("precondition: scroll container / list missing");
 
-	// Precondition: the list is populated (done state) — real content to scroll past.
 	const items = listEl.querySelectorAll(".calibration-qa-item");
 	if (items.length !== 5)
 		throw new Error(`precondition: expected 5 items, got ${items.length}`);
 
-	// The user has scrolled down (the top of the list is off-screen).
 	scrollEl.scrollTop = 120;
 	if (scrollEl.scrollTop !== 120)
 		throw new Error("precondition: could not set scrollTop");
 
-	// Enter edit mode on a mid-list question. (The empty-phase watcher is
-	// NOT yet installed, so this re-render does not trip it.)
 	const targetText = "What's your target compensation?";
 	buttonIn(findItemByQuestion(targetText), "Edit answer").click();
 	const editArea = /** @type {HTMLTextAreaElement | null} */ (
@@ -281,33 +221,22 @@ Deno.test("edit-save refetch swaps the list atomically (no empty phase, scroll p
 		throw new Error("precondition: edit textarea missing after entering edit");
 	editArea.value = "140k base.";
 
-	// NOW install the empty-phase watcher — the list is non-empty, so only
-	// a clear-then-rebuild regression could empty it mid-refetch.
 	const watcher = installEmptyPhaseWatcher();
 
-	// Save the answer: PATCH ok → fetchCalibrationQuestions (the refetch).
 	buttonIn(findItemByQuestion(targetText), "Save answer").click();
 	await new Promise((r) => setTimeout(r, 20));
 	watcher.disconnect();
 
-	// The mechanism: the list was NEVER emptied during the refetch. Under
-	// the old clear-then-rebuild render the pending pass emptied it (the
-	// watcher would count an empty phase and emulate the browser's clamp) —
-	// if the clear comes back, this fails, so the test is not vacuous.
 	if (watcher.emptied() !== 0)
 		throw new Error(
 			`FAIL: the list was emptied ${watcher.emptied()}x during the refetch (clear-then-rebuild regression)`,
 		);
 
-	// The scroll position survived for free — no empty phase, no collapse,
-	// no clamp (and no save/restore in the app).
 	if (scrollEl.scrollTop !== 120)
 		throw new Error(
 			`FAIL: scroll not preserved across the refetch (scrollTop=${scrollEl.scrollTop}, expected 120)`,
 		);
 
-	// And the refetch actually happened: the edited answer is reflected
-	// after the atomic swap.
 	const after = findItemByQuestion(targetText);
 	const answerEl = /** @type {HTMLElement | null} */ (
 		after.querySelector(".calibration-qa-answer")
