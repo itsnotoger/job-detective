@@ -2,43 +2,6 @@
 /// <reference path="../global.d.ts" />
 import { Window as HappyDomWindow } from "happy-dom";
 
-/**
- * Plan 0138 Phase 3a — console hygiene gates:
- *
- * 1. ZERO-CONSOLE regression: the per-render / per-navigation ops
- *    (renderTree, appendMessage, renderNavigation, navigateBranch) must
- *    produce no console output at all. Per-render residue is debug leftover
- *    AND breaks Chrome's identical-line stacking of the stackable failure
- *    lines below (any interleaved line splits the xN stack).
- *
- * 2. FAILURE-STREAK logging (recordRequestFailure / recordRequestSuccess,
- *    utils.js) at both endpoints (pollOnce, fetchConversations):
- *    - first failure of a streak: exactly one full-detail console.error
- *      (status + response body, never obfuscated);
- *    - every repeat: one STATIC line, a pure function of endpoint +
- *      condition — byte-identical across repeats so Chrome stacks it (xN);
- *      a condition flip (e.g. a status change) changes the string and starts
- *      a new stack;
- *    - recovery: exactly one line on the first success after ≥1 failure
- *      ("recovered after N failed requests"), then the streak resets;
- *    - network-level failures (fetch throws): NO line of ours on the
- *      failure — the browser already logs the stackable `GET <url>
- *      net::ERR_*` line at the fetch site — but the failure is still
- *      counted, so the recovery line carries the count.
- *
- * Every request in a scenario is a discrete phase: the capture is cleared
- * before each request, and every scenario ends on a recovery (streaks back
- * at 0), so the per-endpoint streak state is clean for the next scenario.
- *
- * Harness: the full classic-script closure of index.html (every local
- * `<script src>`, in document order) loaded in a single indirect eval,
- * exactly as the browser resolves the cross-file refs - matching the other
- * DOM tests.
- *
- * Run: `deno test --config test/deno.json test/console_hygiene_dom_test.js`
- * (from frontend/).
- */
-
 const win = new HappyDomWindow();
 globalThis.window = /** @type {Window & typeof globalThis} */ (globalThis);
 globalThis.document = /** @type {Document} */ (
@@ -53,12 +16,6 @@ if (!document.body)
 	throw new Error("harness: happy-dom's document has no body");
 document.body.innerHTML = bodyMatch[1];
 
-/**
- * fetch stub: valid JSON per route by default; a per-route override
- * (status + body, or "throw" to simulate a network-level failure) wins when
- * set. The failure tests drive pollOnce / fetchConversations directly, so
- * the override is only live while a scenario is mid-streak.
- */
 /**
  * @typedef {{ status: number, body: string } | "throw"} RouteOverride
  */
@@ -128,10 +85,8 @@ for (const resolved of resolvedSrcs) {
 // biome-ignore lint/security/noGlobalEval: classic-script harness
 globalThis.eval(loadedTexts.join(";\n"));
 
-// No-op the recurring generations poll (it would hang the runner).
 window.discoverActiveGenerations = async () => {};
 
-// --- console capture -------------------------------------------------------
 /**
  * @typedef {{ level: string, args: unknown[] }} CapturedLine
  */
@@ -153,21 +108,15 @@ console.debug = (...args) => {
 	captured.push({ level: "debug", args });
 };
 
-/** @returns {string} a compact dump of every captured line */
+/** @returns {string} */
 const dump = () =>
 	JSON.stringify(captured.map((l) => ({ level: l.level, args: l.args })));
 
-/**
- * Start a request phase: clear the capture, then the caller issues the
- * request and asserts on the (now per-request) capture.
- */
 const beginPhase = () => {
 	captured.length = 0;
 };
 
 /**
- * Assert the captured lines of the current phase are EXACTLY the expected
- * single-arg error lines, in order.
  * @param {string} label
  * @param {string[]} expectedFirstArgs
  */
@@ -188,9 +137,6 @@ function assertExactLines(label, expectedFirstArgs) {
 }
 
 /**
- * Assert the current phase captured exactly one full-detail first-failure
- * line: console.error([staticPrefix, detail]) where detail contains the raw
- * body/error text (never obfuscated).
  * @param {string} label
  * @param {string} staticPrefix
  * @param {string} detailMustContain
@@ -217,8 +163,6 @@ function assertFirstFailureLine(label, staticPrefix, detailMustContain) {
 		);
 	}
 }
-
-// --- Test 1: zero-console regression ----------------------------------------
 
 /** @type {Message} */
 const zcU = {
@@ -293,7 +237,6 @@ Deno.test("0138 3a: renderTree / appendMessage / renderNavigation / navigateBran
 		],
 	);
 
-	// navigateBranch drives the REAL renderNavigation internally.
 	seed();
 	/** @type {HTMLInputElement} */ (
 		document.getElementById("current-conversation-id")
@@ -312,8 +255,6 @@ Deno.test("0138 3a: renderTree / appendMessage / renderNavigation / navigateBran
 		);
 	}
 });
-
-// --- Test 2: pollOnce HTTP-error streak --------------------------------------
 
 Deno.test("0138 3a: pollOnce HTTP-error streak — full first, byte-identical repeats, status flip, recovery", async () => {
 	routeOverrides.set("/generations", { status: 500, body: "upstream boom" });
@@ -340,15 +281,12 @@ Deno.test("0138 3a: pollOnce HTTP-error streak — full first, byte-identical re
 	]);
 	const repeat2 = captured[0];
 
-	// The repeat lines must be BYTE-IDENTICAL (Chrome stacks them xN).
 	if (JSON.stringify(repeat1.args) !== JSON.stringify(repeat2.args)) {
 		throw new Error(
 			`repeat lines must be byte-identical — got ${JSON.stringify(repeat1.args)} vs ${JSON.stringify(repeat2.args)}`,
 		);
 	}
 
-	// Status flip mid-streak: the condition changes, so does the string — a
-	// new stack, still static.
 	routeOverrides.set("/generations", { status: 503, body: "still down" });
 	beginPhase();
 	await window.pollOnce();
@@ -361,7 +299,6 @@ Deno.test("0138 3a: pollOnce HTTP-error streak — full first, byte-identical re
 		);
 	}
 
-	// Recovery: exactly one line, with the streak count (4 failures).
 	routeOverrides.delete("/generations");
 	beginPhase();
 	await window.pollOnce();
@@ -369,13 +306,10 @@ Deno.test("0138 3a: pollOnce HTTP-error streak — full first, byte-identical re
 		"GET /generations: recovered after 4 failed requests",
 	]);
 
-	// Steady success after recovery: nothing.
 	beginPhase();
 	await window.pollOnce();
 	assertExactLines("pollOnce/HTTP steady", []);
 });
-
-// --- Test 3: pollOnce non-JSON streak ----------------------------------------
 
 Deno.test("0138 3a: pollOnce non-JSON streak — full first, static repeat, recovery", async () => {
 	routeOverrides.set("/generations", { status: 200, body: "this is not json" });
@@ -407,8 +341,6 @@ Deno.test("0138 3a: pollOnce non-JSON streak — full first, static repeat, reco
 	]);
 });
 
-// --- Test 4: pollOnce network-throw streak -----------------------------------
-
 Deno.test("0138 3a: pollOnce network-throw — silent failures, recovery line carries the count", async () => {
 	routeOverrides.set("/generations", "throw");
 	beginPhase();
@@ -430,7 +362,6 @@ Deno.test("0138 3a: pollOnce network-throw — silent failures, recovery line ca
 		"GET /generations: recovered after 3 failed requests",
 	]);
 
-	// Singular form for a one-failure streak.
 	routeOverrides.set("/generations", "throw");
 	beginPhase();
 	await window.pollOnce();
@@ -441,8 +372,6 @@ Deno.test("0138 3a: pollOnce network-throw — silent failures, recovery line ca
 		"GET /generations: recovered after 1 failed request",
 	]);
 });
-
-// --- Test 5: fetchConversations streaks --------------------------------------
 
 Deno.test("0138 3a: fetchConversations HTTP streak — full first, byte-identical repeats, flip, recovery", async () => {
 	routeOverrides.set("/conversations", { status: 500, body: "list boom" });
@@ -589,8 +518,6 @@ Deno.test("0138 3a: fetchConversations network-throw — silent failures, recove
 		"GET /conversations: recovered after 2 failed requests",
 	]);
 });
-
-// --- Test 6: per-endpoint independence ----------------------------------------
 
 Deno.test("0138 3a: streaks are per-endpoint — /generations and /conversations are independent", async () => {
 	routeOverrides.set("/generations", { status: 500, body: "gen boom" });
