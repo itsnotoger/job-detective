@@ -1,13 +1,5 @@
 /// <reference path="./global.d.ts" />
 
-/**
- * Conversation flow ops. The validation panel (conversation_validation.js)
- * and the run-continuation group (conversation_continue.js) load after this
- * file; the group calls back into syncConversation / placeRelayedRow, and
- * the panel is opened from the 400 bubble's in-bubble action slot (the
- * showTransientError action descriptor → openValidation).
- */
-
 /** @param {string} modelId */
 function updateConversationModelDisplay(modelId) {
 	const el = document.getElementById("conversation-model");
@@ -32,14 +24,6 @@ async function showConversation(conversationId, modelId) {
 	if (s.isFetchingConversation.value) return;
 	s.isFetchingConversation.value = true;
 
-	// Flush the outgoing conversation's navigation BEFORE the switch replaces
-	// the global bvcv slot: a pending debounced view flush would otherwise be
-	// cancelled (below) and its navigation lost. persistViewNow cancels the
-	// pending flush and persists immediately; its response adopts the outgoing
-	// bvcv into the global slot, which the incoming sync (syncConversation)
-	// then overwrites. Because the persist is awaited, that adoption happens
-	// strictly before the incoming sync, so the incoming bvcv always wins; the
-	// epoch guard (viewFlushEpoch) keeps any concurrent flush from racing it.
 	const outgoingConvIdEl = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
 	);
@@ -48,7 +32,6 @@ async function showConversation(conversationId, modelId) {
 		await window.persistViewNow(outgoingConvId);
 	}
 
-	// A switch is an authoritative re-fetch: cancel the pending flush + clear per-view stale-child state.
 	cancelViewFlush();
 	s.staleChildren = {};
 
@@ -86,8 +69,6 @@ async function showConversation(conversationId, modelId) {
 
 	switchView("conversation");
 
-	// renderConversationList is the single source of truth for the sidebar's
-	// active class + per-row status icon / stop button.
 	window.renderConversationList();
 
 	clearMessages();
@@ -97,7 +78,6 @@ async function showConversation(conversationId, modelId) {
 
 	try {
 		const syncResult = await syncConversation(conversationId);
-		// Attach the in-flight generation's relay stream (reload-resume).
 		if (
 			syncResult &&
 			syncResult.active_generation_seq != null &&
@@ -115,13 +95,6 @@ async function showConversation(conversationId, modelId) {
 		s.isFetchingConversation.value = false;
 	}
 
-	// U11 (plan 0147): if a generation error was recorded for this
-	// conversation, re-render it now — AFTER the sync re-render (and the
-	// clearMessages above), so the bubble survives. Opening counts as VIEWED
-	// (unseen-dot semantics): the sidebar error status is cleared, while the
-	// record is KEPT (the error persists across navigation and re-renders on
-	// each open; the next edit operation in this conversation or a sibling
-	// switch deletes it — clearRunFailure).
 	rerenderRunFailure(conversationId);
 }
 
@@ -145,7 +118,6 @@ async function syncConversation(conversationId) {
 	}
 	const data = /** @type {JDConversationDetail} */ (await response.json());
 
-	// Seed the server-active set from this response (one of three writers of activeGenerations).
 	if (data.active_generation_seq != null) {
 		JD.state.activeGenerations[data.id] = true;
 	}
@@ -247,11 +219,6 @@ function placeRelayedRow(row) {
 	buildTree();
 	/** @type {Array<[string, number]>} */
 	const path = [];
-	// Cycle guard: a valid parent chain visits each message at most once — a
-	// repeated id is corrupt row data (a self-parent or a cycle). The guard
-	// THROWS the raw cycle path (no silent break — that would hide the
-	// corruption); the throw propagates to the op's catch, which records it
-	// as a run failure with the raw details.
 	const seen = /** @type {Set<string>} */ (new Set());
 	let curId = incoming.id;
 	while (curId) {
@@ -280,12 +247,6 @@ function placeRelayedRow(row) {
 }
 
 /**
- * Mark the captured conversation in-flight for an authoritative op: gate the
- * send button and drop any pending navigation flush so it can't race the op's
- * sync (see cancelViewFlush). Also the TRANSIENT clear moment (plan 0147):
- * every transient surface (error/hint/validation/guard) of the open
- * conversation is swept BY IDENTITY before the network call — the record and
- * its bubble are NOT touched (a non-generation op like delete keeps them).
  * @param {string} conversationId
  * @param {boolean} isGeneration
  */
@@ -298,12 +259,6 @@ function beginAuthoritativeOp(conversationId, isGeneration) {
 }
 
 /**
- * Move a conversation's in-flight markers from one id to another: the
- * authoritative-op gate, the generation bit, and the first-learned run id.
- * Used when a NEW chat's captured id ("") is adopted to the minted id the
- * relayed U node carries — the in-flight state was started under the captured
- * id and must follow the conversation to its real id (so isConversationGenerating
- * / the Stop button see it). A no-op when from === to.
  * @param {string} fromId
  * @param {string} toId
  */
@@ -324,13 +279,6 @@ function remapInflightBits(fromId, toId) {
 }
 
 /**
- * Eagerly adopt a NEW chat's minted conversation id into the viewport the
- * moment the relayed U node carries it — not only at the terminal. This is
- * what makes the Stop path work for a new chat: openConversationId() returns
- * the adopted (non-null) id, so isOpenConversationGenerating() is true and the
- * Stop button appears, and the in-flight state is keyed to the real id. No-op
- * when newId is empty or already the current id (an existing chat, where the
- * captured id is already correct).
  * @param {string} conversationId - the captured id ("" for a new chat)
  * @param {string} newId - the minted id the U node carries
  * @param {HTMLSelectElement | null} modelSelect
@@ -353,9 +301,6 @@ function adoptConversationIntoViewport(
 	if (headerInfo) headerInfo.innerText = `Conversation: ${newId.slice(0, 8)}`;
 	JD.state.pendingConversationKind = undefined;
 	remapInflightBits(conversationId, newId);
-	// Re-evaluate the button: the viewport now opens the adopted (generating)
-	// conversation, so the Stop chrome appears — the captured id ("") was null
-	// to openConversationId, so setSendEnabled at op start could not show it.
 	setSendEnabled(JD.state.models.length > 0);
 }
 
@@ -387,10 +332,6 @@ async function sendMessage(text) {
 	}
 
 	const conversationId = convIdInput.value;
-	// The id this send's state is keyed to. For a NEW chat it starts as ""
-	// (the captured id) and is EAGERLY adopted to the minted id the relayed U
-	// node carries — every in-flight/terminal branch below reads adoptedId so
-	// the Stop path, the syncs, and the finally's teardown target the real id.
 	let adoptedId = conversationId;
 
 	if (JD.state.inflightOps[conversationId]) {
@@ -398,10 +339,6 @@ async function sendMessage(text) {
 		return false;
 	}
 
-	// U11 (plan 0147): operation start is the deferred clear moment for this
-	// conversation's recorded generation error (a fresh error from THIS
-	// operation, if it fails, re-records through showRunFailure). The
-	// transient clear lives in beginAuthoritativeOp.
 	clearRunFailure(conversationId);
 
 	beginAuthoritativeOp(conversationId, true);
@@ -436,21 +373,8 @@ async function sendMessage(text) {
 		);
 
 		if (!response.ok) {
-			// Event-based grace (issue B), event (i): a NON-2xx response is a
-			// synchronous failure (no relay left to fail later) - arm the
-			// hold expiry clocks for the surfaces this op start held. (A 2xx
-			// acceptance does NOT arm: the run can still fail later as a
-			// relayed RunFailedError line, which must find the held surface
-			// and wiggle it in place; the settle in the finally arms then.)
 			armHoldExpiry(conversationId);
 			const errMsg = await extractErrorMessage(response);
-			// The field is never cleared on send, so a pre-confirmation
-			// failure leaves it EXACTLY as typed (not trimmed, not cleared).
-			// Transient (plan 0147): a synchronous rejection, not a recorded
-			// run-failure — no sidebar dot.
-			// 400 = a generation rejection: the bubble carries the
-			// "Show validation" action slot INSIDE it (one surface, one
-			// lifecycle — the panel is opened from the bubble).
 			const action =
 				response.status === 400
 					? {
@@ -474,10 +398,6 @@ async function sendMessage(text) {
 						row.conversation_id &&
 						convIdInput.value === conversationId
 					) {
-						// Eager adoption: a NEW chat's captured id is ""; the
-						// minted id first surfaces on the relayed U node. Adopt
-						// it into the viewport NOW (before the terminal) so the
-						// Stop path and the in-flight state target the real id.
 						adoptConversationIntoViewport(
 							conversationId,
 							row.conversation_id,
@@ -489,11 +409,8 @@ async function sendMessage(text) {
 					}
 					if (row.role === "user") {
 						// DB confirmation: the backend commits the user row
-						// BEFORE relaying it (persist_chat_unit0), so this
-						// echoed node is the precise moment the text is
-						// durable. Clear the field HERE (new AND existing
-						// chats), independent of the run's outcome and of
-						// Stop.
+						// before relaying it (persist_chat_unit0), so this
+						// echoed node marks the text durable.
 						window.setMessageInputValue("");
 					}
 					if (row.run_id) {
@@ -540,36 +457,17 @@ async function sendMessage(text) {
 		return true;
 	} catch (err) {
 		if (err instanceof RunStoppedError) {
-			// Stop never clears the field: it was already cleared at the
-			// U-node if confirmed, or the exact typed text remains if Stop
-			// landed before confirmation.
 			if (convIdInput.value === adoptedId) {
 				await syncConversation(adoptedId);
-				// Hint (plan 0147): an explicit non-failure ending — no
-				// record, no sidebar dot.
 				showHint(
 					"Generation stopped — the run ended at a resumable leaf (Continue resumes it).",
 				);
 			}
 			return false;
 		}
-		// The field is never cleared on send, so a pre-confirmation failure
-		// leaves it EXACTLY as typed (not trimmed, not cleared).
-		// A failed run's error line carries the conversation id (the
-		// RunFailedError's conversationId) — for a NEW chat that is the only
-		// place the minted id surfaces (the success final line never arrives).
-		// Key the U11 record to it; fall back to the captured id — empty for a
-		// new chat, where showRunFailure degrades to a bare transient bubble
-		// (correct for pre-stream rejections, which mint nothing).
 		const errorConvId =
 			(err instanceof RunFailedError && err.conversationId) || conversationId;
 		if (errorConvId !== conversationId && convIdInput.value === adoptedId) {
-			// The user is still on the view they sent from: adopt the minted
-			// id into the viewport (the success-path adoption's mirror) so the
-			// record's open-conversation check — and this view — see the new
-			// conversation, not the empty one. Sync before recording so the
-			// re-render does not wipe the bubble (the showConversation U11
-			// block's ordering).
 			convIdInput.value = errorConvId;
 			const modelIdInput = /** @type {HTMLInputElement | null} */ (
 				document.getElementById("current-model-id")
@@ -578,21 +476,10 @@ async function sendMessage(text) {
 			if (headerInfo)
 				headerInfo.innerText = `Conversation: ${errorConvId.slice(0, 8)}`;
 			JD.state.pendingConversationKind = undefined;
-			// The finally's ellipsis guard compares against the captured id,
-			// which no longer matches the adopted viewport — remove it here
-			// instead.
 			removeInProgressEllipsis();
-			// A failed NEW chat: the success path's fetchConversations is never
-			// reached, so the minted row is not yet in the list — fetch it so
-			// the sync's patch and the record's open-conversation check see the
-			// row (mirrors the success path's new-chat fetch). The finally's
-			// refetchConversationsIfClosed(adoptedId) then correctly skips (the
-			// minted id is the open conversation) instead of double-fetching.
 			window.fetchConversations();
 			await syncConversation(errorConvId);
 		}
-		// Honest label (plan 0147): the run's own failure text verbatim
-		// (runFailureText) — no "Error connecting to backend" wrapper.
 		showRunFailure(errorConvId, runFailureText(err));
 		console.error("sendMessage failed:", err);
 		return false;
@@ -601,10 +488,6 @@ async function sendMessage(text) {
 		delete JD.state.inflightGenerations[adoptedId];
 		delete JD.state.activeGenerationRun[adoptedId];
 		clearInflightGuard(adoptedId);
-		// Event-based grace (issue B), event (ii): the op has SETTLED - arm
-		// the hold expiry clocks under the CAPTURED key: a new chat's
-		// captured key is "" (its op-start surfaces registered there), while
-		// the clearInflightGuard above arms only the adopted/minted key.
 		armHoldExpiry(conversationId);
 		setSendEnabled(JD.state.models.length > 0);
 		window.refetchConversationsIfClosed(adoptedId);
@@ -685,8 +568,6 @@ async function deleteMessage(messageId) {
 				delete_sibling_set: deleteSiblingSet,
 			}),
 		});
-		// Event-based grace (issue B), event (a): the op's first backend
-		// response arrived (any status) - arm the hold expiry clocks.
 		armHoldExpiry(conversationId);
 		if (response.ok) {
 			const data = await response.json();
@@ -739,8 +620,6 @@ async function deleteNode(nodeId) {
 				}),
 			},
 		);
-		// Event-based grace (issue B), event (a): the op's first backend
-		// response arrived (any status) - arm the hold expiry clocks.
 		armHoldExpiry(conversationId);
 		if (response.ok) {
 			const data = await response.json();
@@ -804,8 +683,6 @@ async function editMessage(messageId) {
 				}),
 			},
 		);
-		// Event-based grace (issue B), event (a): the op's first backend
-		// response arrived (any status) - arm the hold expiry clocks.
 		armHoldExpiry(conversationId);
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
