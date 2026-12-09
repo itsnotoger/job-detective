@@ -55,10 +55,10 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
 - Provisional: a temporary message node and run, shown to user as visual generation indicator with an ellipsis, until provider returns the first real message, where the message and run is *promoted*
 
 ## Tool Calling Policy
-- Working directory: Avoid `cd`/`Set-Location` if at all possible, set directory inline, and use *relative paths*, examples:
-  - `deno task --cwd frontend test-one test/foo.js` (single frontend test)
+- Never use `cd` (or `Set-Location`) needlessly! Especially do not chain it with other commands! Examples how to avoid it:
+  - `deno task --cwd frontend test-one test/foo.js` (set cd inline)
   - `cargo run --manifest-path backend/Cargo.toml`
-  - `./backend/validate.sh`
+  - `./backend/validate.sh` (encapsulate cd in a script)
 - Always use relative paths; absolute paths are blocked
 - Temp directory: Never go outside the project dir, use `backend/target/tmp` if needed
 - Avoid Chaining: Using `&&` or `;` leads to classifier blocks; use multiple simpler calls
