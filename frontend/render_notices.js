@@ -1,19 +1,5 @@
 /// <reference path="./global.d.ts" />
 
-/**
- * Companion to render_core.js (shares its `messagesDiv`): staleness notices,
- * stray bubbles, the render-failure diagnostic, the per-message error section
- * (show/hide), the in-flight guard bubble, and the per-conversation
- * error/hint SURFACE REGISTRY (plan 0147).
- *
- * The registry is the ONLY production path to the error/hint DOM and the
- * ONLY clear source: a per-conversation list of registered surfaces
- * (elements the framework itself appended or was told to track). Clearing
- * iterates the registry and removes elements BY IDENTITY — never a DOM
- * class query — so an unregistered element can never be swept as
- * collateral (plan 0147, decisions 1/5).
- */
-
 if (!messagesDiv) {
 	window.appendNotice = () => "";
 	window.appendTurnDiagnostic = () => {};
@@ -32,46 +18,15 @@ if (!messagesDiv) {
 }
 
 /**
- * The meaning class of a registered surface. `record` surfaces are the
- * rendered bubbles of a recorded run-failure - held (grace, Inc 8) by
- * clearRunFailure at the explicit clear moments and deleted WITH the record
- * at grace expiry; every other kind is TRANSIENT - held by
- * clearTransientSurfaces at every authoritative op start and left to
- * re-render on navigation.
  * @typedef {"transient-error" | "hint" | "record"} SurfaceKind
  */
 
-/**
- * The grace window (issue B, event-based) for a clear: at an op start a
- * non-record surface (clearTransientSurfaces) and, since Inc 8, the
- * record's bubble (clearRunFailure) are HELD (no clock yet) until the
- * re-emission is ruled out, then their one-shot expiry clocks run for this
- * long before the surfaces fade out (FADE_OUT_MS) and are removed. The
- * clock arms when the re-emission is ruled out - whichever comes first:
- * (i) the op's response is a NON-2xx rejection (a synchronous failure - the
- * re-emit already happened as the rejection bubble), or (ii) the op settles
- * (clearInflightGuard). A 2xx acceptance of a STREAMING run op (send /
- * continue / branch) does NOT arm: the run can still fail later as a
- * relayed RunFailedError line, which must find the held surface and wiggle
- * it in place instead of flashing (clear→reappear); that late re-emit
- * arrives before the op settles, so the settle event arms it in time.
- * Non-streaming ops (fork, delete, edit) arm on their single response. A
- * sibling switch (navigateBranch) arms immediately when no op is in
- * flight - the one clear moment with no op to arm it.
- * @type {number}
- */
 const CLEAR_GRACE_MS = 200;
 
-/** The held surface's fade-out animation length (ms) at grace expiry. */
 const FADE_OUT_MS = 200;
 
 /**
  * @typedef {{ el: HTMLElement, text: string, kind: SurfaceKind, held: boolean, expiryTimer: number | null }} SurfaceEntry
- * a registered surface: the element (removed by identity on clear), its
- * trimmed text (the wiggle-on-duplicate key), its meaning class, and its
- * grace state — `held` (held at the last op-start clear) and the one-shot
- * expiry clock that fades it out at grace expiry (null while held but not
- * yet armed, and when not held).
  */
 
 /**
@@ -82,9 +37,6 @@ const FADE_OUT_MS = 200;
 const surfaceRegistry = new Map();
 
 /**
- * Release a surface's hold clock (issue B): cancel the pending grace-expiry
- * timer, if any. Called when a held surface is wiggled (un-held) or dropped
- * before its clock fires.
  * @param {SurfaceEntry} s
  */
 function releaseHoldClock(s) {
@@ -95,11 +47,6 @@ function releaseHoldClock(s) {
 }
 
 /**
- * Hold a surface across a clear (issue B, event-based; records since Inc 8):
- * keep it in the DOM and the registry, ARMED BUT NOT TICKING (no clock yet).
- * The expiry clock is started later by armHoldExpiry when the re-emission is
- * ruled out. An already-held surface is untouched (a second clear does not
- * extend or re-arm anything).
  * @param {SurfaceEntry} s
  */
 function holdSurface(s) {
@@ -108,15 +55,22 @@ function holdSurface(s) {
 }
 
 /**
- * Arm the hold expiry clocks (issue B, event-based): for each held surface
- * of `convId` that has no clock yet, start a one-shot clock that fades it
- * out at grace expiry. Called from the events that rule out a
- * re-emission, whichever comes first: (i) the op's response is a NON-2xx
- * rejection (the op sites call this in the !response.ok branch), and (ii)
- * the op settles (clearInflightGuard). A 2xx acceptance of a streaming run
- * op does NOT arm (the relay can still fail later as a RunFailedError
- * line); its settle arms. Surfaces already wiggled (un-held) are never
- * armed; an already-armed clock is kept one-shot (not extended).
+ * Arm the hold expiry clocks: for each held surface of `convId` that has no
+ * clock yet, start a one-shot clock that fades it out at grace expiry
+ * (CLEAR_GRACE_MS). This is the canonical statement of the hold/arm/expire
+ * protocol: the clock arms when the re-emission is ruled out - whichever
+ * comes first: (i) the op's response is a NON-2xx rejection (the op sites
+ * call this in the !response.ok branch), or (ii) the op settles
+ * (clearInflightGuard). A 2xx acceptance of a STREAMING run op (send /
+ * continue / branch) does NOT arm: the run can still fail later as a
+ * relayed RunFailedError line, which must find the held surface and wiggle
+ * it in place instead of flashing (clear→reappear); that late re-emit
+ * arrives before the op settles, so the settle event arms it in time.
+ * Non-streaming ops (fork, delete, edit) arm on their single response. A
+ * sibling switch (navigateBranch) arms immediately when no op is in flight -
+ * the one clear moment with no op to arm it. Surfaces already wiggled
+ * (un-held) are never armed; an already-armed clock is kept one-shot (not
+ * extended).
  * @param {string} convId
  */
 function armHoldExpiry(convId) {
@@ -133,7 +87,7 @@ function armHoldExpiry(convId) {
 }
 
 /**
- * Grace expiry (issue B, records since Inc 8): the held clock has fired.
+ * Grace expiry: the held clock has fired.
  * Un-hold the surface and drop it from the registry; if its element is still
  * connected, fade it out (CSS animation) before removing it - the removal
  * is timer-driven so it is deterministic under happy-dom (no animationend).
@@ -172,7 +126,6 @@ function expireHeldSurface(convId, s) {
 }
 
 /**
- * Look up (or create) the registry entry for a conversation.
  * @param {string} convId
  * @returns {SurfaceRegistryEntry}
  */
@@ -186,11 +139,6 @@ function surfaceEntryFor(convId) {
 }
 
 /**
- * Drop DEAD surfaces (elements no longer in the DOM) from an entry,
- * releasing any held clock. After a re-render every surface is detached, so
- * clear decisions are made against the current DOM generation only. (The
- * wiggle path does NOT use this for its pre-pass: it keeps HELD dead
- * surfaces, which a same-text re-emission may still re-attach.)
  * @param {SurfaceRegistryEntry} entry
  */
 function dropDeadSurfaces(entry) {
@@ -202,8 +150,6 @@ function dropDeadSurfaces(entry) {
 }
 
 /**
- * Register an existing surface element under `convId` (the internal
- * registration used by the show* APIs and registerTransientSurface).
  * @param {string} convId
  * @param {HTMLElement} el
  * @param {string} text — the surface's trimmed text (the wiggle key).
@@ -301,15 +247,8 @@ function appendNotice(node) {
 }
 
 /**
- * Build (without appending) a stray bubble element for `text`.
  * @param {string} text — the bubble's content text.
  * @param {{ color: string, extraClass?: string, action?: JDErrorBubbleAction }} opts
- * — `color` for the content element's inline style (the existing per-bubble
- * color), an extra class to add to the bubble (e.g. `inflight-guard-bubble`,
- * which `clearInflightGuard` keys on, and `conversation-error-bubble`, the
- * run-failure / transient-error class), and the 400 in-bubble action slot —
- * appended INTO the bubble content when present, so the action shares the
- * bubble's one surface and one lifecycle (the wiggle covers the button too).
  * @returns {HTMLElement}
  */
 function buildStrayEl(text, { color, extraClass, action }) {
@@ -336,15 +275,6 @@ function buildStrayEl(text, { color, extraClass, action }) {
 }
 
 /**
- * Wiggle-on-duplicate (preserved from the pre-0147 appendStray): if a
- * registered surface for `convId` already carries the same trimmed text,
- * re-trigger its shake-once and return it instead of appending a duplicate.
- * Two shapes of same-text survivor: a LIVE element is wiggled in place; a
- * DETACHED HELD element is the same-op grace survivor whose bubble a mid-op
- * full re-render wiped (e.g. the relayed U node's renderTree) - the SAME
- * element is re-attached (identity preserved: no fresh append, no flash). A
- * detached NON-held element was wiped on purpose by a re-render: it is
- * dropped and the caller appends fresh (original semantics).
  * @param {string} convId
  * @param {string} text
  * @returns {HTMLElement | null} the wiggled existing surface, or null.
@@ -352,22 +282,13 @@ function buildStrayEl(text, { color, extraClass, action }) {
 function wiggleExistingSurface(convId, text) {
 	const entry = surfaceRegistry.get(convId);
 	if (!entry) return null;
-	// Pre-pass: drop NON-held dead surfaces (wiped on purpose by a
-	// re-render). HELD dead surfaces are KEPT - they are the same-op grace
-	// survivors a same-text re-emission may still re-attach (below).
 	entry.surfaces = entry.surfaces.filter((s) => s.el.isConnected || s.held);
 	for (const s of entry.surfaces) {
 		if (s.text != null && s.text.trim() === text.trim()) {
 			if (!s.el.isConnected) {
-				// A HELD dead same-text surface: a mid-op full re-render
-				// detached it. Re-attach the SAME element (identity
-				// preserved) and scroll it back into view.
 				messagesDiv.appendChild(s.el);
 				messagesDiv.scrollTop = messagesDiv.scrollHeight;
 			}
-			// Issue B: a same-text re-issue within the grace window reuses
-			// the HELD element - un-hold it so it survives this and future
-			// clears.
 			if (s.held) {
 				s.held = false;
 				releaseHoldClock(s);
@@ -387,12 +308,6 @@ function wiggleExistingSurface(convId, text) {
 }
 
 /**
- * Append (or wiggle) a stray bubble, registering it under `convId`. With no
- * conversation id (a new-chat view, where openConversationId() is null) the
- * bubble is registered under the empty key "": the new-chat view IS the open
- * view, so a same-text re-issue wiggles the same element (never stacking a
- * duplicate) and the next new-chat op start (clearTransientSurfaces(""))
- * sweeps it like any other transient surface.
  * @param {string | null} convId
  * @param {string} text
  * @param {{ color: string, extraClass?: string, action?: JDErrorBubbleAction }} opts
@@ -411,24 +326,6 @@ function appendStrayRegistered(convId, text, opts, kind) {
 }
 
 /**
- * U11 run-failure (plan 0147): surface a generation failure for
- * `conversationId` in the right place. ALWAYS records the raw text in
- * JD.state.conversationErrors as `{ text, viewed }` — the ONLY persistent
- * error class (decision 3): `viewed` follows unseen-dot semantics (an error
- * arriving while the conversation is the open one is viewed immediately —
- * the sidebar stays clean). When the conversation is the open one, the red
- * bubble is ALSO rendered now (registered, kind `record`). The record
- * survives navigation (re-rendered on open - rerenderRunFailure). At the
- * explicit clear moments - the next edit operation in that conversation
- * (send/continue/branch/fork op start) or a sibling switch (navigateBranch)
- * - clearRunFailure HOLDS the rendered bubble (grace, Inc 8), and the
- * record is deleted with its bubble at grace expiry (expireHeldSurface), so
- * a same-op re-failure wiggles the held bubble in place instead of
- * flashing.
- *
- * A missing `conversationId` degrades to a transient red bubble with no
- * record (a new-chat pre-run rejection mints nothing to key to).
- *
  * @param {string} conversationId
  * @param {string} text — the raw error text (never a generic fallback).
  */
@@ -454,17 +351,8 @@ function showRunFailure(conversationId, text) {
 }
 
 /**
- * Transient error (plan 0147): a red bubble for a synchronous/precondition
- * failure — a 400 rejection, a validation failure, a sync/delete/edit/stop
- * failure, a protocol error, an input precondition. NO record, never a
- * sidebar dot (decision 2). Registered under the open conversation (the
- * empty key when no conversation is open), so the next authoritative op
- * start (clearTransientSurfaces) removes it by identity, and any re-render
- * wipes it.
  * @param {string} text
  * @param {JDErrorBubbleAction} [action] the 400 in-bubble action slot
- * (appended INTO the bubble content when present: one surface, one
- * lifecycle; a same-text re-issue wiggles the bubble WITH the button).
  */
 function showTransientError(text, action) {
 	appendStrayRegistered(
@@ -476,9 +364,6 @@ function showTransientError(text, action) {
 }
 
 /**
- * Hint (plan 0147): a neutral gray bubble for an explicit but NON-failure
- * ending (a stopped generation). NO record. Same lifecycle as a transient
- * error: cleared at op start, wiped by re-render. (Replaces appendInfo.)
  * @param {string} text
  */
 function showHint(text) {
@@ -491,35 +376,9 @@ function showHint(text) {
 }
 
 /**
- * Transient clear (plan 0147 + issue B, event-based): at every authoritative
- * op start, every TRANSIENT registered surface for `conversationId` -
- * transient-error, hint, validation, and any leftover inflight-guard
- * surface - is HELD rather than removed: it stays in the DOM and the
- * registry, ARMED BUT NOT TICKING (no expiry clock yet). The clock arms when
- * the re-emission is ruled out: the op's response is a NON-2xx rejection
- * (the op sites call armHoldExpiry in the !response.ok branch) or the op
- * settles (clearInflightGuard), whichever comes first; a 2xx acceptance of
- * a streaming run op does NOT arm (the relay can still fail later as a
- * RunFailedError line - that late re-emit must find the held surface and
- * wiggle it, and it arrives before the settle that arms); then the held
- * surface fades out after CLEAR_GRACE_MS. A same-text re-issue BEFORE that
- * point wiggles the held element (un-holding it) instead of flashing
- * clear->reappear - the fix for the issue B flash, including LATE failures
- * (a dead backend whose rejection arrives after any fixed window, or an
- * accepted run whose provider failure relays late).
- * Owner-side removals (the owner re-rendering its own surface) and a
- * re-render (dropDeadSurfaces) are still IMMEDIATE. The in-progress ellipsis
- * is dropped immediately (it has no surface identity to hold). No-op unless
- * the conversation is the open one (the DOM renders exactly one conversation
- * at a time) - the open view's key is its id, or "" when no conversation is
- * open (the new-chat view, where its surfaces register under the empty key).
- * The record is NOT touched (decision 2).
  * @param {string} conversationId
  */
 function clearTransientSurfaces(conversationId) {
-	// The open view's key: the open conversation's id, or "" for the new-chat
-	// view (openConversationId() is null there) - where new-chat surfaces
-	// register.
 	const openId = window.openConversationId() ?? "";
 	if (openId !== conversationId) return;
 	const entry = surfaceRegistry.get(conversationId);
@@ -533,25 +392,6 @@ function clearTransientSurfaces(conversationId) {
 }
 
 /**
- * Run-failure clear (plan 0147, Inc 8 hold + grace): the explicit clear
- * moment for a recorded generation error - the next edit operation IN that
- * conversation (send/continue/branch/fork) calls this at operation start,
- * and a sibling switch (navigateBranch) calls it when the new path becomes
- * active. It HOLDS the kind-`record` surface (keeps it in the DOM and the
- * registry, armed but not ticking) instead of destroying it, and KEEPS the
- * record (JD.state.conversationErrors) consistent with the surface: the
- * sidebar dot stays for the duration of the op, and both are deleted at
- * grace expiry (expireHeldSurface) with a text guard so a newer cross-op
- * re-record survives. A same-op re-failure whose re-emit arrives before the
- * hold is armed wiggles the SAME bubble in place (un-holding it) instead of
- * flashing (destroy at clear → re-append on re-emit) - the Inc 8 fix - and
- * if a mid-op full re-render detached the held element in between, the
- * wiggle re-attaches the SAME element (identity preserved). The hold arms
- * when the re-emission is ruled out: (i) the op's response is a NON-2xx
- * rejection, or (ii) the op settles (clearInflightGuard) - a 2xx acceptance
- * of a streaming run op does NOT arm (the relay can still fail later; the
- * settle arms); a sibling switch arms itself (no op follows). No-op when
- * there is no record.
  * @param {string} conversationId
  */
 function clearRunFailure(conversationId) {
@@ -566,12 +406,6 @@ function clearRunFailure(conversationId) {
 }
 
 /**
- * Render-on-open (plan 0147): if `conversationId` has a recorded
- * run-failure, (re-)append its bubble (registered, kind `record`), mark the
- * record viewed (the user is opening it — unseen-dot semantics: the
- * sidebar error status clears), and refresh the sidebar. The record is
- * KEPT (the error persists across navigation and re-renders on each open).
- * No-op when there is no record.
  * @param {string} conversationId
  */
 function rerenderRunFailure(conversationId) {
@@ -588,13 +422,6 @@ function rerenderRunFailure(conversationId) {
 }
 
 /**
- * Register an EXISTING element as a clearable transient surface for
- * `conversationId` — the escape hatch for surfaces the framework does not
- * build itself: the validation panel (openValidation) and the in-flight
- * guard bubble (showInflightGuard). A leftover registered surface is swept
- * at the next op start (clearTransientSurfaces); unregistered elements are
- * never swept (identity-based clearing, decision 5). No-op without a
- * conversation id.
  * @param {string | null} conversationId
  * @param {HTMLElement} el
  * @param {string} [text] the surface's trimmed text (defaults to the
@@ -611,8 +438,6 @@ function registerTransientSurface(conversationId, el, text) {
 }
 
 /**
- * Unregister a surface element from a conversation's registry (by
- * identity).
  * @param {string} convId
  * @param {Element | null} el
  */
@@ -627,8 +452,6 @@ function unregisterSurface(convId, el) {
 }
 
 /**
- * Ensure the in-flight guard bubble is showing for `convId` (the at-most-one
- * invariant lives on `JD.state.guardBubbleFor`).
  * @param {string} convId — the conversation the guarded generation belongs to.
  */
 function showInflightGuard(convId) {
@@ -636,9 +459,6 @@ function showInflightGuard(convId) {
 	if (existing && JD.state.guardBubbleFor === convId) return;
 	if (existing) existing.remove();
 
-	// Registered under the guarded conversation (kind `transient-error`), so
-	// a leftover guard bubble is swept by clearTransientSurfaces at the next
-	// op start if clearInflightGuard never ran.
 	appendStrayRegistered(
 		convId,
 		"A generation is already in flight for this conversation — please wait.",
@@ -652,16 +472,6 @@ function showInflightGuard(convId) {
  * @param {string} convId - the conversation whose op/generation just ended.
  */
 function clearInflightGuard(convId) {
-	// Event-based grace (issue B), event (ii): the op has SETTLED, so no
-	// re-emission is coming from it - arm the hold expiry clocks for this
-	// conversation's still-held surfaces (CLEAR_GRACE_MS to fade). This is
-	// the arm that covers a 2xx-accepted streaming run op: if its relay
-	// failed late, the re-emit already wiggled the held surface (un-holding
-	// it) by now; if the retry SUCCEEDED, the surfaces held at this op's
-	// start expire now. Surfaces already armed by the NON-2xx-response
-	// event keep their one-shot clock; a wiggled (un-held) surface is never
-	// armed. The guard bubble's own clock, if any, is released below by
-	// unregisterSurface.
 	armHoldExpiry(convId);
 	if (JD.state.guardBubbleFor !== convId) return;
 	const bubble = messagesDiv.querySelector(".inflight-guard-bubble");
