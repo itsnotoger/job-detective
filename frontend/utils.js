@@ -59,20 +59,13 @@ class RunStoppedError extends Error {
 			`run stopped at seq ${seq} (an explicit stop — the run ended at a resumable leaf)`,
 		);
 		this.name = "RunStoppedError";
-		/** @type {number} the terminal line's seq */
+		/** @type {number} */
 		this.seq = seq;
 	}
 }
 
 window.RunStoppedError = RunStoppedError;
 
-/**
- * The run's stream ended in an ERROR line (a provider or transport failure
- * mid-run). Carries the error line's `conversation_id` (null when the line
- * predates the field) so the caller can key its U11 record to the REAL
- * conversation — for a new chat the minted id is only learned from this
- * line, not from the request.
- */
 class RunFailedError extends Error {
 	/**
 	 * @param {string} detail - the error line's `error` detail (may be empty)
@@ -81,20 +74,13 @@ class RunFailedError extends Error {
 	constructor(detail, conversationId) {
 		super(`run failed: ${detail || "the error line carried no detail"}`);
 		this.name = "RunFailedError";
-		/** @type {string | null} the error line's conversation_id (null when absent) */
+		/** @type {string | null} */
 		this.conversationId = conversationId;
 	}
 }
 
 window.RunFailedError = RunFailedError;
 
-/**
- * A request timed out against the jdFetch helper's configured limit —
- * wall-clock for a plain request, idle (no data for `limit`) for a streaming
- * one. Carries raw detail (which request, elapsed, configured value) in its
- * `message`. `name` is "JDTimeoutError", distinct from "AbortError" so an
- * explicit user Stop (a plain AbortError) is never misreported as a timeout.
- */
 class JDTimeoutError extends Error {
 	/**
 	 * @param {string} detail - raw detail: which request, elapsed, configured value.
@@ -108,11 +94,6 @@ class JDTimeoutError extends Error {
 window.JDTimeoutError = JDTimeoutError;
 
 /**
- * Honest run-failure label (plan 0147): the run's OWN failure text, verbatim,
- * for the two error classes that already carry user-facing text
- * (RunFailedError: "run failed: <detail>"; JDTimeoutError: raw timeout
- * detail); every other error gets an "Error: " prefix so the record never
- * pretends to be the run's own words.
  * @param {unknown} err
  * @returns {string}
  */
@@ -127,26 +108,6 @@ function runFailureText(err) {
 window.runFailureText = runFailureText;
 
 /**
- * fetch wrapper that enforces the configured request timeout (REQUEST_TIMEOUT_SECS)
- * and composes with a caller-supplied AbortController (user Stop, relay detach).
- *
- * Two limit semantics, selected by `opts.streaming`:
- *  - plain (default): wall-clock — the limit spans the call to response headers.
- *  - streaming: idle — the limit is reset on every received body chunk, so a long
- *    but active stream is never capped on total wall-clock; only a stalled one
- *    (no data for `limit`) aborts.
- *
- * Timeout: rejects with a JDTimeoutError whose message carries raw detail (which
- * request, elapsed, configured value). `Promise.race` (not a bare controller
- * abort) guarantees the timeout fires even against a fetch that ignores the
- * signal — which is exactly what the Deno test stub does.
- *
- * User Stop / relay detach: the caller's signal is wired to an internal controller
- * that owns the signal actually passed to fetch. A caller abort fires
- * `controller.abort()` with NO reason, so the surfaced error is a plain
- * AbortError (name "AbortError") — never a JDTimeoutError — and the existing
- * isAbortError swallowers keep working unchanged.
- *
  * @param {RequestInfo | URL} input
  * @param {RequestInit} [init] - caller's init; its `signal` (if any) is composed,
  *   and a fresh internal signal is passed to fetch instead.
@@ -185,14 +146,12 @@ async function jdFetch(input, init, opts) {
 		})
 	);
 
-	/** Clear the pending timer, if any. */
 	const disarm = () => {
 		if (timerId !== null) {
 			clearTimeout(timerId);
 			timerId = null;
 		}
 	};
-	/** (Re)start the timer; on fire, abort the request and surface the timeout. */
 	const arm = () => {
 		disarm();
 		timerId = setTimeout(() => {
@@ -201,17 +160,12 @@ async function jdFetch(input, init, opts) {
 			if (wrappedCtrl) {
 				try {
 					wrappedCtrl.error(err);
-				} catch {
-					// already closed/errored — the consumer already saw it
-				}
+				} catch {}
 			}
 			if (timeoutReject) timeoutReject(err);
 		}, limitMs);
 	};
 
-	// Compose with the caller's signal: a caller abort (user Stop / relay detach)
-	// fires the internal controller with NO reason → a plain AbortError, never a
-	// JDTimeoutError.
 	const callerSignal = init?.signal;
 	if (callerSignal) {
 		if (callerSignal.aborted) {
@@ -224,8 +178,6 @@ async function jdFetch(input, init, opts) {
 	}
 	const initWithSignal = { ...(init || {}), signal: controller.signal };
 
-	// Response phase: wall-clock (plain) up to the headers, or the first idle
-	// window (streaming) once the headers arrive.
 	let response;
 	try {
 		arm();
@@ -243,9 +195,6 @@ async function jdFetch(input, init, opts) {
 		return /** @type {Response} */ (response);
 	}
 
-	// Streaming: the headers arrived — switch to an idle timer that resets on
-	// every body chunk. Wrap the body in a fresh ReadableStream carrying the
-	// idle logic; the original reader is the source of truth for the chunks.
 	arm();
 	const originalBody = /** @type {Response} */ (response).body;
 	if (!originalBody) {
@@ -266,7 +215,7 @@ async function jdFetch(input, init, opts) {
 					disarm();
 					ctrl.close();
 				} else {
-					arm(); // a chunk arrived — reset the idle window
+					arm();
 					ctrl.enqueue(value);
 				}
 			} catch (err) {
@@ -307,7 +256,7 @@ async function readRunResponse(response, onMessage, onStatus) {
 	let lineCount = 0;
 	/** @type {string | null} */
 	let errorDetail = null;
-	/** @type {string | null} the error line's conversation_id (absent on pre-field streams) */
+	/** @type {string | null} */
 	let errorConversationId = null;
 	let stoppedSeq = null;
 	let final = null;
@@ -358,7 +307,6 @@ async function readRunResponse(response, onMessage, onStatus) {
 	for (;;) {
 		const { done, value } = await reader.read();
 		if (done) break;
-		// stream:true keeps a multi-byte char split across chunk boundaries safe.
 		buffer += decoder.decode(value, { stream: true });
 		let nl = buffer.indexOf("\n");
 		while (nl !== -1) {
@@ -368,8 +316,6 @@ async function readRunResponse(response, onMessage, onStatus) {
 			nl = buffer.indexOf("\n");
 		}
 	}
-	// Flush the decoder's pending multi-byte buffer, then process the
-	// leftover buffer as a final line lacking a trailing newline.
 	buffer += decoder.decode();
 	if (buffer.trim()) processLine(buffer.trim());
 
@@ -387,17 +333,6 @@ async function readRunResponse(response, onMessage, onStatus) {
 
 window.readRunResponse = readRunResponse;
 
-/**
- * Console failure-streak accounting, per endpoint label. The first failure of
- * a streak is logged in full (status + body); every subsequent failure logs
- * one static line that is a pure function of endpoint + condition, so Chrome
- * stacks the repeats (×N) — a condition change (e.g. a status flip) changes
- * the string and starts a new stack. The first success after ≥1 failure logs
- * exactly one recovery line (with the count) and resets. Network-level
- * failures (fetch throws) are counted silently — the browser already logs the
- * stackable `GET <url> net::ERR_*` line at the fetch site, and a line of ours
- * between those would break the stack.
- */
 /** @type {Map<string, number>} endpoint label -> failure count in the current streak */
 const failureStreaks = new Map();
 
