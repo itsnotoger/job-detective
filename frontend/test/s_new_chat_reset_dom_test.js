@@ -2,29 +2,11 @@
 /// <reference path="../global.d.ts" />
 import { Window as HappyDomWindow } from "happy-dom";
 
-/**
- * s_new_chat_reset_dom_test.js — DOM test: a "New Chat" while the multi
- * input bar is showing clears the bar (the bar follows the viewport).
- *
- * Self-contained happy-dom harness: owns its own `window`/`document` + the
- * real index.html `<body>`; the full classic-script closure of index.html
- * (every local `<script src>`, in document order) is loaded in a SINGLE
- * indirect eval — one shared lexical environment, exactly as the browser
- * resolves the cross-file refs; then drives the REAL
- * `window.createNewConversation()` (app.js).
- *
- * Run: `deno test --config test/deno.json test/s_new_chat_reset_dom_test.js`
- * from `frontend/` (that config resolves the `happy-dom` import under its
- * own `test/deno.lock`); also part of `deno task --cwd frontend validate`.
- */
-
 const win = new HappyDomWindow();
 globalThis.window = /** @type {Window & typeof globalThis} */ (globalThis);
 globalThis.document = /** @type {Document} */ (
 	/** @type {unknown} */ (win.document)
 );
-// The sidebar's detached-rect fallback reads window.innerHeight; Deno's
-// globalThis (the stand-in window) has no layout, so pin it.
 Object.defineProperty(globalThis, "innerHeight", { value: 768 });
 
 const html = await Deno.readTextFile(new URL("../index.html", import.meta.url));
@@ -35,19 +17,10 @@ if (!document.body)
 	throw new Error("harness: happy-dom's document has no body");
 document.body.innerHTML = bodyMatch[1];
 
-/**
- * The composer sends' POST bodies, in order (plan 0150 U2 wire test).
- * @type {Array<Record<string, unknown>>}
- */
+/** @type {Array<Record<string, unknown>>} */
 const sentBodies = [];
 
-// --- plan 0150 inc 4: composer input persistence (data + helpers) ----------
-
-/**
- * The relayed DB-confirmation U-node (the backend commits the user row
- * BEFORE relaying it — chat.rs persist_chat_unit0).
- * @type {JDWireMessage}
- */
+/** @type {JDWireMessage} */
 const uNode = {
 	id: "u1",
 	conversation_id: "c1",
@@ -68,7 +41,6 @@ const uNode = {
 	unseen: false,
 };
 
-/** The typeless final JDChatResponse line (the run's success terminal). */
 /** @type {JDChatResponse} */
 const chatCompletion = {
 	reply: "ok",
@@ -82,7 +54,6 @@ const chatCompletion = {
 	new_messages: [],
 };
 
-/** The post-send sync's GET /conversations/c1 answer. */
 /** @type {JDConversationDetail} */
 const conversationDetail = {
 	id: "c1",
@@ -96,19 +67,10 @@ const conversationDetail = {
 	just_seen: [],
 };
 
-/**
- * One-shot override for the next POST to `/`: the streaming send tests set
- * it to a 200 run-stream response; null (the default) keeps the 500 answer.
- * @type {Response | null}
- */
+/** @type {Response | null} */
 let nextPostResponse = null;
 
-/**
- * A 200 run-stream response whose body is the given NDJSON lines in order
- * (the `type: "message"` relay lines, the `type: "stopped"` line, and the
- * typeless final JDChatResponse line, in protocol order).
- * @param {string[]} lines
- */
+/** @param {string[]} lines */
 function runStreamResponse(lines) {
 	const encoder = new TextEncoder();
 	const body = new ReadableStream({
@@ -126,11 +88,6 @@ function runStreamResponse(lines) {
 	});
 }
 
-/**
- * Isolate the send path: fresh node state, the messages pane cleared, and
- * the viewport on the existing conversation "c1" (whose sync endpoints are
- * stubbed below).
- */
 function resetForSend() {
 	JD.state.messageById = {};
 	JD.state.activePath = [];
@@ -148,10 +105,7 @@ function resetForSend() {
 	).value = "c1";
 }
 
-/**
- * Fire the composer's Enter keydown (the send routing).
- * @param {HTMLTextAreaElement} input
- */
+/** @param {HTMLTextAreaElement} input */
 function fireEnter(input) {
 	input.dispatchEvent(
 		/** @type {Event} */ (
@@ -167,11 +121,6 @@ function fireEnter(input) {
 }
 
 /**
- * fetch stub: valid JSON per route; `/models` is non-empty so the
- * post-reset send button lands enabled (chat mode). A POST to `/` (the
- * composer send) is captured in `sentBodies` and answered by
- * `nextPostResponse` (one-shot; the streaming send tests) or 500 by default
- * (the clean !ok path that needs no stream).
  * @param {string | Request | URL} input
  * @param {RequestInit | undefined} init
  * @returns {Promise<Response>}
@@ -241,8 +190,6 @@ for (const resolved of resolvedSrcs) {
 // biome-ignore lint/security/noGlobalEval: classic-script harness
 globalThis.eval(loadedTexts.join(";\n"));
 
-// No-op the recurring 2s generations poll (it would hang the runner); the
-// synchronous override lands before init's microtask cascade reaches it.
 window.discoverActiveGenerations = async () => {};
 
 const Q1 = "How much experience do you have with Rust?";
@@ -317,13 +264,6 @@ Deno.test("new chat clears the multi input bar (0115 defect #9)", () => {
 	}
 });
 
-// --- plan 0150 U2: composer keydown routing + newline wire passthrough ---
-
-/**
- * Let the (unawaited) send chain settle: the stubbed POST resolves as a
- * microtask, the !ok branch restores the field's value, the finally
- * re-evaluates the send gate.
- */
 async function settleSend() {
 	await new Promise((r) => setTimeout(r, 10));
 }
@@ -388,8 +328,6 @@ Deno.test("composer: Shift+Enter does NOT send, and the value keeps the newline"
 		);
 });
 
-// --- plan 0150 inc 4: composer input persistence ---------------------------
-
 Deno.test("inc 4: a relayed role:user row (the DB confirmation) clears the field through the write channel (no JS height mutation)", async () => {
 	resetForSend();
 	const input = /** @type {HTMLTextAreaElement | null} */ (
@@ -397,9 +335,6 @@ Deno.test("inc 4: a relayed role:user row (the DB confirmation) clears the field
 	);
 	if (!input) throw new Error("harness: #message-input missing");
 	window.setMessageInputValue("hello\nworld");
-
-	// Existing chat (the viewport is "c1"): the stream relays the
-	// DB-confirmation U-node, then the success terminal.
 	nextPostResponse = runStreamResponse([
 		JSON.stringify({ type: "message", message: uNode }),
 		JSON.stringify(chatCompletion),
@@ -443,8 +378,6 @@ Deno.test("inc 4: the Stop path does NOT clear the field", async () => {
 	if (!input) throw new Error("harness: #message-input missing");
 	const exact = "exact typed text";
 	input.value = exact;
-	// The stream ends with a Stop and NO relayed U-node (the stop landed
-	// before the DB confirmation): the RunStoppedError branch runs.
 	nextPostResponse = runStreamResponse([
 		JSON.stringify({ type: "stopped", seq: 1 }),
 	]);
@@ -461,9 +394,6 @@ Deno.test("inc 4: setMessageInputValue sets the value (the write channel) and le
 		document.querySelector("#message-input")
 	);
 	if (!input) throw new Error("harness: #message-input missing");
-	// Fresh reads after each write: TS keeps a property's literal
-	// narrowing across the channel calls, so the assertions read
-	// through new locals.
 	window.setMessageInputValue("abc\ndef");
 	const grownValue = input.value;
 	if (grownValue !== "abc\ndef")
@@ -488,19 +418,6 @@ Deno.test("inc 4: setMessageInputValue sets the value (the write channel) and le
 		);
 });
 
-// --- plan 0150: native composer sizing (field-sizing: content) ----------
-//
-// The field's box is owned by CSS, not JS (chat.css): field-sizing:
-// content grows/shrinks the field in exact line-box increments, the
-// field's font-size/line-height are pinned, and the field's min-height
-// and #send-btn's height are the SAME --composer-rest token, so the
-// resting match is 0.0px by construction. JS never touches the field's
-// height, and the old hidden measurement mirror (#composer-measure) is
-// gone. happy-dom has no layout engine, so these tests assert the
-// CONTRACT, not pixels: the write channel still sets/clears the value,
-// no JS inline-height mutation of the field remains (programmatic or
-// typing), the mirror DOM is gone, and the CSS declares the mechanism.
-
 Deno.test("composer: the measurement mirror is gone from the DOM (#composer-measure removed)", () => {
 	const measure = document.querySelector("#composer-measure");
 	if (measure !== null)
@@ -514,9 +431,6 @@ Deno.test("composer: a programmatic write through the write channel leaves NO JS
 		document.querySelector("#message-input")
 	);
 	if (!input) throw new Error("harness: #message-input missing");
-	// Fresh reads after each write: TS keeps a property's literal
-	// narrowing across the channel calls, so the assertions read
-	// through new locals.
 	window.setMessageInputValue("line1\nline2\nline3");
 	const grownValue = input.value;
 	if (grownValue !== "line1\nline2\nline3")
@@ -560,7 +474,6 @@ Deno.test("composer: typing (the input event) leaves NO JS inline height on the 
 });
 
 /**
- * Extract one CSS rule block's declarations from a stylesheet's text.
  * @param {string} css
  * @param {string} selector
  * @returns {string | null}
@@ -623,10 +536,6 @@ Deno.test("CSS: the field's min-height and #send-btn's height are the SAME share
 		throw new Error(
 			"chat.css: cannot find the vpad/padding pair (#message-input padding or --composer-vpad missing) - the 0.0px resting match needs both",
 		);
-	// The resting match (field min-height == #send-btn height, both
-	// --composer-rest) is 0.0px ONLY when --composer-vpad equals the
-	// field's vertical padding; pin that coupling, resolving the field's
-	// --jd-sp-* token against base.css.
 	const base = await Deno.readTextFile(new URL("../base.css", import.meta.url));
 	/** @param {string} v */
 	const toRem = (v) => {
