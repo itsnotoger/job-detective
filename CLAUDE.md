@@ -59,7 +59,7 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
   - `deno task --cwd frontend test-one test/foo.js` (single frontend test)
   - `cargo run --manifest-path backend/Cargo.toml`
   - `./backend/validate.sh`
-- Avoid absolute paths!
+- Always use relative paths; absolute paths are blocked
 - Temp directory: Never go outside the project dir, use `backend/target/tmp` if needed
 - Avoid Chaining: Using `&&` or `;` leads to classifier blocks; use multiple simpler calls
   - Never echo exit codes or PIPESTATUS: Classifier will block you
