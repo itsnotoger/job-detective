@@ -2,18 +2,11 @@
 
 /**
  * Branching operations: branchMessage, forkConversation, navigateBranch.
- * Invariants: (1) per-conversation op/generation bits (JD.state.inflightOps /
- * inflightGenerations): set synchronously before the op's first await
- * (authoritative ops via beginAuthoritativeOp, conversation.js), cleared in
- * the op's finally; a second attempt on a busy conversation no-ops with a
- * single guard bubble, other conversations unaffected. (2) Navigation persists
- * the dense bvcv debounced via PUT /conversations/:id/view; edit ops are the
- * authoritative sync (their responses + the GET re-fetch wholesale-replace
- * bvcv) and cancel/invalidate pending navigation flushes so a stale navigation
- * write never races an edit op. (3) UI mutations apply only while the captured
- * conversation is still the open one. (4) Ops capture the conversation id at
- * op start; guards compare against the captured value, never a re-read of the
- * input. (5) bvcv crosses the wire dense in, dense out.
+ * Navigation persists the dense bvcv debounced via PUT /conversations/:id/view;
+ * edit ops are the authoritative sync (their responses + the GET re-fetch
+ * wholesale-replace bvcv) and cancel/invalidate pending navigation flushes, so
+ * a stale navigation write never races an edit op. bvcv crosses the wire
+ * dense in, dense out.
  */
 
 const VIEW_FLUSH_DELAY_MS = 500;
@@ -21,11 +14,6 @@ const VIEW_FLUSH_DELAY_MS = 500;
 /** @type {number | null} */
 let viewFlushTimer = null;
 
-/**
- * Monotonic epoch; an in-flight flush whose captured epoch changed by
- * response time was superseded by an edit op or a conversation switch — its
- * echo is discarded.
- */
 let viewFlushEpoch = 0;
 
 /**
@@ -39,10 +27,9 @@ function setConversationId(id) {
 }
 
 /**
- * Adopt the branch's backend-allocated node. No scheduleViewFlush: the
- * backend validates a view PUT of a dense bvcv against existing children, so
- * a flush before adoption would 400 (child-exists). The node's id is stable
- * across the run — placeRelayedRow overwrites the provisional node in place.
+ * Adopt the branch's backend-allocated node. No view flush before adoption:
+ * the backend 400s a dense bvcv referencing missing children
+ * (backend/src/handlers/bvcv.rs validate_dense_bvcv).
  * @param {Message} node — the provisional node (from the status line or the
  *   first relayed row, already mapped via messageFromWireRow)
  * @param {string} branchPointId
@@ -73,7 +60,7 @@ function adoptBranchNode(node, branchPointId, convId) {
 }
 
 /**
- * @param {string} messageId — the card's final-leaf id (the run is resolved from it via run_id)
+ * @param {string} messageId
  */
 async function branchMessage(messageId) {
 	const convIdInput = /** @type {HTMLInputElement} */ (
@@ -89,13 +76,8 @@ async function branchMessage(messageId) {
 
 	const convId = convIdInput.value;
 
-	// U11 (plan 0147): operation start is the deferred clear moment for this
-	// conversation's recorded generation error (a fresh error from THIS
-	// operation, if it fails, re-records through showRunFailure). The
-	// transient clear lives in beginAuthoritativeOp.
 	clearRunFailure(convId);
 
-	// Branch starts a generation: the op bit AND the generation bit.
 	window.beginAuthoritativeOp(convId, true);
 	/** @type {string | null} */
 	let adoptedBranchPointId = null;
@@ -138,17 +120,9 @@ async function branchMessage(messageId) {
 		);
 
 		if (!response.ok) {
-			// Event-based grace (issue B), event (i): a NON-2xx response is a
-			// synchronous failure (no relay left to fail later) - arm the
-			// hold expiry clocks for the surfaces this op start held. (A 2xx
-			// acceptance does NOT arm: the run can still fail later as a
-			// relayed RunFailedError line, which must find the held surface
-			// and wiggle it in place; the settle in the finally arms then.)
 			armHoldExpiry(convId);
 			const errMsg = await extractErrorMessage(response);
-			// 400 = a generation rejection: the bubble carries the
-			// "Show validation" action slot INSIDE it (one surface, one
-			// lifecycle — the panel is opened from the bubble).
+			// 400 = generation rejection: the bubble carries the "Show validation" action slot (one surface, one lifecycle).
 			const action =
 				response.status === 400
 					? {
@@ -194,17 +168,11 @@ async function branchMessage(messageId) {
 
 		await syncConversation(convId);
 	} catch (err) {
-		// Abnormal end (stop / mid-run failure): the backend has ROLLED BACK
-		// the provisional node — deleted it, re-packing the branch point's
-		// stored bvcv to the SOURCE (pre-branch view) — so the adopted child
-		// may be DELETED and a view PUT of that map would 400 (child-exists
-		// validation). So persist the user's view first ONLY if their current
-		// navigation is a surviving child (not the deleted adopted variant) —
-		// that PUT passes validation and keeps their ◀/▶ choice from being
-		// yanked; still on the adopted branch? skip the PUT — the sync's GET
-		// wholesale-corrects bvcv. (Post-promotion stop/failure: no-op
-		// rollback — the node survives, the stored bvcv already points at it,
-		// so the sync-only path preserves the view there too.)
+		// Abnormal end: the backend rolls back the provisional node (deleted;
+		// the branch point's stored bvcv re-packed to the SOURCE sibling), so a
+		// view PUT of the adopted map 400s (child-exists). Asymmetry rule:
+		// persist the view only when navigation is NOT the adopted variant (that
+		// PUT validates); when it is, skip - the sync's GET corrects bvcv.
 		const reconcileView = async () => {
 			const stillOnAdopted =
 				adoptedVariant !== null &&
@@ -216,7 +184,6 @@ async function branchMessage(messageId) {
 		if (err instanceof RunStoppedError) {
 			if (convIdInput.value === convId) {
 				await reconcileView();
-				// Hint (plan 0147): an explicit non-failure ending.
 				showHint(
 					"Generation stopped — the run ended at a resumable leaf (Continue resumes it).",
 				);
@@ -227,8 +194,6 @@ async function branchMessage(messageId) {
 		if (convIdInput.value === convId && runAccepted) {
 			await reconcileView();
 		}
-		// Honest label (plan 0147): the run's own failure text verbatim,
-		// prefixed with the operation name.
 		showRunFailure(convId, `Branch: ${runFailureText(err)}`);
 	} finally {
 		delete JD.state.inflightOps[convId];
@@ -252,13 +217,6 @@ async function forkConversation(messageId) {
 
 	const convId = convIdInput.value;
 
-	// Fork stays functional during an in-flight generation (the backend
-	// excludes fork from the 409 guard, and the clone follows the request's
-	// dense bvcv): the ops bit is OWNERSHIP-captured — set only when free,
-	// and cleared in the finally only if this fork set it (a fork during a
-	// generation must not delete the generation op's flag); no generation
-	// bit (fork writes to a new conversation, the backend registers none
-	// for it).
 	const weOwnOpsFlag = !JD.state.inflightOps[convId];
 	JD.state.inflightOps[convId] = true;
 	setSendEnabled(JD.state.models.length > 0);
@@ -267,12 +225,6 @@ async function forkConversation(messageId) {
 	const _messageEl = document.querySelector(`[data-msg-id="${messageId}"]`);
 	const retryFn = () => forkConversation(messageId);
 
-	// U11 (plan 0147): operation start is the deferred clear moment for this
-	// conversation's recorded generation error (a fresh error from THIS
-	// operation, if it fails, re-records through showRunFailure) and the
-	// transient clear moment. (Fork does not route through
-	// beginAuthoritativeOp — it ownership-captures the ops flag — so the
-	// transient clear is explicit here.)
 	clearRunFailure(convId);
 	clearTransientSurfaces(convId);
 
@@ -286,10 +238,6 @@ async function forkConversation(messageId) {
 			}),
 		});
 
-		// Event-based grace (issue B), event (a): the op's first backend
-		// response arrived (any status) - arm the hold expiry clocks.
-		// Essential here: the fork finally clears the guard (arms event
-		// (b)) only when this fork owns the ops flag.
 		armHoldExpiry(convId);
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
@@ -345,9 +293,8 @@ function scheduleViewFlush() {
 }
 
 /**
- * All seen-state comes from the response — never re-derived locally.
- * @param {string} convId — conversation id captured at schedule time.
- * @param {number} epoch — flush epoch captured at schedule time.
+ * @param {string} convId
+ * @param {number} epoch
  */
 async function flushView(convId, epoch) {
 	try {
@@ -380,8 +327,6 @@ async function flushView(convId, epoch) {
 			const node = JD.state.messageById[id];
 			if (node) node.unseen = false;
 		}
-		// Patched directly, NOT via patchConversationListEntry, which needs
-		// the revision pair this response does not carry.
 		const convEntry = JD.state.conversations.find((c) => c.id === convId);
 		if (convEntry) convEntry.unseen = data.unseen;
 		window.renderConversationList();
@@ -394,7 +339,7 @@ async function flushView(convId, epoch) {
 }
 
 /**
- * @param {string} convId — the (captured) conversation id to persist to.
+ * @param {string} convId
  */
 async function persistViewNow(convId) {
 	cancelViewFlush();
@@ -420,11 +365,7 @@ function flushViewOnPagehide() {
 }
 
 /**
- * Navigate by USER RUN (a run's N siblings), not by node. The branch point
- * is resolved from the run's ANCHOR U node (not the run head) because
- * siblings hang under the U node — the first-class user run is the
- * exception, whose branch point is the USER-RUN N.
- * Branch-point/variant mechanics: tree.js (branchPointOf, variantCarrierOf).
+ * Navigate by user run. Branch-point/variant mechanics: tree.js + CLAUDE.md glossary (Run/Variant).
  * @param {string} messageId — the card's final-leaf id to navigate from
  * @param {number} direction — -1 for previous, 1 for next
  */
@@ -472,22 +413,10 @@ function navigateBranch(messageId, direction) {
 			(currentIndex + direction + siblings.length) % siblings.length;
 		const newTopmost = siblings[newIdx];
 
-		// Frontend-owned navigation (switch_sibling analog): record the
-		// newly-viewed sibling in bvcv locally (bvcv is branch-point-keyed —
-		// U-keyed for most runs, user-run-N-keyed for the first-class user
-		// run — value = the viewed sibling's variant: a head or a notice,
-		// the branch point's children). The durable persist (the
-		// view endpoint) is scheduled below, debounced; edit ops remain the
-		// authoritative sync and cancel any pending flush.
 		JD.state.bvcv[branchPoint.id] = newTopmost.variant;
 
 		/** @type {Array<[string, number]>} */
 		const newPath = [];
-		// Cycle guard (same contract as placeRelayedRow): a valid parent
-		// chain visits each message at most once — a repeated id is corrupt
-		// row data. The guard THROWS the raw cycle path (no silent break —
-		// that would hide the corruption); the throw lands in this op's
-		// catch, which surfaces the raw details as the op's failure.
 		const seen = /** @type {Set<string>} */ (new Set());
 		let currentId = newTopmost.id;
 		while (currentId) {
@@ -515,23 +444,8 @@ function navigateBranch(messageId, direction) {
 
 		JD.state.justSeenNodeIds = [];
 
-		// U11 (plan 0147, Inc 8 hold + grace): the sibling switch is the
-		// deferred clear moment for this conversation's recorded generation
-		// error - the rendered bubble is HELD (not destroyed), and the
-		// record is deleted with it at grace expiry - at the point the new
-		// path becomes active, before the re-render. The transient clear is
-		// explicit here too (holds likewise): unlike a full re-render (which
-		// detaches every stray by construction), this diff-render leaves
-		// transients in the DOM, and it is the navigation exception to the
-		// op-start clear. A fresh error from the next operation re-records
-		// through showRunFailure.
 		clearRunFailure(convIdInput.value);
 		clearTransientSurfaces(convIdInput.value);
-		// Inc 8: a sibling switch is the one clear moment with NO op to arm
-		// the held surfaces (no response will arrive, no settle will follow)
-		// - arm them here directly. When an op IS in flight, its own
-		// response/settle arms them (and a same-op re-failure can still
-		// wiggle the held bubble before then).
 		if (!JD.state.inflightOps[convIdInput.value]) {
 			armHoldExpiry(convIdInput.value);
 		}
