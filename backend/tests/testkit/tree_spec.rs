@@ -43,12 +43,6 @@ pub struct ChatOp<'a> {
     pub message: &'a str,
     pub user: &'a str,
     pub assy: &'a str,
-    /// The enabled tool NAMES sent with this chat request. The frontend
-    /// ALWAYS sends the list (empty when none — it is a global enabled set,
-    /// sent "dense in" like bvcv), so the testkit mirrors that: this field is
-    /// sent on every chat POST, empty `[]` by default (byte-identical
-    /// observable behavior to the no-tool path — the backend treats `[]` and
-    /// absent as "no tools").
     pub tools: Vec<String>,
 }
 
@@ -126,12 +120,7 @@ pub struct ContinueAnswer {
     pub content: String,
 }
 
-/// The conversation named in the `/continue` URL's path.
-///
-/// A `/continue` targets a run by `run_id`, but the URL still names a
-/// conversation — and the two need not agree: a cross-conversation `run_id`
-/// (a run head that lives in a DIFFERENT conversation) is exactly what
-/// naming the URL's conversation explicitly makes reachable.
+/// Cross-conv `run_id` in the URL makes cross-conv continue reachable — see the continue endpoint's conv resolution.
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub enum ConvTarget {
@@ -141,10 +130,6 @@ pub enum ConvTarget {
 
 #[derive(Clone, Debug)]
 pub enum TreeStep {
-    /// Branch off the run identified by `target_label` (any member of the run;
-    /// grow resolves it to the run's `run_id`). The new run is a sibling under
-    /// the run's U node; `tools` names the enabled tool set offered to the new
-    /// run.
     Branch {
         target_label: String,
         nodes: Vec<TreeNode>,
@@ -158,8 +143,6 @@ pub enum TreeStep {
         target_label: String,
         new_content: String,
     },
-    /// Delete the node identified by `target_label` (DELETE, public API) —
-    /// see [`TreeSpec::delete`] for the delete semantics.
     Delete {
         target_label: String,
         sibling_set: bool,
@@ -170,17 +153,11 @@ pub enum TreeStep {
         name: String,
     },
     /// Resume (or start) a run via `POST /conversations/{conv}/continue`.
-    /// `run_id: Some(..)` = form A (resume a started run, with or without
-    /// answers); `run_id: None` = form B (start a run off a childless U /
-    /// the viewed head). The `run_id` value is either a `$`-label (e.g.
-    /// `$root_assistant` — resolved to `r_{db_id}` at grow time) or a raw
-    /// run id used VERBATIM. `tools` is the offered tool set — sent dense
-    /// in, `[]` for bare/form B, and it MUST include the run's continuation
-    /// tool for an answer to be accepted. `answers` are the continuation
-    /// answers (empty for bare/form B; N for the batched case). `conv: None`
-    /// = this tree's own conversation; `Some(..)` names a (possibly
-    /// different) conversation in the URL. `expected_error: Some(..)` marks
-    /// the rejection arm.
+    /// `run_id: Some(..)` = form A (resume a started run); `run_id: None` =
+    /// form B (start a run off a childless U / the viewed head). The `run_id`
+    /// value is either a `$`-label (resolved to `r_{db_id}` at grow time) or
+    /// a raw run id used VERBATIM. `tools` MUST include the run's continuation
+    /// tool for an answer to be accepted.
     Continue {
         run_id: Option<String>,
         tools: Vec<String>,
@@ -227,15 +204,10 @@ pub enum TreeStep {
     ExpectStatus {
         code: StatusCode,
     },
-    /// Assert that the immediately preceding op's response carried the
-    /// value `expected` at RFC 6901 JSON pointer `pointer`.
-    ///
-    /// "The preceding op" is the last executed op step — the root chat, a
-    /// `chat`, `branch`, `edit`, `delete`, `fork`, or a *rejected* attempt;
-    /// navigation does not count.
-    ///
-    /// Field-VALUE only: structural asserts (length, type) are not field
-    /// values and stay hand-rolled in the test.
+    /// Assert that the last executed op step's response body carried
+    /// `expected` at RFC 6901 JSON pointer `pointer` (navigation steps are
+    /// excluded). Field values only — structural asserts stay hand-rolled
+    /// in the test.
     ExpectField {
         pointer: String,
         expected: Value,
@@ -243,86 +215,20 @@ pub enum TreeStep {
     Navigate,
 }
 
-/// Declarative conversation tree specification.
-///
-/// Steps are executed in declaration order, enabling branches that depend
-/// on chat-created labels and vice versa. Every operation a frontend user
-/// performs — edit, delete, fork, navigation, *rejected* attempts — is a
-/// step, so the spec is the complete operation history of the conversation.
-///
-/// # Example
-/// ```ignore
-/// let spec = TreeSpec::new("MyConversation")
-///     .application_id("app-001")
-///     .root_user("hello")
-///     .root_assy("mock: hello")
-///     .edit("$root_user", "edited hello")
-///     .branch(BranchOp {
-///         target: "$root_assistant",
-///         assy: "$alt",
-///         tools: vec![],
-///     });
-/// ```
 #[derive(Clone)]
 pub struct TreeSpec {
     pub name: String,
     pub root_messages: Vec<TreeNode>,
     pub steps: Vec<TreeStep>,
     pub application_id: Option<String>,
-    /// Grow-time app setup: the id of an EXISTING application to LINK to the
-    /// conversation after it is created and BEFORE the root chat (a staleness
-    /// scan during the root run then sees the link). The app must already
-    /// exist (seed it via `Forest::seed_app` or the free `testkit::seed_app`
-    /// first). Mutually exclusive with `application_id` (Mode A pre-creates
-    /// its own FK link) and with `root_kind` (Mode B has no conversation id
-    /// before the root chat) — the grow-time assert enforces both.
     pub link_application: Option<String>,
-    /// Grow-time app setup: the id of an EXISTING application to BUMP (PUT
-    /// with `{"company": "BumpedCo-<app_id>"}`) after the conversation is
-    /// created and BEFORE the root chat, so a staleness scan during the root
-    /// run sees the bumped revision. When both this and `link_application`
-    /// are set, the grow order is link → bump → root chat. Same mutual
-    /// exclusions as `link_application`.
     pub bump_application: Option<String>,
-    /// The enabled tool NAMES for the conversation-creating (root) chat.
-    /// The mock native branch is driven by a `[MOCK_NATIVE_TOOL]` marker in
-    /// the conversation's FIRST (root) user message plus a non-empty enabled
-    /// set (see `testkit::mock`).
+    /// The enabled tool NAMES for the conversation-creating (root) chat. The
+    /// mock's native-tool branch fires only when this set is non-empty AND the
+    /// message carries a mock marker (backend/src/llm/mock.rs).
     pub root_tools: Vec<String>,
-    /// The reasoning-generation toggle for the conversation-creating (root)
-    /// chat: `None` (the default) → the key is OMITTED from the root chat
-    /// POST (the backend applies its documented default `true`); `Some(b)` →
-    /// the key is sent explicitly. The knob controls GENERATION only (the
-    /// testkit's seam for the `[MOCK_REASONING]` mock hook) — persistence
-    /// and re-feed are unconditional.
     pub root_generate_reasoning: Option<bool>,
-    /// The conversation `kind` for the conversation-creating (root) chat:
-    /// `None` (the default) → the testkit
-    /// pre-creates the row (schema default `'chat'`) and the root POST takes
-    /// the backend's EXISTING-conversation path; `Some(k)` → the testkit does
-    /// NOT pre-create the row, omits `conversation_id` from the root POST, and
-    /// sends `kind: k` so the backend's CREATION path assigns it (persisting
-    /// the kind, and for `k == 'insight'` the kind-notice row between the root
-    /// user and the first assistant head). Mirrors the frontend's Insights
-    /// launcher, which starts conversations with `kind: "insight"`. Mutually
-    /// exclusive with `application_id` (the public creation flow carries no
-    /// app link — an app-linked conversation must be pre-created). The backend
-    /// rejects any value other than 'chat'/'insight' with a 400 naming both
-    /// literals.
     pub root_kind: Option<String>,
-    /// Pre-seeded root mode: the id of a pre-seeded childless-U conversation
-    /// this spec ADOPTS instead of running the conversation-creating root
-    /// chat. The test that seeded the conversation (via
-    /// `testkit::seed_conversation` + `seed_childless_u`) owns the row and
-    /// its cleanup (`ConvGuard`); grow GETs the conversation, validates the
-    /// expected shape (a childless `U`, optionally followed by the synthetic
-    /// run-boundary notice `N` (run_id NULL)), registers `$root_user` (and
-    /// `$root_notice` when the N is present), mirrors the structure, and
-    /// syncs the tracked dense bvcv from the GET — no HTTP edit op fires, so
-    /// no op label is minted. Mutually exclusive with the root-chat surface
-    /// (non-empty `root_messages`, `application_id`, `root_kind`,
-    /// `link_application`, `bump_application`, non-empty `root_tools`,
-    /// `root_generate_reasoning`) — the grow-time assert enforces it.
     pub pre_seeded_conv: Option<String>,
     pub navigation_ops: Vec<NavOp>,
 }
@@ -349,14 +255,12 @@ impl TreeSpec {
         self
     }
 
-    /// Grow-time app setup — see the `link_application` field doc.
     #[allow(dead_code)]
     pub fn link_application(mut self, app_id: impl Into<String>) -> Self {
         self.link_application = Some(app_id.into());
         self
     }
 
-    /// Grow-time app setup — see the `bump_application` field doc.
     #[allow(dead_code)]
     pub fn bump_application(mut self, app_id: impl Into<String>) -> Self {
         self.bump_application = Some(app_id.into());
@@ -364,44 +268,30 @@ impl TreeSpec {
     }
 
     /// Set the enabled tool NAMES for the conversation-creating (root) chat.
-    ///
-    /// For a PAUSED root run: the root user message carries the mock
-    /// continuation marker (`testkit::mock::ask_calibration`) AND this
-    /// enabled set includes `ask_calibration` — the conversation-creating
-    /// root run pauses at a resumable C-leaf, resumed via the `continue_*`
-    /// builders.
+    /// Pausing the root run requires BOTH: the root user message carries the
+    /// mock continuation marker (`testkit::mock::ask_calibration`) AND this
+    /// enabled set includes that tool — the root run then pauses at a
+    /// resumable C-leaf, resumed via the `continue_*` builders.
     pub fn root_tools(mut self, tools: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.root_tools = tools.into_iter().map(|t| t.into()).collect();
         self
     }
 
-    /// Set the reasoning-generation toggle for the root chat — see the
-    /// `root_generate_reasoning` field doc.
     pub fn root_generate_reasoning(mut self, enabled: bool) -> Self {
         self.root_generate_reasoning = Some(enabled);
         self
     }
 
-    /// Set the conversation `kind` for the root chat — see the `root_kind`
-    /// field doc.
     pub fn root_kind(mut self, kind: impl Into<String>) -> Self {
         self.root_kind = Some(kind.into());
         self
     }
 
-    /// Adopt a pre-seeded childless-U conversation as this spec's root —
-    /// see the `pre_seeded_conv` field doc.
     pub fn pre_seeded_conv(mut self, id: impl Into<String>) -> Self {
         self.pre_seeded_conv = Some(id.into());
         self
     }
 
-    /// Edit the content of the node labeled `label` (replayed as a public-API
-    /// PUT during grow).
-    ///
-    /// `label` must reference a node created by an earlier spec step (e.g.
-    /// `"$root_user"`). The target must be on the active (viewed) path at
-    /// that point; navigate with `.switch_sibling` first if it is not.
     pub fn edit(mut self, label: impl Into<String>, new_content: impl Into<String>) -> Self {
         let new_content = new_content.into();
         require_content_not_label(&new_content);
@@ -437,9 +327,7 @@ impl TreeSpec {
     ///   whole-run runs-route delete — exactly one node (plus its descendant
     ///   subtree) is removed.
     ///
-    /// In every mode the anchor's surviving children repack to dense 1..M and
-    /// the view clamps to a survivor. The target does NOT have to be the
-    /// viewed sibling in either mode.
+    /// In every mode the target does NOT have to be the viewed sibling.
     pub fn delete(mut self, label: impl Into<String>, mode: DeleteMode) -> Self {
         self.steps.push(TreeStep::Delete {
             target_label: require_label_prefix(&label.into()).to_string(),
@@ -449,9 +337,6 @@ impl TreeSpec {
         self
     }
 
-    /// Fork the visible conversation path at the node labeled `label` into a
-    /// new conversation named `name` (replayed as a public-API POST /fork
-    /// during grow) — see the fork grow arm for the clone/bvcv mechanics.
     pub fn fork(mut self, label: impl Into<String>, name: impl Into<String>) -> Self {
         self.steps
             .push(TreeStep::Fork { target_label: require_label_prefix(&label.into()).to_string(), name: name.into() });
@@ -500,23 +385,6 @@ impl TreeSpec {
         self
     }
 
-    /// Record a *rejected* chat attempt on the node labeled `label`.
-    ///
-    /// During grow the testkit sends the exact POST / a positive `.chat`
-    /// step would (same bvcv payload, same `message`), records the
-    /// attempt's response, and asserts the body contains
-    /// `expected_error`. The attempt is what a frontend user could make
-    /// (visibility-gated, like `.delete`) but it leaves no trace: no bvcv
-    /// sync, no label registration, no tree add — grow continues against
-    /// the unchanged tree.
-    ///
-    /// Sugar: this builder pushes the rejected op step plus
-    /// a trailing `expect_status(BAD_REQUEST)` — the 400 assertion is made
-    /// by that step, the rejected arm itself checks only the error
-    /// substring.
-    /// For a rejection whose payload needs a non-empty enabled set (e.g. the
-    /// generation gate under a paused run offering its continuation tool),
-    /// use [`Self::expect_chat_rejected_with_tools`].
     pub fn expect_chat_rejected(
         mut self,
         label: impl Into<String>,
@@ -563,20 +431,6 @@ impl TreeSpec {
         self
     }
 
-    /// Record a *rejected* branch attempt with a WELL-FORMED run id on the
-    /// node labeled `label`.
-    ///
-    /// During grow the testkit sends the same POST /conversations/{id}/branch
-    /// a positive `.branch` step would (same bvcv payload), with `run_id`
-    /// namespaced as `r_{label-id}` — past the prefix guard, so the
-    /// post-prefix validations (head lookup, bvcv up-walk, …) are what must
-    /// reject. Records the attempt's response and asserts the body contains
-    /// `expected_error`.
-    ///
-    /// Sugar: this builder pushes the rejected op step plus
-    /// a trailing `expect_status(BAD_REQUEST)` — the 400 assertion is made
-    /// by that step, the rejected arm itself checks only the error
-    /// substring.
     pub fn expect_branch_rejected_run(mut self, label: impl Into<String>, expected_error: impl Into<String>) -> Self {
         self.steps.push(TreeStep::ExpectBranchRejectedRun {
             target_label: require_label_prefix(&label.into()).to_string(),
@@ -586,7 +440,6 @@ impl TreeSpec {
         self
     }
 
-    /// Resume a STARTED run with one continuation answer (form A, N=1) — see the [`TreeStep::Continue`] doc.
     pub fn continue_with(mut self, run_id: impl Into<String>, answer: ContinueAnswer, tools: Vec<String>) -> Self {
         self.steps.push(TreeStep::Continue {
             run_id: Some(run_id.into()),
@@ -609,12 +462,6 @@ impl TreeSpec {
         self
     }
 
-    /// Start a run off a childless U / the viewed head via `POST /continue`
-    /// (form B): `run_id` is absent (the key is OMITTED from the payload —
-    /// wire-faithful), so the backend starts a run off the viewed leaf (a
-    /// childless U or a run_id-less notice). `tools` is the offered tool set
-    /// for the NEW run. No answers are possible (the run has not started).
-    /// Targets this tree's own conversation.
     pub fn continue_off_head(mut self, tools: Vec<String>) -> Self {
         self.steps.push(TreeStep::Continue {
             run_id: None,
@@ -626,7 +473,6 @@ impl TreeSpec {
         self
     }
 
-    /// Resume a STARTED run with N continuation answers in one continue (batched) — see the [`TreeStep::Continue`] doc.
     pub fn continue_multi(
         mut self,
         run_id: impl Into<String>,
@@ -643,45 +489,17 @@ impl TreeSpec {
         self
     }
 
-    /// Mid-run application mutation: bump the application
-    /// `app_id` via `PUT /applications/{app_id}` with `patch` sent VERBATIM
-    /// as the body (a partial update on the wire — a single-field body like
-    /// `{"company": "Diverged Co"}` is the staleness-divergence case).
-    /// `app_id` is a CONCRETE UUID — the app is seeded by the test via the
-    /// `testkit::seed_app` free fn (it is NOT a tree node, so no `$` label).
-    /// The step interleaves between chat/continue steps in declaration
-    /// order; the response is captured under the op auto-label `app_bump_{k}`
-    /// (assert on it via `Forest::op_response`). No bvcv sync, no
-    /// tree-state update.
     pub fn bump_app(mut self, app_id: impl Into<String>, patch: Value) -> Self {
         self.steps.push(TreeStep::BumpApp { app_id: app_id.into(), patch });
         self
     }
 
-    /// Mid-run application mutation: delete the application
-    /// `app_id` via `DELETE /applications/{app_id}` (asserts 200 and
-    /// `/status == "deleted"`). `app_id` is a CONCRETE UUID — the app is
-    /// seeded by the test via the `testkit::seed_app` free fn (not a tree
-    /// node). The step interleaves between chat/continue steps in
-    /// declaration order; the response is captured under the op auto-label
-    /// `app_del_{k}` (assert on it via `Forest::op_response`). No bvcv sync,
-    /// no tree-state update.
     pub fn delete_app(mut self, app_id: impl Into<String>) -> Self {
         self.steps.push(TreeStep::DeleteApp { app_id: app_id.into() });
         self
     }
 
     /// Record a *rejected* `POST /continue` attempt.
-    ///
-    /// `run_id` is the raw run id — including malformed literals
-    /// (`"bad_id"`) and cross-conversation ids (a run head that lives in a
-    /// DIFFERENT conversation), the `continue_rejection_set` d1–d3 cases — or
-    /// a `$`-label naming a same-conv run head (resolved to `r_{db_id}` at
-    /// grow time), the d5–d6 cases.
-    /// `conv: None` names this tree's own conversation in the URL; `Some(..)`
-    /// names a different conversation (the d3 cross-conv case). `tools` is
-    /// carried in the payload for wire fidelity (the d5/d6 answers-validation
-    /// cases need the continuation tool present to reach their error).
     ///
     /// Unlike the `expect_*_rejected` builders (which hard-append
     /// `expect_status(BAD_REQUEST)`), this one appends
@@ -727,25 +545,17 @@ impl TreeSpec {
         self
     }
 
-    /// Assert that the immediately preceding op's response carried status
-    /// `code`.
     pub fn expect_status(mut self, code: StatusCode) -> Self {
         self.steps.push(TreeStep::ExpectStatus { code });
         self
     }
 
-    /// Assert that the immediately preceding op's response carried the
-    /// value `expected` at RFC 6901 JSON pointer `pointer` — see the
-    /// [`TreeStep::ExpectField`] doc.
     #[allow(dead_code)]
     pub fn expect_field(mut self, pointer: &str, expected: Value) -> Self {
         self.steps.push(TreeStep::ExpectField { pointer: pointer.to_string(), expected });
         self
     }
 
-    /// Set the root user message. Auto-registers the label `"$root_user"`
-    /// when the tree is grown. For the paused-root recipe, see the
-    /// [`Self::root_tools`] doc.
     pub fn root_user(mut self, content: impl Into<String>) -> Self {
         let content = content.into();
         require_content_not_label(&content);
