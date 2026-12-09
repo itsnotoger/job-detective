@@ -1,16 +1,8 @@
-//! Integration tests for the job-detective backend.
-//!
-//! These tests hit a **running backend** via real HTTP against the
-//! **production database** — no in-memory SQLite, no inline schema. The
-//! backend must run with the mock provider: `check_backend` asserts
-//! `provider == "mock"` (deterministic responses).
-//!
-//! Each scenario is a `TreeSpec` replayed by `Forest::grow` over the public
-//! API, and each `grow` uses a **fresh conversation UUID** —
 //! `TEST_CONVERSATION_ID` is a pollution sentinel, not the test
-//! conversation. `Forest::assert_clean()` counts the sentinel rows, panics
-//! terminal on stale data (catching test pollution), and sweeps only when
-//! the DB is already clean.
+//! conversation: every `grow` uses a fresh UUID, so this fixed ID is a
+//! canary no legitimate test writes — its presence means an earlier test's
+//! cleanup failed. `Forest::assert_clean()` panics if it is present and
+//! sweeps only when the DB is already clean.
 
 mod app_refetch;
 mod applications;
