@@ -1,28 +1,7 @@
-//! Endpoint smoke tests: pin the zero-coverage routes (plan 0025) —
-//!
-//! - `POST /applications`: minimal `{"company": …}` body → 200 with `{"id": …}`;
-//!   the created row is verified through the testkit DB pool (there is NO
-//!   GET /applications route — POST only);
-//! - `GET /models`: 200 with the mock provider's exact hardcoded list;
-//! - `GET /tools`: 200 with the exact canonical tool bag tree (plan 0047) —
-//!   `{"bags": [...]}`, every tool pinned field-for-field;
-//! - `PUT`/`GET /user-background`: round-trip the stored content verbatim
-//!   (no LLM involvement — pins the contract the /analyze system-prompt
-//!   path relies on).
-//!
-//! Four plain `#[tokio::test]`s against a running backend (mock provider),
-//! mirroring the suite's no-cleanup pattern: markers are fresh UUIDs, so
-//! parallel tests never collide.
-
 use reqwest::StatusCode;
 
 use crate::testkit::{asserts, check_backend, get_backend_url, get_db_pool, post_json_status, put_json_status};
 
-/// `POST /applications` with a minimal `{"company": …}` body (`company` is
-/// the only required field — every other `ApplicationInput` field is
-/// `Option`): 200 returning `{"id": …}`, and the created row carries the
-/// sent `company` marker. Verified via the testkit DB pool because there is
-/// no GET /applications route.
 #[tokio::test]
 async fn post_applications_200() {
     let client = reqwest::Client::new();
@@ -45,18 +24,12 @@ async fn post_applications_200() {
         .expect("created application row exists in the database");
     assert_eq!(company, marker, "stored company must be the sent marker");
 
-    // Stop the DB leak: delete the created row. The fresh-UUID company marker
-    // is unique to this run, so the delete is precise and cannot touch any
-    // other row. A failed cleanup surfaces rather than being swallowed.
     sqlx::query!("DELETE FROM applications WHERE company = ?", &marker)
         .execute(&pool)
         .await
         .expect("cleanup: failed to delete the smoke-app row");
 }
 
-/// `GET /models`: 200 with the mock provider's exact hardcoded list — an
-/// object `{"models": [...]}` (NOT a bare array) with exactly the two mock
-/// entries, pinned field-for-field.
 #[tokio::test]
 async fn get_models_200() {
     let client = reqwest::Client::new();
@@ -82,20 +55,6 @@ async fn get_models_200() {
     );
 }
 
-/// `GET /tools`: 200 with the exact canonical tool bag tree (plan 0047
-/// D2) — an object `{"bags": [...]}`: the named bag **Applications** first
-/// (its four application tools in registry order), then the named bag
-/// **Calibration** (plan 0048 inc 3 — the `ask_calibration` in-chat Q&A
-/// tool, extended by plan 0109 D3 with the scoped `get_question`
-/// library getter), then the named bag **Insights** (plan 0046 D8 — the
-/// `query_sql` read-only SQL tool), then the registry-last default bag **Miscellaneous**
-/// (collecting every tool not named in a named bag — today EMPTY: every
-/// registered tool is named in a named bag). Pinned: bag
-/// names/descriptions, bag order, in-bag tool order, and every tool
-/// field-for-field (name, description, and the full JSON-schema
-/// `input_schema`, including the `filters.properties` sub-schema). The
-/// flattened bag tool names are asserted unique (no tool in two bags). This
-/// is the endpoint the frontend's top-bar bag toggle renders from.
 #[tokio::test]
 async fn get_tools_200() {
     let client = reqwest::Client::new();
@@ -110,8 +69,6 @@ async fn get_tools_200() {
     let bags = value["bags"].as_array().expect("response is an object with a 'bags' array");
     assert_eq!(bags.len(), 4, "the registry has exactly 4 bags: {value}");
 
-    // Bag 0: the named **Applications** bag (first in registry order),
-    // holding the four application tools in registry order.
     let applications = &bags[0];
     asserts::field(&value, "/bags/0/name", &serde_json::json!("Applications"));
     asserts::field(
@@ -269,8 +226,6 @@ async fn get_tools_200() {
         }),
     );
 
-    // Bag 2: the named **Insights** bag (plan 0046 D8) — the single
-    // `query_sql` read-only SQL tool, pinned field-for-field.
     let insights = &bags[2];
     asserts::field(&value, "/bags/2/name", &serde_json::json!("Insights"));
     asserts::field(
@@ -300,11 +255,6 @@ async fn get_tools_200() {
         }),
     );
 
-    // Bag 1: the named **Calibration** bag (plan 0048 inc 3, extended by
-    // plan 0109 D3 and plan 0116 D3) — the `ask_calibration` in-chat Q&A
-    // tool, the scoped `get_question` library getter, and the
-    // `query_questions` library search, pinned field-for-field, in bag
-    // member-list order.
     let calibration = &bags[1];
     asserts::field(&value, "/bags/1/name", &serde_json::json!("Calibration"));
     asserts::field(
@@ -388,10 +338,6 @@ async fn get_tools_200() {
         }),
     );
 
-    // Bag 3: the **Miscellaneous** default bag (registry-last), collecting
-    // every tool not named in a named bag — today EMPTY: every registered
-    // tool is named in a named bag (the test-only `puzzle` and `mock_calibrate`
-    // were removed from the registry).
     let miscellaneous = &bags[3];
     asserts::field(&value, "/bags/3/name", &serde_json::json!("Miscellaneous"));
     asserts::field(
@@ -406,8 +352,6 @@ async fn get_tools_200() {
         "the Miscellaneous bag holds no tools (every registered tool is named in a bag): {value}"
     );
 
-    // Flattened uniqueness: no tool in two bags (the wire's `tools` array
-    // is rebuilt from this flattened order, so a duplicate would break it).
     let names: Vec<&str> = bags
         .iter()
         .flat_map(|bag| {
@@ -424,16 +368,6 @@ async fn get_tools_200() {
     assert_eq!(names.len(), unique.len(), "flattened bag tool names are unique (no tool in two bags): {names:?}");
 }
 
-/// `PUT`/`GET /user-background`: store distinctive content, then read it
-/// back — the GET returns the stored content VERBATIM (field name
-/// `content`, no LLM involvement).
-///
-/// The roundtrip save is a D8 assume-all save (`validate: false`, plan
-/// 0128): it skips the inclusion pass entirely, so no LLM call is made and
-/// the "no LLM involvement" claim holds. The roundtrip runs on `key=test`, a
-/// structurally isolated row — it can never touch the real `key='default'`
-/// background the frontend reads. The test key is deleted on the way out so
-/// the run leaves no row behind.
 #[tokio::test]
 async fn user_background_roundtrip() {
     let client = reqwest::Client::new();
@@ -461,8 +395,6 @@ async fn user_background_roundtrip() {
     let get_value: serde_json::Value = resp.json().await.expect("GET body is valid JSON");
     asserts::field(&get_value, "/content", &serde_json::json!(content));
 
-    // Clean the test key so the run leaves no row behind (direct SQL, like the
-    // other guards; a failed cleanup surfaces rather than being swallowed).
     let pool = get_db_pool().await;
     sqlx::query!("DELETE FROM user_background WHERE key = ?", "test")
         .execute(&pool)
