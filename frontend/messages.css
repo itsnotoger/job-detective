@@ -17,20 +17,11 @@
 	transition: none;
 }
 
-/* The bubble hugs its content (max-width: fit-content clamps the box to
-   min(available width, content)) and is end-justified by the user-specified
-   justify-self: end (right in LTR, mirrored under RTL): short messages stay
-   small and flush right, long messages sit at a 10% left gutter
-   (margin-inline-start: 10%), filling the remaining 90% and wrapping.
-   min-width keeps a 1-line message from collapsing to a sliver (the hover
-   chrome now floats in the gap below the card as its own fit-content shelf,
-   so the floor is about the bubble, not the action row). The text stays
-   standard-aligned. Logical
-   properties so the layout mirrors under RTL. Cross-browser caveat: per the
-   CSS Box Alignment spec justify-self applies to grid items / multi-item
-   containers, so right-justifying a block child of the block #messages
-   container is engine-specific (verified in the user's Chromium); a
-   non-Chromium engine would drop the bubble left (visible, not broken). */
+/* Cross-browser caveat: per the CSS Box Alignment spec justify-self applies
+   to grid items / multi-item containers, so right-justifying a block child
+   of the block #messages container is engine-specific (verified in the
+   user's Chromium); a non-Chromium engine would drop the bubble left
+   (visible, not broken). */
 .user {
 	background: var(--jd-blue-bg);
 	max-width: fit-content;
@@ -51,19 +42,13 @@
 	   the emphasis instead. */
 }
 
-/* Stored text is written verbatim via innerText; the UA default would
-   collapse its newlines to spaces (plan 0150 U2). */
 .message-text {
 	white-space: pre-wrap;
 	word-break: break-word;
 }
 
-/* Directional "tail" accent for the currently-viewed run (messenger
-   left/right bubbles): assistant cards — run cards, the render-fallback
-   box, the in-progress "…" shell — take a LEFT border, user cards a RIGHT
-   one, each landing on its existing corner cut. The bold --jd-blue is
-   deliberately reserved for the assistant: the app wants to entice the
-   user to read the assistant's messages, not their own. */
+/* The bold --jd-blue is deliberately reserved for the assistant: the app
+   wants to entice the user to read the assistant's messages, not their own. */
 .assistant.on-path {
 	border-inline-start: var(--jd-accent-border-width) solid var(--jd-blue);
 }
@@ -73,11 +58,6 @@
 }
 
 .message.notice.user-run-notice {
-	/* Centered in the pane: a synthetic notice belongs to neither edge (not
-	   a user bubble, not an assistant one), so it sits on the center line
-	   via auto horizontal margins (unlike the bubble's engine-specific end
-	   justification). No min-width: its hover chrome is a 2-button row,
-	   well under the bubble's floor. */
 	max-width: fit-content;
 	margin-inline: auto;
 	margin-bottom: var(--jd-sp-2xl);
@@ -102,7 +82,6 @@
 	user-select: none;
 }
 
-/* Error-box chrome in shared.css; only display/margin stay here. */
 .message .error-section {
 	display: none;
 	margin-top: var(--jd-sp-md);
@@ -190,8 +169,8 @@
 	margin: var(--jd-sp-sm) 0 var(--jd-sp-xs);
 }
 
-/* The provider's preamble: Anthropic emits an (empty or short) text block
-   before the tool_use block; it renders here alongside the tool entries. */
+/* Provider wire format: Anthropic emits an (empty or short) text block
+   before the tool_use block. */
 .activity-text {
 	margin: var(--jd-sp-xs) 0;
 	color: var(--jd-gray-700);
@@ -209,9 +188,6 @@ select {
 button {
 	padding: var(--jd-sp-sm) var(--jd-sp-xl);
 	cursor: pointer;
-	/* a button's label is an action, not copyable content: a quick click
-	   must not highlight it. Dynamic text (conversation names, app names,
-	   message bodies) stays selectable. */
 	user-select: none;
 	background: var(--jd-blue);
 	color: white;
@@ -230,13 +206,6 @@ button:disabled {
 	cursor: not-allowed;
 }
 
-/* Run-chrome shelf (plan 0153): the action row lives in the inter-run gap
-   (top: 100%), fully tucked behind the card at rest and sliding out on
-   hover. Absolutely positioned, so revealing it adds zero layout space.
-   MAINTENANCE CAVEAT: the behind-card paint (z-index: -1) breaks if
-   .message ever gains a stacking-context property (transform/opacity/
-   filter/entrance animation) - the shelf would pop back in front of the
-   card mid-slide. The cards' opaque backgrounds are also required. */
 .msg-actions {
 	display: flex;
 	position: absolute;
@@ -245,7 +214,6 @@ button:disabled {
 	gap: var(--jd-sp-sm);
 	flex-wrap: wrap;
 	align-items: center;
-	/* Paints above the pane background, behind every card (see caveat). */
 	z-index: -1;
 	visibility: hidden;
 	transform: translate3d(0, -100%, 0);
@@ -261,17 +229,10 @@ button:disabled {
 		visibility 0s linear calc(var(--jd-anim-hysteresis) + var(--jd-anim-fast));
 }
 
-/* Reveal: slide the shelf out from behind the card's bottom edge. Instant
-   path - the visibility flip has no delay, so the bar appears and slides out
-   together. The hide (the REST transition above) is hysteresis-gated: it waits
-   var(--jd-anim-hysteresis) before sliding back, flipping visibility at grace
-   + full travel. The grace is real because the shelf stays hoverable DURING the
-   retract: the REST rule deliberately omits pointer-events: none, so while it
-   is still visibility: visible it keeps receiving pointer events and a
-   re-entry re-triggers .message:hover, reversing the in-flight transition
-   (anti-flicker). The visibility flip is the eventual guard - hidden drops it
-   from hit-testing. No leak at full rest: the tucked box sits under the card,
-   which wins hit-testing at z-index -1. */
+/* Deliberate omission: the REST transition above omits pointer-events: none,
+   so the shelf stays hoverable during the retract - a re-entry re-triggers
+   .message:hover, reversing the in-flight transition (anti-flicker). An
+   absence code cannot document this; it is intentional. */
 .message:hover .msg-actions,
 .msg-actions:focus-within {
 	visibility: visible;
@@ -281,10 +242,8 @@ button:disabled {
 		visibility 0s;
 }
 
-/* Per-role placement of the fit-content shelf: assistant hugs the start
-   edge, user the end edge, notice centers. The explicit opposite-inset
-   `auto` overrides are required because under width: fit-content the
-   browser ignores the end inset in LTR (the start inset wins). */
+/* Under width: fit-content the browser ignores the end inset in LTR (the
+   start inset wins), so the opposite-inset `auto` overrides are required. */
 /* biome-ignore lint/style/noDescendingSpecificity: disjoint properties (reveal above, positioning here) */
 .assistant .msg-actions {
 	inset-inline-start: var(--jd-sp-sm);
@@ -298,14 +257,11 @@ button:disabled {
 	inset-inline-end: var(--jd-sp-sm);
 }
 
-/* The user-run notice is centered (margin-inline: auto), so its hover chrome
-   (Delete + Continue) centers too: a 2-button row under the notice text. */
 .message.notice.user-run-notice .msg-actions {
 	justify-content: center;
 	margin-inline: auto;
 }
 
-/* Ghost-button base (bg/transition) in shared.css. */
 .msg-action-btn {
 	font-size: var(--jd-fs-xs);
 	padding: var(--jd-sp-xs) var(--jd-sp-md);
@@ -393,10 +349,8 @@ button:disabled {
 	cursor: not-allowed;
 }
 
-/* The teal left border is the continuation accent (matches the Continue
-   hover and the multi-input-bar's teal border); the free-form input reuses
-   the shared .calibration-field answer-input surface (in
-   shared.css). */
+/* Teal = the continuation accent (matches the Continue hover and the
+   multi-input-bar's teal border, test-pinned). */
 .ask-calibration-form {
 	margin-top: var(--jd-sp-md);
 	padding: var(--jd-sp-md);
@@ -512,8 +466,6 @@ textarea.free-muted {
 	animation: jd-shake 0.3s ease-in-out 1;
 }
 
-/* Issue B: a held transient surface fades out at grace expiry (render_notices.js
- * adds the class, then removes the element on a timer). */
 @keyframes jd-fade-out {
 	from {
 		opacity: 1;
