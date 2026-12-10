@@ -19,22 +19,12 @@ function buildTree() {
 	}
 }
 
-/**
- * Descent mirrors the testkit's `derive_active_path`
- * (backend/tests/testkit/tree_model.rs): bvcv-driven at branching points
- * (a missing or stale entry is a thrown contract violation, never a
- * first-child fallback); non-branching nodes descend the single forced child.
- */
+/** Descent mirrors the testkit's `derive_active_path` (backend/tests/testkit/tree_model.rs). */
 /** @param {Array<[string, number]>} path */
 function extendToLeaf(path) {
 	if (path.length === 0) return path;
 	let current = path[path.length - 1][0];
 	const extended = path.slice();
-	// Cycle guard: every node already on the path (and descended so far). A
-	// revisit is a parent cycle in the message graph — corrupt data that
-	// would loop this descent forever (starving the event loop), so it is a
-	// thrown contract violation like the other checks below, never a silent
-	// partial descent.
 	const seen = /** @type {Set<string>} */ (new Set(extended.map((p) => p[0])));
 	while (true) {
 		const children = JD.state.childrenByParent.get(current);
@@ -273,9 +263,6 @@ function renderNavigation(oldPath, newPath) {
 	}
 }
 
-/**
- * Render-derived indicator — the invariant lives in types/tree.d.ts (reapplyInProgressEllipsis).
- */
 function reapplyInProgressEllipsis() {
 	const openConvId = window.openConversationId();
 	if (openConvId === null || !window.isConversationGenerating(openConvId)) {
@@ -283,20 +270,6 @@ function reapplyInProgressEllipsis() {
 	}
 	const record = JD.state.activeGenerationRun[openConvId];
 	if (!record) {
-		// No run identity yet: a client-initiated generation (a send) learns
-		// none before the first real message, and the attach-replay after a
-		// reload never seeds one either. Re-derive the provisional from
-		// reload-surviving data by PURE NODE IDENTITY: the poll's anchor_node
-		// (activeGenerationAnchor) carries the generation's anchor node id,
-		// and the ellipsis shows iff the visible tail IS that anchor. A
-		// sibling branch whose tail is merely a childless U (run_id NULL) is
-		// a DIFFERENT node - not the anchor - so it gets no ellipsis (the
-		// shape the D4 heuristic mistook for the anchor). A missing anchor
-		// (the conversation dropped off the poll) means no ellipsis: strict
-		// identity, no shape fallback. A completed path ends at an assistant
-		// node (not the anchor), a sibling navigation ends at the viewed
-		// sibling (not the anchor), and a terminal clears the generating
-		// flag (checked above) - none of them re-derives here.
 		const tailPair = JD.state.activePath[JD.state.activePath.length - 1];
 		if (!tailPair) return;
 		const tail = JD.state.messageById[tailPair[0]];
@@ -333,10 +306,8 @@ function reapplyInProgressEllipsis() {
 }
 
 /**
- * @param {Message} head — the run head (variant 1, run_id = 'r_' + head id)
- * @returns {{ anchor: Message, topmost: Message }} the U node the run
- * branches from, and the run's topmost node (N for a noticed run — branch-
- * or chat-flow — the head for a plain run).
+ * @param {Message} head
+ * @returns {{ anchor: Message, topmost: Message }}
  */
 function resolveRunAnchor(head) {
 	const runId = head.run_id;
@@ -383,7 +354,7 @@ function resolveRunAnchor(head) {
 }
 
 /**
- * Frontend mirror of the backend's `is_branching_point` (bvcv.rs) — the two accepted shapes are visible in the predicate.
+ * Mirror of the backend's `is_branching_point` (handlers/bvcv.rs, handlers/conversations.rs, testkit forest.rs, testkit tree_model.rs); keep all in sync.
  * @param {Message} node
  * @returns {boolean}
  */
@@ -401,18 +372,18 @@ function isBranchingPoint(node) {
 }
 
 /**
- * @param {Message} anchor — the run's anchor U (resolveRunAnchor's result)
- * @param {Message} topmost — the run's topmost node (resolveRunAnchor's result)
- * @returns {Message} the branch point (the anchor U, or the user-run N)
+ * @param {Message} anchor
+ * @param {Message} topmost
+ * @returns {Message}
  */
 function branchPointOf(anchor, topmost) {
 	return isBranchingPoint(topmost) ? topmost : anchor;
 }
 
 /**
- * @param {Message} head — the run head (variant 1, run_id = 'r_' + head id)
- * @param {Message} branchPoint — the run's branch point (branchPointOf)
- * @returns {Message} the branch point's child that roots the run's span
+ * @param {Message} head
+ * @param {Message} branchPoint
+ * @returns {Message}
  */
 function variantCarrierOf(head, branchPoint) {
 	let current = head;
@@ -438,8 +409,8 @@ function variantCarrierOf(head, branchPoint) {
 }
 
 /**
- * @param {string} nodeId — the subtree root (a sibling of the viewed run)
- * @returns {boolean} true iff any node in the subtree is unseen
+ * @param {string} nodeId
+ * @returns {boolean}
  */
 function subtreeHasUnseen(nodeId) {
 	const start = JD.state.messageById[nodeId];
@@ -458,8 +429,7 @@ function subtreeHasUnseen(nodeId) {
 }
 
 /**
- * NEW ASSISTANT CONTENT only — the live-run guard and terminal ordering property live in types/tree.d.ts (justSeenCardIds).
- * @returns {Set<string>} the card ids (node ids) to border
+ * @returns {Set<string>}
  */
 function justSeenCardIds() {
 	const cardIds = new Set();
@@ -501,9 +471,6 @@ function justSeenCardIds() {
 	return cardIds;
 }
 
-/**
- * Render-derived — see types/tree.d.ts (applyJustSeenBorders).
- */
 function applyJustSeenBorders() {
 	const messagesEl = document.getElementById("messages");
 	if (!messagesEl) return;
