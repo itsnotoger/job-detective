@@ -1,11 +1,3 @@
-//! `query_applications` native tool coverage through the public API: the
-//! mock's `[MOCK_APP_QUERY:]` gate passes its JSON payload through as the
-//! tool's `filters`, and the test asserts on the persisted `tool_result`
-//! content through the GET boundary. Rows are seeded DIRECTLY through the
-//! testkit pool (not `POST /applications`) to control `apply_date`,
-//! `revision` and the row set — the public create endpoint stamps
-//! `CURRENT_TIMESTAMP` and takes no `apply_date`.
-
 use std::str::FromStr;
 
 use reqwest::StatusCode;
@@ -13,11 +5,8 @@ use serde_json::{json, Value};
 
 use crate::testkit::{asserts, get_db_pool, get_json_status, mock, Forest, ForestGrow, Tree, TreeSpec};
 
-/// Panic-safe cleanup for directly seeded `applications` rows: at drop it
-/// deletes every row whose id starts with the test's prefix. The
-/// fresh-thread / fresh-runtime / fresh-pool why is the same as
-/// `ConversationCleanup` in `tests/app_refetch/mod.rs`; the drop never
-/// panics (a panic mid-unwind would abort).
+/// tokio I/O resources are bound to the runtime that created them, so Drop
+/// drives cleanup on a fresh thread with its own runtime and pool.
 struct AppSeedGuard {
     prefix: String,
 }
@@ -199,7 +188,7 @@ async fn app_query_caps_at_limit_and_truncates() {
 
     let ids: Vec<String> = (0..11).map(|i| format!("{marker}-cap-{i:03}")).collect();
     for id in &ids {
-        // 2-column insert shape: see `query_row_cap` (tests/query/mod.rs), already in the offline cache.
+        // 2-column insert shape matches `query_row_cap` to reuse the cached query shape, avoiding a new `.sqlx/` entry.
         sqlx::query!("INSERT OR IGNORE INTO applications (id, company) VALUES (?, ?)", id, &marker)
             .execute(&pool)
             .await
