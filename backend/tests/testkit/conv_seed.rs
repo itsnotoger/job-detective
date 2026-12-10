@@ -1,5 +1,3 @@
-//! Declarative conversation-state seeding for the test tree.
-
 use super::conv_guard::ConvGuard;
 
 pub async fn seed_conversation(pool: &sqlx::sqlite::SqlitePool, title: &str) -> (String, ConvGuard) {
@@ -13,10 +11,8 @@ pub async fn seed_conversation(pool: &sqlx::sqlite::SqlitePool, title: &str) -> 
     (id, guard)
 }
 
-/// Seed a CHILDLESS U (a user node with no children). A childless U is not
-/// reachable via a mid-run drop (whose earliest committed leaf is a C), so it
-/// is seeded directly as the pre-existing state an op is exercised against —
-/// the same as `seed_conversation` seeding the conversation itself.
+/// A childless U is unreachable via public ops: every op commits an assistant
+/// run, and a mid-run drop's committed leaf is C/R, not a bare U. Seed it directly.
 pub async fn seed_childless_u(pool: &sqlx::sqlite::SqlitePool, conv_id: &str, content: &str) -> String {
     let u_id = uuid::Uuid::new_v4().to_string();
     sqlx::query!(
@@ -32,9 +28,6 @@ pub async fn seed_childless_u(pool: &sqlx::sqlite::SqlitePool, conv_id: &str, co
     u_id
 }
 
-/// Seed a message's `content_blocks` rows from a JSON block array. No pairing
-/// FK (`references_tool_use_block_id`) is set: the seeded fixtures carry no
-/// tool_result blocks, and the backend write path owns pairing.
 pub async fn seed_content_blocks(pool: &sqlx::sqlite::SqlitePool, message_id: &str, content: &str) {
     let blocks: Vec<serde_json::Value> = serde_json::from_str(content)
         .unwrap_or_else(|e| panic!("seed content is a JSON block array: {e}; content = {content}"));
@@ -82,9 +75,6 @@ pub async fn seed_content_blocks(pool: &sqlx::sqlite::SqlitePool, message_id: &s
 
 pub const MOCK_CONTINUATION_CONTENT: &str = "[{\"type\":\"text\",\"text\":\"[MOCK_CONTINUATION]\"}]";
 
-/// `[MOCK_STALE]` seam content: the application marker with 2 pauses (every
-/// test using the seam pauses exactly twice, so the `2` is baked in rather
-/// than a parameter).
 pub fn mock_stale_content(app_id: &str) -> String {
     format!(r#"[{{"type":"text","text":"{}"}}]"#, super::mock::stale(app_id, Some(2)))
 }
