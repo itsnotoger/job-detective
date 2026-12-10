@@ -1,24 +1,10 @@
-//! DB history → canonical provider messages for LLM consumption.
-
 use crate::content::{system_notice, ContentBlock};
 use crate::error::AppError;
 
 use super::{Message, MessageRole};
 
-/// The insight kind notice — a DB-stored synthetic-role message sitting right
-/// after the FIRST user message of an insight conversation (`conversations.kind
-/// == 'insight'`).
-///
-/// The const holds the BODY only; [`system_notice`] applies the
-/// `[System notice]` preamble (the single owner of it), so the FULL rendered
-/// notice is `[System notice] This conversation was started from the Insights
-/// page.`. Informational only — no directive: the standard system prompt is
-/// unchanged for every kind.
 pub const INSIGHT_KIND_NOTICE: &str = "This conversation was started from the Insights page.";
 
-/// One node of the shaped history: a DB message (id + role string) with its
-/// regrouped blocks. `id` is `None` for the transient splices (the insight
-/// kind notice on the creation request), which have no DB row yet.
 #[derive(Clone)]
 pub struct ShapedMessage {
     pub id: Option<String>,
@@ -26,28 +12,6 @@ pub struct ShapedMessage {
     pub blocks: Vec<ContentBlock>,
 }
 
-/// Build a messages array for LLM consumption.
-///
-/// Prepends a system message — the startup-loaded `system-prompt.txt` resolved
-/// with `{{user_background}}` (the DB background) — if non-empty, then appends
-/// all history nodes. If `trailing_user_message` is provided, it is appended
-/// as the final user message.
-///
-/// `history` carries (id, role, blocks) per node; the blocks already encode
-/// the full message, so they drive the LLM body. `id` becomes the wire
-/// message's `source_id` (the cache marker plan's DB→wire correlation).
-///
-/// Role mapping (history role string → provider `MessageRole`):
-///  - "system"    → System
-///  - "user"      → User
-///  - "assistant" → Assistant
-///  - "tool_use"    → Assistant (the C node: the assistant's tool-call turn)
-///  - "tool_result" → User      (the R node: the tool result fed back)
-///  - "synthetic"   → Synthetic
-///
-/// build_messages is the ONLY place where role-specific (tool_use/tool_result/
-/// synthetic) DB rows are converted to provider roles; everything downstream
-/// sees plain provider roles.
 pub async fn build_messages(
     state: &std::sync::Arc<crate::db::AppState>,
     history: &[ShapedMessage],
@@ -74,10 +38,6 @@ pub async fn build_messages(
             "assistant" => MessageRole::Assistant,
             "tool_use" => MessageRole::Assistant,
             "tool_result" => MessageRole::User,
-            // Distinct canonical wire role, not the model's own prior output:
-            // when the notice read as an assistant turn, the model echoed its
-            // `[System notice]` markers verbatim and emitted degenerate (empty
-            // / thinking-only) responses.
             "synthetic" => MessageRole::Synthetic,
             other => return Err(AppError::InternalError(anyhow::anyhow!("unknown role in history: {other}"))),
         };
@@ -92,23 +52,10 @@ pub async fn build_messages(
         });
     }
 
-    // No repositioning: the wire is rendered in the order the history (the DB
-    // tree) supplies. A synthetic notice is a run-boundary marker inserted
-    // mid-tree, always with the shape U -> N -> head (its parent is a U node
-    // and the run head hangs off it), so its slot is a DB insert-order
-    // property established by chat.rs / branching.rs, not something
-    // build_messages guarantees.
     Ok(coalesce_consecutive_synthetic(messages))
 }
 
-/// Merge runs of >=2 CONSECUTIVE Synthetic messages (adjacent in the rendered
-/// `messages` vector) into a single Synthetic whose Text body is each member's
-/// body joined with `"\n\n"`.
-///
-/// Why: providers reject two ADJACENT synthetic notices on the wire, so such a
-/// run is illegal as separate wire messages and must be collapsed to one. Each
-/// notice body already carries its own `[System notice]` prefix, preserved
-/// verbatim in the joined text.
+/// Providers reject two adjacent synthetic notices on the wire, so a run of >=2 must collapse into one.
 fn coalesce_consecutive_synthetic(messages: Vec<Message>) -> Vec<Message> {
     let mut out = Vec::with_capacity(messages.len());
     let mut i = 0;
@@ -129,9 +76,6 @@ fn coalesce_consecutive_synthetic(messages: Vec<Message>) -> Vec<Message> {
                     })
                     .collect::<Vec<_>>()
                     .join("\n\n");
-                // The merged message carries the FIRST merged node's id (the
-                // marker plan correlates a branch-point run onto the wire via a
-                // node-id SET, so the coalesced id stays in the set).
                 out.push(Message {
                     role: MessageRole::Synthetic,
                     content: vec![ContentBlock::Text { text: joined }],
@@ -149,21 +93,7 @@ fn coalesce_consecutive_synthetic(messages: Vec<Message>) -> Vec<Message> {
     out
 }
 
-/// Transient creation-case splice: for an insight conversation's FIRST
-/// (creation) request, insert the kind notice into `shaped` right after the
-/// FIRST user message, so the model sees it as a system-delivered note (wire
-/// role `synthetic`), never as its own prior output.
-///
-/// Why transient: the kind notice is a REAL DB row (house policy — the DB is
-/// as close to the wire as possible), inserted in the write transaction AFTER
-/// the LLM call succeeds. At creation-request time the row does not yet exist,
-/// so that request cannot render it from the DB and must splice it here; every
-/// SUBSEQUENT request (chat or branch) renders the notice from the persisted
-/// row via [`build_messages`] — this splice is NOT called there. No-op for
-/// every kind other than `'insight'`.
-///
-/// A `shaped` without any user message is a caller bug — rejected loudly,
-/// never defaulted.
+/// The in-memory splice exists only on the creation request; every subsequent request renders the notice from its persisted row.
 pub fn insert_insight_kind_notice(shaped: &mut Vec<ShapedMessage>, kind: &str) -> Result<(), AppError> {
     if kind != "insight" {
         return Ok(());
@@ -176,7 +106,6 @@ pub fn insert_insight_kind_notice(shaped: &mut Vec<ShapedMessage>, kind: &str) -
     shaped.insert(
         first_user + 1,
         ShapedMessage {
-            // No DB row yet: the kind notice is persisted after the LLM call.
             id: None,
             role: "synthetic".to_string(),
             blocks: vec![ContentBlock::Text { text: system_notice(INSIGHT_KIND_NOTICE) }],
