@@ -1,24 +1,3 @@
-//! Run continuation over the public HTTP API: a stopped run keeps its
-//! committed units (the in-flight unit rolls back; a client disconnect alone
-//! does not halt a run — only the stop endpoint does), and the NDJSON run
-//! response relays each persisted node, ending in the full type-less
-//! `ChatResponse`.
-//!
-//! Local tests: `interrupted_run_keeps_intermediates` (a stop in the round-1
-//! LLM window leaves U/C/R committed and A uncommitted),
-//! `completing_run_final_line_is_full_response` (the final line is the full
-//! `ChatResponse`, relayed in order, byte-equivalent to `new_messages`),
-//! `tool_side_effects_and_result_commit_atomically` (the application side
-//! effect and its R node commit together, or neither).
-//!
-//! Child modules: `continue_endpoint` — the `continue` endpoint;
-//! `op_legality` — the chat / branch / fork / delete op-legality matrix against
-//! the four pending leaf states; `chat_continuation` — the
-//! `[MOCK_CONTINUATION]` chat-flow pause at a resumable C-leaf;
-//! `ask_calibration` — the `[MOCK_ASK_CALIBRATION]` embedded continuation tool
-//! (pause, record-on-answer `continue` including skips, generalized validation,
-//! edit ops under the pause, the chat gate, `records_calibration` keying).
-
 mod ask_calibration;
 mod chat_continuation;
 mod continue_endpoint;
@@ -46,8 +25,6 @@ async fn count_nodes(pool: &SqlitePool, conv_id: &str, role: &str) -> i64 {
     .expect("count the run nodes")
 }
 
-/// (a) An interrupted run keeps its committed intermediates: a stop in the
-/// round-1 LLM window leaves U, C and R committed, A uncommitted.
 #[tokio::test]
 async fn interrupted_run_keeps_intermediates() {
     let client = Client::new();
@@ -275,10 +252,9 @@ async fn tool_side_effects_and_result_commit_atomically() {
         assert_eq!(company, "Mock Co", "the created application's company is 'Mock Co'");
     }
 
-    // NEGATIVE: stop the generation during its round-0 LLM window (the
-    // `[MOCK_HANG]` 3s), before the round-0 LLM returns a tool_use — unit 2
-    // (the application side effect + its R node, one tx) never runs. Do NOT
-    // assert on C: its committed state races the exact stop point.
+    // Negative case: stop before unit 2 commits, so R and its side effect are
+    // both absent. Do NOT assert on C — whether the C unit has committed by the
+    // stop is racy.
     {
         let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
         let body = serde_json::json!({
