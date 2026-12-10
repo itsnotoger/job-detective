@@ -16,7 +16,6 @@ pub struct Forest {
     pub branches: HashMap<String, BranchCtx>,
     pub name_to_id: HashMap<String, String>,
     cleanup_ids: Vec<String>,
-    /// Application IDs to clean up on drop.
     cleanup_app_ids: Vec<String>,
     pub first_conv_id: Option<String>,
     pub branch_viewed_child_variant: std::collections::HashMap<String, i64>,
@@ -172,18 +171,10 @@ impl Forest {
 
     /// The executed step's parsed response (final NDJSON line / JSON body).
     ///
-    /// Op auto-labels (k = the same per-target counter the node auto-labels
-    /// `{T}_chat_{k}_user` / `{T}_chat_{k}_assy` / `{T}_branch_{k}` use,
-    /// i.e. the count before this op, 0-based):
-    ///
-    /// - the root chat (the conversation-creating `POST /`): `root_chat`
-    /// - per target T (0-based): `{T}_chat_{k}`, `{T}_branch_{k}`,
-    ///   `{T}_edit_{k}`, `{T}_delete_{k}`, `{T}_fork_{k}`
-    /// - rejected attempts on T (0-based per kind): `{T}_chat_rejected_{k}`,
-    ///   `{T}_branch_rejected_{k}`, `{T}_branch_rejected_run_{k}`,
-    ///   `{T}_edit_rejected_{k}`, `{T}_delete_rejected_{k}`,
-    ///   `{T}_fork_rejected_{k}`
-    /// - global (not per-target, 0-based): `view_{k}`, `validate_{k}`
+    /// Op auto-labels are minted as `{T}_{kind}_{k}` per target T and op kind
+    /// at each `record_op_response` call site in the forest_grow modules,
+    /// plus the global `view_{k}` / `validate_{k}`; k is the count before
+    /// this op, 0-based.
     ///
     /// Lifecycle: cleared at the start of each `grow()` — the map reflects
     /// the most recently grown conversation's ops only.
@@ -248,9 +239,6 @@ impl Drop for Forest {
                                     );
                                 }
                             }
-                            // Applications go last: their conversations (above)
-                            // and the messages those conversations cascade to
-                            // are gone, so the delete cannot hit an FK.
                             for id in &app_ids {
                                 if let Err(err) =
                                     sqlx::query!("DELETE FROM applications WHERE id = ?", id).execute(&pool).await
