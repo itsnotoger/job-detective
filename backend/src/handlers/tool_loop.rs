@@ -1,8 +1,3 @@
-//! Failure transport: a tool-execution error — or a tool_use whose name is not
-//! in the offered set — becomes a FAILED tool_result and the loop continues
-//! (see [`execute_tools_round`]); an LLM (`call_llm`) error instead aborts the
-//! run (returned as `Err`; the run task relays it).
-
 use crate::content::ContentBlock;
 use crate::db::AppState;
 use crate::error::{AppError, AppResult};
@@ -25,13 +20,6 @@ pub enum FirstNodePlacement {
     Chat {
         head_parent: String,
     },
-    /// Branch: the head is a new sibling under the run's pre-existing branch point
-    /// (`branch_point_id`). `provisional_node_id` is the pre-generated not-yet-answered
-    /// node (the head slot in the quiet case, the branch-flow notice slot in the stale
-    /// case); the head's transaction promotes it. The branch point's stored bvcv is
-    /// re-pointed to the new variant at RUN START (the provisional persist), and
-    /// `persist_head` does NOT rewrite it — a mid-run client view flush is
-    /// authoritative and survives the run's completion.
     Branch {
         branch_point_id: String,
         notice: Option<Vec<ContentBlock>>,
@@ -60,10 +48,7 @@ pub struct RunInput {
     pub messages: Vec<Message>,
     pub tools: Vec<ToolSpec>,
     pub generate_reasoning: bool,
-    /// Prompt-cache marker TTL setting (`off` = no cache fields anywhere).
     pub cache_ttl: CacheTtl,
-    /// Branch points on the current path (user runs with ≥2 variant children);
-    /// empty when no run qualifies.
     pub branch_points: Vec<BranchPoint>,
 }
 
@@ -170,9 +155,11 @@ pub async fn run_tool_loop(
             };
             nodes.push(a_row.clone());
 
-            // A truncated `max_tokens` turn is thinking-only or thinking+partial-text,
-            // never a `tool_use` (tool_use is atomic; the budget dies in the thinking
-            // phase). At the cap the run stops at the truncated A leaf (resumable).
+            // Anthropic extended-thinking spends the output budget on the thinking
+            // phase, so a max_tokens-truncated turn is thinking-only or
+            // thinking+partial-text, never a tool_use; other providers truncate
+            // mid-block, but only outside tool_use emission. At the cap the run
+            // stops at the truncated A leaf (resumable).
             let truncated = match stop_reason.as_deref() {
                 Some(raw) => matches!(StopReason::from_raw(raw)?, StopReason::MaxTokens),
                 None => {
@@ -183,10 +170,6 @@ pub async fn run_tool_loop(
             };
             if truncated && auto_continue_used < MAX_AUTO_CONTINUE_TURNS {
                 auto_continue_used += 1;
-                // The rebuilt branch points are dropped: this run keeps its
-                // request-time snapshot (the truncation path would count the
-                // branch's new variant head against the branch point, demoting
-                // an earlier run's marker — the tail slot already covers that U).
                 let (n_row, n_id, new_in, _new_bps) = inject_truncation_notice(
                     state,
                     relay,
