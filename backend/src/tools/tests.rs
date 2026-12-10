@@ -42,12 +42,6 @@ fn specs_for_resolves_in_order_and_rejects_unknown() {
     assert!(specs_for(&registry, &["nope".to_string()]).is_err());
 }
 
-/// The D1 invariant, asserted against the LIVE registry:
-/// flattening the bag tree yields exactly the registry's tool names,
-/// both directions — a tool missing from the tree would be silently
-/// un-toggleable (omission); a bag entry naming a tool the registry
-/// does not know is a phantom; a tool in two bags would duplicate a
-/// name. Sorted-multiset equality catches all three at once.
 #[test]
 fn all_bags_flatten_to_the_registry_exactly_once() {
     let loaded = loaded_registry();
@@ -396,20 +390,8 @@ fn format_query_result_slices_to_the_cap_and_flags_truncated() {
     assert_eq!(ids, (0..n).map(|i| format!("id-{i}")).collect::<Vec<_>>(), "first N in slice order");
 }
 
-/// A functional in-memory `AppState` with the real `applications` schema
-/// (migrations 0001 + 0018, verbatim) seeded with four rows, plus the
-/// `conversations` (0017) and `conversation_applications` (0017) tables so the
-/// auto-link FK is live (sqlx 0.9 runs `PRAGMA foreign_keys` ON, matching
-/// production). The `update_guard_*` tests below use it to exercise the
-/// write-guard and auto-link path against a real schema (the shared
-/// `test_state()` pools are schema-less on purpose). Seed rows:
-///
-/// | id      | company         | job_type   | score | invite | challenge | apply_date         | rev |
-/// |---------|-----------------|------------|-------|--------|-----------|--------------------|-----|
-/// | app-1   | Acme Corp       | full_time  | 80    | true   | false     | 2026-01-15 10:00:00 | 1   |
-/// | app-2   | Acme Widgets    | contract   | 50    | false  | false     | 2026-03-20 09:30:00 | 2   |
-/// | app-3   | Beta Labs       | full_time  | 90    | true   | true      | 2026-05-01 08:00:00 | 3   |
-/// | app-4   | Gamma Systems   | internship | 30    | false  | true      | 2026-07-04 12:00:00 | 4   |
+/// FK enforcement is ON (sqlx 0.9 default, never overridden here), so the auto-link INSERT into
+/// `conversation_applications` fails without the parent tables created below; schema source: 0017.
 async fn seeded_applications_state() -> AppState {
     let db = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(1)
@@ -469,9 +451,6 @@ async fn seeded_applications_state() -> AppState {
         .await
         .expect("failed to seed the test conversation row");
 
-    // The auto-link target: the create/update arms `INSERT OR IGNORE`
-    // (conversation_id, application_id) here, so its live `REFERENCES` are
-    // exercised (FK ON, both parents above). Migration 0017 verbatim.
     sqlx::query(
         "CREATE TABLE conversation_applications (
                 conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
