@@ -17,12 +17,10 @@ pub struct ConversationWithMessages {
     pub model_id: Option<String>,
     pub selected_path_variants: Vec<(String, i64)>,
     pub messages: Vec<ApiConversationMessage>,
-    /// Dense per the bvcv module contract (`backend/src/handlers/bvcv.rs`).
     #[serde(default)]
     pub branch_viewed_child_variant: HashMap<String, i64>,
     pub last_seen_revision: i64,
     pub updated_at: NaiveDateTime,
-    /// The client's sync watermark, read before the query per the generation registry protocol (`backend/src/handlers/generation.rs`).
     pub active_generation_seq: Option<u64>,
     pub just_seen: Vec<String>,
 }
@@ -154,8 +152,6 @@ pub async fn get_conversation(
 
     tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
-    // Regroup each message's content blocks from `content_blocks` (the DB row no
-    // longer carries a content column). Done on the pool after the tx commits.
     let mut messages: Vec<ApiConversationMessage> = Vec::with_capacity(rows.len());
     for row in rows {
         let blocks = crate::content::regroup_blocks(&state.db, &row.id).await?;
@@ -171,9 +167,6 @@ pub async fn get_conversation(
 
     info!("GET /conversations/:id id={} msg_count={} just_seen={}", conversation_id, messages.len(), just_seen.len());
 
-    // Build the dense branch_viewed_child_variant map: every branching-point
-    // node with ≥1 child appears as a key, keyed structurally (see the bvcv
-    // module header); non-branching-point rows carry no key.
     let child_parents: std::collections::HashSet<&str> =
         messages.iter().filter_map(|m| m.parent_message_id.as_deref()).collect();
     let role_by_id: std::collections::HashMap<&str, &str> =
@@ -201,15 +194,6 @@ pub async fn get_conversation(
     }))
 }
 
-/// GET /conversations/:id/validate: report the true-corruption violations in a
-/// conversation. Read-only — each violation carries only semantic keys
-/// (`type`, `node_id`, `on_active_path`, `level`); the frontend owns all human
-/// copy; no fix is proposed or applied. Clean input returns 200 with an empty
-/// body; an unknown conversation id is a 400, not a 404. `on_active_path` is
-/// set only for the path-tied kind (the current leaf). Legal resumable leaf
-/// states are NOT violations — the D9 leaf contract, incl. the
-/// continuation/non-continuation/mixed-turn gate, is shared with the chat
-/// handler (`backend/src/handlers/chat.rs`).
 pub async fn validate_conversation(
     State(state): State<Arc<AppState>>,
     axum::extract::Path(conversation_id): axum::extract::Path<String>,
@@ -226,9 +210,6 @@ pub async fn validate_conversation(
         })?;
     let conv = Conversation { id: row.id, title: row.title, model_id: row.model_id };
 
-    // misplaced_notice: the `run_id IS NULL` discriminator excludes the legal
-    // D13 run-member shape (truncation notices are synthetic run members with
-    // non-NULL run_id).
     let misplaced_rows = sqlx::query!(
         r#"SELECT id FROM conversation_messages
            WHERE conversation_id = ? AND role = 'synthetic' AND run_id IS NULL
@@ -243,13 +224,6 @@ pub async fn validate_conversation(
     .await
     .map_err(crate::error::AppError::DatabaseError)?;
 
-    // notice_leaf: a correctly-placed leaf synthetic whose run was deleted.
-    // NOT flagged:
-    //  - a mid-tree synthetic (U -> N -> head, a non-leaf);
-    //  - a misplaced synthetic (parented under an assistant) — only misplaced_notice;
-    //  - the user-run N (discriminator: the bvcv module header) — a legal continuable state;
-    //  - a provisional branch-flow notice (self-referencing run_id: see provisional.rs) — in flight, never a dead end.
-    // An ERROR.
     let notice_leaf_rows = sqlx::query!(
         r#"SELECT id FROM conversation_messages
            WHERE conversation_id = ? AND role = 'synthetic' AND provisional = 0
@@ -296,9 +270,6 @@ pub async fn validate_conversation(
         });
     }
 
-    // (2) invariant: validate the persisted dense bvcv map with the shared
-    // dense validator (see the bvcv module header). The Err is the finding,
-    // not an error to propagate.
     let bvcv_rows = sqlx::query!(
         "SELECT id, role, parent_message_id, run_id, branch_viewed_child_variant FROM conversation_messages WHERE conversation_id = ?",
         conversation_id
@@ -360,8 +331,6 @@ pub async fn validate_conversation(
         }
     }
 
-    // (5) Collapse duplicates: the user-visible identity of an issue is the
-    // (type, level, on_active_path) triple — the wire carries no message text.
     let mut collapsed: Vec<Violation> = Vec::with_capacity(violations.len());
     let mut seen: std::collections::HashMap<(ViolationType, Severity, bool), usize> = std::collections::HashMap::new();
     for v in violations {
@@ -392,17 +361,6 @@ pub async fn validate_conversation(
     Ok(Json(ValidateResponse { violations }))
 }
 
-/// PUT /conversations/:id/view
-///
-/// Persist the dense navigation state (bvcv) with no structural change:
-/// validate the complete dense map (shared validator, SelectedPath mode) and
-/// idempotently upsert the stored values. The bvcv change IS the seen event —
-/// there is no separate mark endpoint. Frontend-originated surface: the
-/// testkit must never call it to *set* navigation state (a test navigates
-/// there — edit ops + `switch_sibling` — and never writes the state it wants);
-/// persisting the tracked state, whose values the testkit only legally reached
-/// via the nav writers, via the testkit's `flush_bvcv` surface IS the D13
-/// seen/unseen surface (plan 0134 I10).
 pub async fn put_conversation_view(
     State(state): State<Arc<AppState>>,
     axum::extract::Path(conversation_id): axum::extract::Path<String>,
@@ -475,14 +433,6 @@ pub async fn put_conversation_view(
     })))
 }
 
-/// PATCH /conversations/:id — rename the conversation (plan 0054, D3).
-///
-/// The rename is METADATA-ONLY: the update touches `title` alone. Neither
-/// `revision` (the content-commit counter) nor `updated_at` (the sidebar sort
-/// key) is bumped — a rename is not a content commit, and it must not jiggle
-/// the conversation to the top of the `updated_at DESC` list. The stored
-/// title is the trimmed input (validation is defined on the trimmed value).
-/// An unknown conversation id is a 404.
 pub async fn rename_conversation(
     State(state): State<Arc<AppState>>,
     axum::extract::Path(conversation_id): axum::extract::Path<String>,
@@ -519,23 +469,6 @@ pub async fn rename_conversation(
     })))
 }
 
-/// DELETE /conversations/:id — delete the conversation (plan 0054, Inc 2).
-///
-/// Active-generation guard (D5): a conversation with an in-flight generation
-/// is rejected with a 409 carrying the raw details — no auto-stop; the
-/// conversation's Stop button is the explicit escape path. The check is the
-/// same registry probe `assert_no_active_generation` uses
-/// (`backend/src/handlers/apps/messages.rs`): the in-memory registry is
-/// authoritative.
-///
-/// No bvcv payload: the conversation ceases to exist, so there is no
-/// navigation state to return. No migration: the FK cascade (the write pool
-/// runs with `PRAGMA foreign_keys` ON) removes `conversation_messages`
-/// (including the per-node `branch_viewed_child_variant` column),
-/// `content_blocks`, and the `conversation_applications` link rows; the
-/// linked `applications` rows are untouched.
-///
-/// An unknown conversation id is a 404 (rows_affected() == 0).
 pub async fn delete_conversation(
     State(state): State<Arc<AppState>>,
     axum::extract::Path(conversation_id): axum::extract::Path<String>,
