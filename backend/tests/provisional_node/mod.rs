@@ -1,9 +1,4 @@
-//! The provisional node: the placeholder row a branch/chat run persists before the LLM responds; promoted in
-//! place on the first real message, rolled back on stop (the branch point's bvcv RE-PACKED to the SOURCE sibling,
-//! deliberately unlike clamp-to-max; discriminator: lifecycle.rs rollback_repacks_to_the_source_not_the_max_survivor).
-//! Wire contract: the `status` line's `node` is the FULL persisted row (the load shape), so the frontend adopts the
-//! server-allocated node by id (frontend/branching.js adoptBranchNode) rather than minting placeholders or scanning
-//! variants. Shapes: quiet branch + promotion + stop rollback in lifecycle.rs, the STALE shape in stale_notice.rs, mid-flight op guards in rejections.rs.
+//! Provisional node: placeholder row a BRANCH run persists before the LLM responds (see handlers/provisional.rs).
 
 mod lifecycle;
 mod rejections;
@@ -82,9 +77,7 @@ async fn stop_mid_flight_branch(client: &Client, base_url: &str, conv_id: &str, 
     assert_eq!(stopped_line["type"], "stopped", "the terminal line is `stopped`: {stopped_line}");
 }
 
-/// The chat is quiet (the [MOCK_HANG] window), so only the branch's re-run of the EDITED U trips the
-/// staleness scan — a marker added after a variant already exists, via a public edit op (a real user
-/// capability, not a DSL hack). Seam: testkit/mock.rs force_staleness, parsed by staleness.rs parse_force_staleness.
+/// Staleness is introduced via a public edit op on an existing U — the user-capability path, not a DSL hack.
 async fn start_mid_flight_stale_branch(client: &Client, conv_id: &str, base_url: &str) -> MidFlightBranch {
     let chat_lines = post_run_stream(
         client,
@@ -107,8 +100,6 @@ async fn start_mid_flight_stale_branch(client: &Client, conv_id: &str, base_url:
     let tree = Tree::from_api(client, base_url, conv_id, BranchCtx::new(conv_id.to_string())).await;
     let u_id = tree.sole_id("user");
 
-    // A fresh uuid NOT in the `applications` table makes the branch's decide_notices emit a
-    // 'removed' line, which fires the staleness notice (STALE shape); mechanism home staleness.rs (unit pin decide_notices_flags_a_removed_app_once).
     let force_uuid = uuid::Uuid::new_v4().to_string();
     let edit_body = serde_json::json!({
         "content": format!("{}\n{}", mock::hang(), mock::force_staleness(&[&force_uuid])),
