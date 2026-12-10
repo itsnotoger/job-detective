@@ -268,31 +268,6 @@ async fn delete_noticed_run_sibling_set_mode_removes_all_runs() {
     delete_app(&forest.client, &forest.base_url, &app_id).await;
 }
 
-/// The fork's per-node `run_id` is re-derived from the source node's stored
-/// `run_id`, not from tree position / role. A run-boundary node (source
-/// `run_id` NULL — the root U) clones with `run_id` NULL; a run member (source
-/// `run_id` SET, `'r_' || <source head id>`) clones with the RECOMPUTED cloned
-/// run's `run_id` (`'r_' || <cloned head id>`).
-///
-/// Part (a) — the chat-flow kind notice is a MEMBER of the user run (source
-/// `run_id` = `'r_' || <U id>`), so the clone must carry the RECOMPUTED
-/// user-run id (`'r_' || <cloned U id>`) — not NULL, and not the assistant
-/// run's id (which a positional re-derivation — "the next node is the head" —
-/// would produce).
-///
-/// Part (b) — the branch-flow case: the branch-flow notice is a run member
-/// (`run_id` SET in the source), so the cloned notice must carry the
-/// RECOMPUTED cloned run's id (`'r_' || <cloned head id>`) — the member →
-/// recomputed pin for a notice inside a run.
-///
-/// Part (c) — the head-not-in-prefix edge: forking AT the branch-flow notice
-/// (its head truncated out of the clone prefix). The notice's `run_id` is SET
-/// in the source, but its head is not in the clone, so the source-head-id →
-/// cloned-head-id map has no entry and the cloned notice maps to `run_id` NULL
-/// (a boundary marker with no following run) — not a recomputed id, not a
-/// panic. This edge is unreachable via the frontend (a synthetic notice
-/// renders with no Fork affordance); it is a defensive safety net against a
-/// hand-crafted fork request.
 #[tokio::test]
 async fn fork_preserves_run_id_shape_insight_and_branch_flow() {
     let client = Client::new();
@@ -396,14 +371,6 @@ async fn fork_preserves_run_id_shape_insight_and_branch_flow() {
             "the cloned branch-flow notice carries the cloned run's run_id ('r_' || the cloned head's id): {n_clone}"
         );
 
-        // The cloned branch-flow notice N hangs directly under the U (so a
-        // POSITIONAL prev-role check would call it a branching point), but its
-        // `run_id` is the assistant run's — not the user run's — so the
-        // run_id-based discriminator (handlers/forking.rs builds the fork
-        // map; tree.rs the GET map) correctly EXCLUDES it. The fork response's
-        // dense bvcv map must therefore (a) NOT key N and (b) AGREE with the
-        // post-fork GET's map (both built from the run_id-based
-        // discriminator).
         let fork_bvcv = &fork["branch_viewed_child_variant"];
         assert!(
             fork_bvcv.get(n_clone_id.as_str()).is_none(),
@@ -415,18 +382,6 @@ async fn fork_preserves_run_id_shape_insight_and_branch_flow() {
         delete_app(&client, &base_url, &state.app_id).await;
     }
 
-    // Part (c): the head-not-in-prefix edge — forking AT the branch-flow notice
-    // (its head truncated out of the clone prefix). The notice's `run_id` is SET
-    // in the source (`'r_' || <head id>`), but the head is not in the clone, so
-    // the source-head-id → cloned-head-id map has no entry and the cloned
-    // notice maps to `run_id` NULL (a boundary marker with no following run) —
-    // not a recomputed id, and not a panic.
-    //
-    // This edge is UNREACHABLE via the frontend: a synthetic notice renders with
-    // no Fork affordance (a chat-flow notice is a standalone chrome-less card,
-    // `appendNotice`; a branch-flow notice is a chrome-less in-card member whose
-    // chrome lives only on the run's terminal leaf). It is a defensive safety
-    // net against a hand-crafted fork request, not a user flow.
     {
         let base = setup_branch_base(&client, &base_url).await;
         cleanup.track(&base.conv_id);
