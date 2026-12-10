@@ -19,12 +19,6 @@ async fn post_parsed(client: &Client, url: &str, body: &Value) -> (StatusCode, V
     (status, value)
 }
 
-/// Snapshot every conversation_messages row as `id|role|blocks`, where
-/// `blocks` reassembles the message's `content_blocks` rows (by position)
-/// into the legacy JSON block-array form — so the before/after byte-equality
-/// assertion (an answer edit must not touch conversation_messages) keeps
-/// covering the message's content. Self-consistent: both snapshots are taken
-/// with this same query, after the migration.
 async fn snapshot_conversation_messages() -> Vec<String> {
     let pool = get_db_pool().await;
     sqlx::query_scalar!(
@@ -57,8 +51,6 @@ async fn get_default_background(client: &Client, base_url: &str) -> String {
     value["content"].as_str().expect("the background response carries a content string").to_string()
 }
 
-/// Deletes the given user_background row on drop. Tests must arm it with a
-/// dedicated key — never the default.
 struct BackgroundKeyGuard {
     key: Option<String>,
 }
@@ -86,9 +78,7 @@ impl Drop for BackgroundKeyGuard {
     }
 }
 
-/// Returns the draft — under the plain-echo mock this is a constant fixed-trigger
-/// echo, because the background/answer data lives in the resolved System message,
-/// which the echo does not return.
+/// The mock provider echoes the last User message, and derive's trigger message is fixed — so under the mock the draft is a constant, regardless of `background`.
 async fn run_derive(client: &Client, base_url: &str, key: &str, background: &str) -> String {
     let (status, drv) = post_parsed(
         client,
