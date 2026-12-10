@@ -1,8 +1,6 @@
 /**
- * calibration.d.ts — calibration questions subpage (calibration.js). The
- * global Q&A library as an in-view pane of the user background page (the
- * applications-detail pattern — toggled via `hidden`, no sidebar entry of
- * its own).
+ * In-view pane of the user background page (applications-detail pattern:
+ * toggled via `hidden`, no sidebar entry).
  */
 
 interface CalibrationQuestion {
@@ -10,31 +8,29 @@ interface CalibrationQuestion {
 	question: string;
 	answer: string;
 	created_at: string;
-	/** true = a successful derive ran over this row. */
 	background_included: boolean;
 	/**
-	 * Provenance: who created this row. 'user' (only the manual record path —
-	 * sent explicitly, never a default), a model identifier (the
-	 * ask_calibration tool path stamps the generating run's model id), 'test'
-	 * (the integration suite), or null (unknown — pre-column rows).
+	 * who created this row: 'user' (only the manual record path — sent
+	 * explicitly, never a default), a model identifier (the ask_calibration
+	 * tool path stamps the generating run's model id), 'test' (the integration
+	 * suite), or null (unknown — pre-column rows).
 	 */
 	created_by: string | null;
 	/**
-	 * Provenance: where this row was recorded from — the conversation id the
-	 * question was recorded from (the backend stamps it in the
-	 * record-on-answer path), or null (manual adds on the questions subpage —
-	 * the form is conversation-less). Clicking the origin pill opens that
-	 * conversation; a deleted origin surfaces an error, never a silent
+	 * where this row was recorded from — the conversation id the question was
+	 * recorded from (the backend stamps it in the record-on-answer path), or
+	 * null (manual adds on the questions subpage — the form is
+	 * conversation-less). A deleted origin surfaces an error, never a silent
 	 * fallback.
 	 */
 	origin_conversation_id: string | null;
 	/**
-	 * Provenance: the exact message this row was recorded from — the id of the
-	 * `tool_use` C-node of the answered `ask_calibration` call (the backend
-	 * stamps it in the record-on-answer path). Stored for future deep-linking;
-	 * the questions subpage does not render it (no UI). null on manual adds
-	 * (message-less) or after the origin message is deleted (ON DELETE SET NULL
-	 * — the conversation link survives).
+	 * the exact message this row was recorded from — the id of the `tool_use`
+	 * C-node of the answered `ask_calibration` call (the backend stamps it in
+	 * the record-on-answer path). Stored for future deep-linking; the questions
+	 * subpage does not render it (no UI). null on manual adds (message-less)
+	 * or after the origin message is deleted (ON DELETE SET NULL — the
+	 * conversation link survives).
 	 */
 	origin_message_id: string | null;
 }
@@ -53,10 +49,8 @@ interface JDCalibrationDeriveRequest {
 	background: string;
 	created_by?: string;
 	/**
-	 * The top-bar reasoning toggle (`JD.state.generateReasoning`) — the derive's
-	 * call honors it. The frontend always sends it; on the wire the backend
-	 * field is optional with absent = true (the documented default, for other
-	 * callers).
+	 * Top-bar reasoning toggle (`JD.state.generateReasoning`); backend:
+	 * absent = true.
 	 */
 	generate_reasoning: boolean;
 	/**
@@ -67,12 +61,7 @@ interface JDCalibrationDeriveRequest {
 	cache_ttl: JDCacheTtl;
 }
 
-/**
- * POST /calibration/derive response. The draft is DB-backed — written on the
- * user_background row's nested `draft` object — and the response carries the
- * draft text AND the model that produced it, so the frontend can render the
- * "Derived with `<model>`" overlay line.
- */
+/** draft is DB-backed — see JDUserBackgroundRow.draft. */
 interface JDCalibrationDeriveResponse {
 	draft: string;
 	model_id: string;
@@ -84,8 +73,8 @@ interface JDCalibrationResolveResponse {
 
 /**
  * Calibration questions subpage lifecycle slot. Held in state so a view
- * switch never loses the list or a pending request (never cancelled on
- * switch — the promise settles and the view re-renders from it).
+ * switch never loses a pending request (never cancelled on switch — the
+ * promise settles and the view re-renders from it).
  */
 interface JDQuestionsState {
 	visible: boolean;
