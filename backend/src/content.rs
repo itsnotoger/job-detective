@@ -9,8 +9,8 @@ pub enum ContentBlock {
     Text {
         text: String,
     },
-    /// A model's reasoning trace; `signature` is provider-issued
-    /// (Anthropic's `thinking` blocks).
+    /// A model's reasoning trace; `signature` is an Anthropic extended-thinking
+    /// integrity token — must round-trip verbatim or the provider rejects it.
     Reasoning {
         text: String,
         signature: Option<String>,
@@ -31,9 +31,6 @@ pub enum ContentBlock {
     },
 }
 
-// Retained only for the serde round-trip unit tests below: production reads and
-// writes go through `regroup_blocks`/`insert_content_blocks` (per-block rows),
-// not this JSON-array form.
 #[cfg(test)]
 pub fn decode_content(content: &str) -> Result<Vec<ContentBlock>, AppError> {
     let value: serde_json::Value = serde_json::from_str(content).map_err(|e| {
@@ -84,8 +81,7 @@ pub fn plain_text(blocks: &[ContentBlock]) -> String {
 
 /// Render a tool_result's `content` value as a display `String`: a JSON string
 /// value yields its bare string (the common case — tool outputs are strings);
-/// any other JSON value yields its compact JSON form. Used by the mock provider
-/// and continuation recording to echo / record tool-result text.
+/// any other JSON value yields its compact JSON form.
 pub fn tool_result_content_string(content: &serde_json::Value) -> String {
     match content {
         serde_json::Value::String(s) => s.clone(),
@@ -95,8 +91,8 @@ pub fn tool_result_content_string(content: &serde_json::Value) -> String {
 
 /// Fetch a message's `content_blocks` rows (`ORDER BY position`) and regroup
 /// them into the canonical `Vec<ContentBlock>` — the exact inverse of the
-/// per-block `payload`/`meta`/`is_error` split the migration wrote. Read-only,
-/// so it runs on the pool (callers gather committed rows).
+/// migration's per-block split. Read-only, so it runs on the pool; writes
+/// require a transaction.
 pub async fn regroup_blocks(pool: &SqlitePool, message_id: &str) -> Result<Vec<ContentBlock>, AppError> {
     let rows = sqlx::query!(
         "SELECT content_type, payload, meta, is_error FROM content_blocks WHERE message_id = ? ORDER BY position",
@@ -161,9 +157,7 @@ pub async fn regroup_blocks(pool: &SqlitePool, message_id: &str) -> Result<Vec<C
                         row.meta
                     ))
                 })?;
-                // A NULL is_error (the 66 legacy tool_result blocks that carried
-                // no is_error key) regroups as `false` — matching the
-                // `#[serde(default)]` the ContentBlock model already applies.
+                // NULL is_error (legacy blocks lacking the key): see migration 0031.
                 let is_error = row.is_error.unwrap_or(false);
                 ContentBlock::ToolResult { tool_use_id: tool_use_id.to_string(), content: payload, is_error }
             }
@@ -178,11 +172,11 @@ pub async fn regroup_blocks(pool: &SqlitePool, message_id: &str) -> Result<Vec<C
     Ok(blocks)
 }
 
-/// Insert one `content_blocks` row per block of `blocks` (positioned by array
-/// index, in order) for `message_id`, in the caller's transaction. A tool_result
-/// block's `references_tool_use_block_id` is re-pointed at the surrogate id of
-/// the matching tool_use block in `parent_id` (the C row the R hangs off);
-/// `parent_id` is `None` for messages that carry no tool_result blocks.
+/// Insert one `content_blocks` row per block (array-index position) for
+/// `message_id`, in the caller's transaction. A tool_result's
+/// `references_tool_use_block_id` is re-pointed at the surrogate id of the
+/// matching tool_use in `parent_id` (the C row the R hangs off); `None` when
+/// the message carries no tool_result blocks.
 pub async fn insert_content_blocks(
     tx: &mut SqliteConnection,
     message_id: &str,
@@ -251,11 +245,7 @@ pub async fn insert_content_blocks(
     Ok(())
 }
 
-/// Resolve the surrogate id of the tool_use block (in the parent C row) whose
-/// wire id matches `tool_use_id` — the pairing the migration wrote. `None`
-/// when `parent_id` is absent or no block matches (legal: an unmatched result
-/// keeps a NULL reference); a loud error when more than one matches (a
-/// duplicate would have failed the migration's no-LIMIT UPDATE).
+/// Resolve the tool_use block's surrogate id in the parent C row (pairing invariants: migration 0031).
 async fn resolve_tool_use_fk(
     exec: &mut SqliteConnection,
     parent_id: Option<&str>,
@@ -343,10 +333,6 @@ mod tests {
 
     #[test]
     fn tool_result_array_content_round_trip() {
-        // A tool_result whose content is a non-string JSON value (the wire
-        // format allows arbitrary JSON). encode -> decode must round-trip the
-        // exact Value, and the JSON form must keep the value inline (not quoted
-        // as a string).
         let blocks = vec![
             ContentBlock::ToolUse {
                 id: "tu_a".to_string(),
@@ -367,12 +353,9 @@ mod tests {
             "array/object content must serialize inline (as a JSON object, not a quoted string), got: {encoded}"
         );
 
-        // tool_result_content_string renders a non-string value as its compact JSON
-        // form (compared as parsed JSON, so key order is not load-bearing).
         let v = serde_json::json!({"rows": [1, 2], "ok": true});
         let rendered = tool_result_content_string(&v);
         assert_eq!(serde_json::from_str::<serde_json::Value>(&rendered).unwrap(), v);
-        // ...and a string value as its bare string.
         let s = serde_json::json!("plain text");
         assert_eq!(tool_result_content_string(&s), "plain text");
     }
