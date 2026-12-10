@@ -17,10 +17,6 @@ pub struct ToolSpec {
     pub name: String,
     pub description: String,
     pub input_schema: serde_json::Value,
-    /// Continuation designation: when `true`, a run may legally END on this tool's
-    /// pending `tool_use`; `continue` answers it as the `tool_result`. The gate
-    /// resolves this flag against the registry, not the current request's offered
-    /// set — a pending continuation is minted by an EARLIER request (handlers/chat.rs `describe_generation_gate_leaf`).
     pub continues: bool,
     pub records_calibration: bool,
 }
@@ -37,33 +33,10 @@ pub struct ToolsResponse {
     pub bags: Vec<ToolBagSpec>,
 }
 
-/// The `query_applications` model-bound result cap: at most this many matching
-/// records are returned — `22 fields/row × 10` keeps the model-bound payload small for the local model.
 pub const QUERY_RESULT_LIMIT: usize = 10;
 
-/// The `query_sql` model-bound row cap: at most this many rows of a raw-SQL
-/// result are returned to the model. 10 (`QUERY_RESULT_LIMIT`) is sized for
-/// filtered record lists; the 1000-row `ROW_CAP` is a human-display cap (the
-/// `/query` Data explorer). 100 bounds a model-bound SQL result while still
-/// covering aggregate-shaped answers.
 pub const SQL_ROW_CAP: usize = 100;
 
-/// Loads the tool registry from `config_dir/tools/` at startup, following the
-/// prompt-file convention: every file the code looks for must be present and
-/// well-formed, or startup PANICS (no fallback, no silent empty registry, no
-/// partial load).
-///
-/// Layout: each tool bag is a subdirectory of `tools/`; the bag's name is the
-/// directory name (first letter capitalized) and its description is the
-/// directory's `description.txt` (the trailing newline is a file terminator,
-/// not part of the description). Each tool is one `.json` file in its bag
-/// directory, named for the tool (`query_sql.json` ↔ `query_sql`), holding
-/// `{description, input_schema}` plus optional `continues` / `records_calibration`
-/// (absent ⇒ `false`).
-///
-/// Bag order = bag directories sorted by name; tool order = tool files sorted
-/// by name. The flattened order IS the wire's `tools` order (the prompt-cache
-/// key), so this is a deliberate one-time alphabetical reorder of the wire.
 pub fn load_tools(config_dir: &std::path::Path) -> Vec<ToolBagSpec> {
     let tools_dir = config_dir.join("tools");
     if !tools_dir.is_dir() {
@@ -121,7 +94,6 @@ pub fn load_tools(config_dir: &std::path::Path) -> Vec<ToolBagSpec> {
             if !input_schema.is_object() {
                 panic!("tool file {} `input_schema` must be a JSON object", tool_file.display());
             }
-            // Optional behavioral flags: absent ⇒ false (omit-when-false in the file).
             let continues = parsed.get("continues").and_then(|v| v.as_bool()).unwrap_or(false);
             let records_calibration = parsed.get("records_calibration").and_then(|v| v.as_bool()).unwrap_or(false);
             if !seen_names.insert(name.clone()) {
@@ -143,7 +115,6 @@ pub fn load_tools(config_dir: &std::path::Path) -> Vec<ToolBagSpec> {
     bags
 }
 
-/// `applications` → `Applications`: capitalize a bag directory name's first letter.
 fn capitalize_first(s: &str) -> String {
     let mut chars = s.chars();
     match chars.next() {
@@ -152,20 +123,15 @@ fn capitalize_first(s: &str) -> String {
     }
 }
 
-/// Strips a single trailing file-terminator newline (and an optional CRLF `\r`)
-/// from a bag description: the description is the file's text, not its terminator.
 fn strip_trailing_newline(s: &str) -> String {
     let without_newline = s.strip_suffix('\n').unwrap_or(s);
     without_newline.strip_suffix('\r').unwrap_or(without_newline).to_string()
 }
 
-/// Flattens the loaded registry into one spec list in bag order. The flattened
-/// order IS the wire's `tools` order (the prompt-cache key).
 pub fn all_specs(registry: &[ToolBagSpec]) -> Vec<ToolSpec> {
     registry.iter().flat_map(|bag| bag.tools.iter().cloned()).collect()
 }
 
-/// The loaded registry, as the `/tools` response's bag list (in loaded order).
 pub fn all_bags(registry: &[ToolBagSpec]) -> Vec<ToolBagSpec> {
     registry.to_vec()
 }
@@ -177,7 +143,6 @@ fn format_query_result(fetched: &[Application], truncated: bool) -> Result<Strin
         .map(|app| format!("@@jd-app {} read observed:{}", app.id, app.revision))
         .collect::<Vec<_>>()
         .join("\n");
-    // json! round-trips through serde_json::Value (BTreeMap) → keys sort alphabetically; this pinning preserves the tool result's field order (deterministic model-facing output).
     let apps_json = serde_json::to_string(apps)
         .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize applications: {e}")))?;
     let detail = format!("{{\"truncated\":{truncated},\"limit\":{},\"apps\":{apps_json}}}", QUERY_RESULT_LIMIT);
