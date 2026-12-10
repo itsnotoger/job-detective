@@ -1,20 +1,11 @@
 //! Shared dense `branch_viewed_child_variant` (bvcv) validator.
 //!
-//! One static query, one contract: **dense in, dense out**.
-//!
-//! Every edit op (chat, branch, edit, delete, fork) receives the COMPLETE
-//! pre-op map: every **branching-point node** with ≥1 child → the viewed
-//! child's variant (including `=1` entries). The backend never derives: no
-//! `unwrap_or(1)`, no forward-derive walk, no default.
-//!
-//! A **branching-point node** is a node that directly parents
-//! a viewed child: a U node (`role = 'user'`) — the plain branch point — or a
-//! user-run-member N (`role = 'synthetic'`, a direct child of a U with
-//! `run_id = 'r_' || <U>.id`). The dense key set is EXACTLY the branching-point
-//! nodes with ≥1 child: every other node (a run member — `tool_use` /
-//! `tool_result` / `assistant` — a pass-through / truncation notice, a
-//! chat-flow run-boundary notice) is linear and stores 0 and carries no key.
-//! See [`is_branching_point`] for the discriminator.
+//! One contract: **dense in, dense out**. Every edit op (chat, branch,
+//! edit, delete, fork) receives the COMPLETE pre-op map: every
+//! **branching-point node** with ≥1 child → the viewed child's variant
+//! (including `=1` entries). The backend never derives: no `unwrap_or(1)`,
+//! no forward-derive walk, no default. See [`is_branching_point`] for the
+//! branching-point discriminator.
 //!
 //! **Invariant (dense in / dense out).** After every edit op: response key
 //! set == {n : n has children, post-op}; stored map == response map;
@@ -39,28 +30,16 @@ pub struct BvcvRow {
     pub variant: i64,
     pub parent_message_id: Option<String>,
     pub role: String,
-    /// The run_id token — branch-point semantics per [`is_branching_point`].
     pub run_id: Option<String>,
     pub provisional: bool,
-    /// The stored dense bvcv value for this node (0 for non-branching-point
-    /// nodes); read by [`stored_dense_bvcv`].
     pub branch_viewed_child_variant: i64,
 }
 
-/// A **branching-point node**: the node that directly parents the
-/// assistant-run heads. Two shapes:
-/// - a **U node** (`role = 'user'`) — the plain branch point;
-/// - a **user-run-member N** (`role = 'synthetic'`, a DIRECT child of a U node,
-///   `run_id = 'r_' || <that U>.id`). Its parent U is
-///   the user run's head, so `run_id` references the branch point one level up.
-///
-/// A branch point is a legitimate bvcv key holder (its viewed child is the
-/// viewed assistant run, or — for a U — the run-member N). Every OTHER node
-/// (a run member, a pass-through / truncation notice, a chat-flow run-boundary
-/// notice) is linear and never keyed. The discriminator is the `run_id` value
-/// itself: a staleness / branch-flow / truncation notice carries its own
-/// run's id (`'r_' || <head>.id`, a *third* node) or `NULL`, never
-/// `'r_' || <parent>.id`, so it can never false-match.
+/// A **branching-point node**: a U node (`role = 'user'`), or a user-run-member
+/// N (`role = 'synthetic'` that is a DIRECT child of a U node and carries
+/// `run_id = 'r_' || <that U>.id`). No other node can false-match:
+/// chat-flow run-boundary notices carry `NULL` run_id, and pass-through /
+/// truncation notices carry their own run's id — never `'r_' || <parent>.id`.
 fn is_branching_point(row: &BvcvRow, parent: Option<&BvcvRow>) -> bool {
     match row.role.as_str() {
         "user" => true,
@@ -77,8 +56,8 @@ fn is_branching_point(row: &BvcvRow, parent: Option<&BvcvRow>) -> bool {
 /// requires the operation's target to lie on the viewed path (400 otherwise);
 /// `SelectedPath` walks root→down following the payload and returns it in
 /// `ValidatedBvcv.selected_path`; `None` applies no path check — the
-/// operation may target a node NOT on the viewed path (delete: "navigate to
-/// a different sibling" exists for that).
+/// operation may target a node NOT on the viewed path (delete: a sibling-set
+/// delete may target nodes outside the viewed path).
 pub enum PathCheck<'a> {
     TargetViewed(&'a str),
     SelectedPath,
@@ -207,11 +186,10 @@ pub async fn validate_dense_bvcv(
 
     let selected_path = match path_check {
         PathCheck::TargetViewed(target_id) => {
-            // The "target not found" arm below is live for chat: a missing
-            // `parent_id` is a leaf (its child COUNT=0 in `is_leaf`), so
-            // validation runs `TargetViewed(nonexistent)` and 400s here. It
-            // is dead for branch: the handler's target fetch guarantees the
-            // target exists in this conversation before validation runs.
+            // Live for chat: a parent_id naming a nonexistent node passes
+            // chat's `is_leaf` gate (COUNT=0 children), so this arm is
+            // chat's live 400; branch fetches its target pre-validation, so
+            // the arm is dead there.
             let mut current = rows.iter().find(|r| r.id == target_id).ok_or_else(|| BvcvValidationFailure::Check {
                 offending_node_id: Some(target_id.to_string()),
                 message: format!(
@@ -291,15 +269,10 @@ pub async fn validate_dense_bvcv(
     Ok(ValidatedBvcv { rows, selected_path })
 }
 
-/// Read the STORED dense bvcv map for a conversation: every branching-point
-/// node with ≥1 child → its stored `branch_viewed_child_variant`. This is the
-/// authoritative post-op navigation state (the module header's dense in /
-/// dense out invariant: "stored map == response map" after every edit op).
-///
-/// Used by the branch response, which must carry the post-op stored map —
-/// NOT the run-start request payload — because a mid-run client view flush
-/// (PUT /view) may have re-pointed the branch point (or other points) to a
-/// different sibling after the run started.
+/// The branch response must carry the post-op stored map, NOT the run-start
+/// request payload: the frontend debounces mid-run view flushes
+/// (PUT /conversations/:id/view), which can re-point branch points after a
+/// run has started.
 pub async fn stored_dense_bvcv(state: &Arc<AppState>, conv_id: &str) -> AppResult<BvcvMap> {
     let rows = sqlx::query_as!(
         BvcvRow,
