@@ -1,15 +1,3 @@
-//! Malformed dense bvcv payloads: pin the canonical 400 strings of the shared
-//! validator (`src/handlers/bvcv.rs`) for the unknown-key, missing-key, and
-//! dangling-variant checks. Raw HTTP is the faithful surface: the tree DSL
-//! wholesale-syncs a dense map from backend responses, so it structurally cannot
-//! emit these shapes. Each test builds the 3-node base tree over the public API,
-//! reads the stored baseline back via GET, mutates EXACTLY ONE aspect, and asserts
-//! the exact canonical string. Targets are chosen so the bvcv payload is the sole
-//! defect (edit/fork/chat/branch target the viewed leaf, delete a non-viewed leaf);
-//! the validator's checks run in a fixed order (unknown → missing → extra →
-//! dangling-variant) and the shared validator runs before the op's own writes, so
-//! the pinned check — not a downstream error — is what 400s.
-
 use std::collections::HashMap;
 
 use reqwest::{Client, StatusCode};
