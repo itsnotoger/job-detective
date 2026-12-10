@@ -25,21 +25,12 @@ function setBackgroundStatus(box, message) {
 let deriveAbortController = /** @type {AbortController | null} */ (null);
 let saveAbortController = /** @type {AbortController | null} */ (null);
 
-// Minimum-duration "Loading…" reveal (plan 0144): the notice bar is only
-// shown if the load is still in flight after this delay, so a fast local
-// load never flashes it (and never shifts the layout).
 const LOADING_NOTICE_DELAY_MS = 200;
 
 /** @type {number | null} */
 let loadNoticeTimer = null;
-// True once the armed timer has fired and the "Loading…" bar is up.
 let loadNoticeRevealed = false;
 
-/**
- * Cancel a pending deferred load-notice reveal (no-op if none is armed).
- * Called before writing the final status on every settlement path, so a
- * fast load's timer never fires late and clobbers the result.
- */
 function cancelLoadNoticeTimer() {
 	if (loadNoticeTimer !== null) {
 		clearTimeout(loadNoticeTimer);
@@ -67,9 +58,6 @@ function applyBackgroundRowMeta(slot, row) {
 
 async function loadBackground() {
 	const slot = JD.state.background;
-	// Clear any pending deferred reveal from a prior call before any exit
-	// path, including the early return below (a stale reveal must never
-	// fire after this call has settled).
 	cancelLoadNoticeTimer();
 	if (slot.saving || slot.deriveStatus === "pending") {
 		renderBackgroundView();
@@ -103,10 +91,6 @@ async function loadBackground() {
 			)
 		) {
 			applyBackgroundRowMeta(slot, data);
-			// The skip notice is a *final* message: show it immediately when
-			// the bar is already up (slow load), otherwise defer its reveal
-			// behind the same minimum duration so it doesn't flash for a
-			// fast load.
 			const skipMessage =
 				"Reload skipped — the editor keeps your unsaved changes.";
 			if (loadNoticeRevealed) {
@@ -502,10 +486,6 @@ function renderBackgroundView() {
 	const questionsPane = document.getElementById("background-questions-pane");
 	if (mainPane) mainPane.hidden = qSlot.visible;
 	if (questionsPane) questionsPane.hidden = !qSlot.visible;
-	// Hide the wrapper as a unit, not the boxes: the boxes' hidden/message
-	// state is background-page state driven by setBackgroundStatus — hiding
-	// them directly would clobber it, and it must survive the trip back from
-	// the questions subpage.
 	const statusRow = document.getElementById("background-status-row");
 	if (statusRow) statusRow.hidden = qSlot.visible;
 	const entryBtn = /** @type {HTMLButtonElement | null} */ (
