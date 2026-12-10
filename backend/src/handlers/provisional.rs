@@ -1,28 +1,9 @@
-//! Provisional node: a branch run's not-yet-answered node, persisted at run
-//! start (see `branching.rs`) and flagged `provisional`. A quiet run stores
-//! the head slot itself (a pre-generated head id, empty content, a known
-//! stop reason); a stale run stores the branch-flow notice slot (final
-//! content, a pre-generated notice id). The run's `persist_head` then
-//! PROMOTES the row (clears the flag, fills the final fields); a failed or
-//! stopped run that never promoted it is rolled back here: the row is
-//! deleted and the branch point's stored bvcv re-packed, in one transaction.
-//!
-//! Rollback re-packs the branch point's bvcv to the SOURCE sibling — NOT the
-//! max surviving sibling (deliberately unlike the clamp-to-max in
-//! apps::messages::delete_message): the source is persisted on the
-//! provisional row at run start (cleared at promotion) so rollback can run
-//! from the DB alone. A stored value pointing at a surviving child is left
-//! alone.
-//!
-//! Two rollback callers: the run task on its stopped/error exit paths,
-//! BEFORE the terminal line (deterministic ordering: a post-terminal sync
-//! sees the rolled-back tree), and [`GenerationGuard`]'s drop
-//! (`crate::generation`) as a backstop for exits the run task does not go
-//! through (panics).
-//!
-//! [`sweep_provisional_nodes`] runs at startup (main.rs): a backend crash
-//! leaves provisional rows behind, each rolled back in its own transaction
-//! (per-row failures are error-logged; the backend starts regardless).
+//! Rollback re-packs the branch point's bvcv to the SOURCE sibling, NOT the
+//! max surviving sibling — deliberately unlike the clamp-to-max in
+//! `apps::messages::delete_message` (an anti-unification guard).
+//! The run task rolls back BEFORE the terminal line (deterministic ordering:
+//! a post-terminal sync sees the rolled-back tree); [`GenerationGuard]'s drop
+//! backstops panic exits.
 
 use sqlx::sqlite::SqlitePool;
 use std::collections::HashMap;
@@ -34,23 +15,10 @@ use crate::db::AppState;
 use crate::error::{AppError, AppResult};
 use crate::models::ApiConversationMessage;
 
-/// Persist the branch run's provisional node at run start (quiet/stale split: see module docs).
+/// Persist the branch run's provisional node at run start.
 ///
-/// `source_variant`: the source sibling the user viewed before the branch —
-/// taken from the payload's bvcv (authoritative: the stored bvcv lags
-/// client-only navigation). Persisted transiently so rollback can re-pack
-/// from the DB alone.
-///
-/// `post_op`: the full payload bvcv (the client's dense navigation state).
-/// Persisted at run start, matching the chat path (`persist_chat_unit0`):
-/// edit ops persist the tracked navigation to the DB as a side effect (the
-/// testkit relies on this). The branch point's entry here (the source
-/// sibling) is overwritten by the re-point below (the new provisional
-/// variant).
-///
-/// Caller contract (branching.rs): the generation is registered in the
-/// registry BEFORE this call, so a 409 can never leave an unowned row; any
-/// failure here MUST remove the registry entry (the caller does).
+/// Caller contract (branching.rs): register the generation BEFORE this call,
+/// so a 409 can never leave an unowned row; on failure, remove the entry.
 #[allow(clippy::too_many_arguments)]
 pub async fn persist_branch_provisional_node(
     state: &Arc<AppState>,
@@ -87,8 +55,6 @@ pub async fn persist_branch_provisional_node(
         .map_err(AppError::DatabaseError)?;
         crate::content::insert_content_blocks(&mut tx, provisional_node_id, nb, None).await?;
     } else {
-        // A quiet run stores the head slot with no content blocks yet — the
-        // assistant node's blocks are written at promotion (persist_head).
         sqlx::query!(
             "INSERT INTO conversation_messages (id, conversation_id, role, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason, provisional, source_variant)
              VALUES (?, ?, 'assistant', ?, ?, ?, 0, 'end_turn', 1, ?)",
@@ -103,10 +69,6 @@ pub async fn persist_branch_provisional_node(
         .await
         .map_err(AppError::DatabaseError)?;
     }
-    // Persist the full payload bvcv (the client's dense navigation state) at
-    // run start, matching the chat path (persist_chat_unit0): edit ops persist
-    // the tracked navigation as a side effect. The branch point's entry here
-    // (the source sibling) is overwritten by the re-point below.
     for (id, variant) in post_op {
         sqlx::query!(
             "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
@@ -118,9 +80,6 @@ pub async fn persist_branch_provisional_node(
         .await
         .map_err(AppError::DatabaseError)?;
     }
-    // Repoint the branch point's bvcv to the provisional so the viewed child
-    // is the new branch from run start (the frontend adopts it from the
-    // status line).
     sqlx::query!(
         "UPDATE conversation_messages SET branch_viewed_child_variant = ? WHERE id = ? AND conversation_id = ?",
         next_variant,
@@ -131,20 +90,12 @@ pub async fn persist_branch_provisional_node(
     .await
     .map_err(AppError::DatabaseError)?;
     crate::db::bump_conversation_content(&mut tx, conversation_id).await?;
-    // Bump the node revision too: the provisional node is a newly created
-    // node committing here (a later promotion bumps it again; the rollback
-    // path deletes it and must not bump).
     crate::db::bump_node_revision(&mut tx, provisional_node_id).await?;
     tx.commit().await.map_err(AppError::DatabaseError)?;
-    // Fetch the committed row via fetch_relay_row AFTER the commit (it reads
-    // from the pool, not this tx, so it needs the committed row).
     let row = super::tool_loop::fetch_relay_row(state, provisional_node_id).await?;
     Ok((next_variant, row))
 }
 
-/// Roll back one provisional node: delete it (iff still provisional) and
-/// re-pack the branch point's bvcv (see module docs), in one transaction.
-/// No-ops when already rolled back or already promoted.
 pub async fn rollback_provisional_node(pool: &SqlitePool, conversation_id: &str, node_id: &str) -> AppResult<()> {
     let mut tx = pool.begin().await.map_err(AppError::DatabaseError)?;
     let row = sqlx::query!(
@@ -170,10 +121,6 @@ pub async fn rollback_provisional_node(pool: &SqlitePool, conversation_id: &str,
                     "provisional node {node_id} has no parent_message_id (corruption — a provisional row is always a branch-point child)"
                 ))
             })?;
-            // Re-pack to the SOURCE sibling (invariant: source_variant IS NOT
-            // NULL ⟺ provisional = 1). A NULL is a loud violation, no fallback:
-            // rollback runs from the DB alone (startup sweep, drop-guard
-            // backstop) — no client state to fall back on.
             let source_variant = r.source_variant.ok_or_else(|| {
                 AppError::InternalError(anyhow::anyhow!(
                     "provisional node {node_id} has source_variant NULL while provisional (invariant violation: source_variant IS NOT NULL ⟺ provisional = 1)"
@@ -209,10 +156,6 @@ pub async fn rollback_provisional_node(pool: &SqlitePool, conversation_id: &str,
     Ok(())
 }
 
-/// Startup sweep (main.rs): a backend crash leaves provisional rows behind,
-/// so roll each back in its OWN transaction (one crash must not wedge the
-/// others); a per-row failure is error-logged and the sweep continues.
-/// Returns the count rolled back.
 pub async fn sweep_provisional_nodes(pool: &SqlitePool) -> AppResult<usize> {
     let rows = sqlx::query!("SELECT id, conversation_id FROM conversation_messages WHERE provisional = 1")
         .fetch_all(pool)
@@ -235,8 +178,7 @@ pub async fn sweep_provisional_nodes(pool: &SqlitePool) -> AppResult<usize> {
 /// The id of the provisional node among `path_ids` (validator rows, bvcv.rs)
 /// — `None` when the path touches none. A provisional row is ALWAYS a leaf
 /// until promoted (nothing can hang below it), so callers check only the ids
-/// they act on: branch — target head + viewed path; fork and continue (form
-/// b) — the selected path; continue (form a) — the head/leaf directly.
+/// they act on.
 pub fn find_provisional(rows: &[BvcvRow], path_ids: &[&str]) -> Option<String> {
     let set: std::collections::HashSet<&str> = path_ids.iter().copied().collect();
     rows.iter().find(|r| r.provisional && set.contains(r.id.as_str())).map(|r| r.id.clone())
