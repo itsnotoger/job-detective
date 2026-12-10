@@ -1,10 +1,9 @@
 /// <reference path="./global.d.ts" />
 
 /**
- * Model-scoping contract: the top-bar `#model-select` is the DEFAULT model for
- * new conversations and stateless flows. An open conversation keeps its OWN
- * model, locked at creation; that model is shown read-only in
- * `#conversation-model` and is never re-pointed by the top-bar selector.
+ * Model-scoping contract: the top-bar selector is the DEFAULT model for new
+ * conversations and stateless flows; an open conversation's model is locked at
+ * creation and never re-pointed.
  */
 
 const { models, toolBags } = JD.state;
@@ -37,8 +36,6 @@ const appsBtn = /** @type {HTMLButtonElement} */ (
 	document.getElementById("apps-btn")
 );
 /**
- * Switch the active view in the main pane. Views are `.view` sections in
- * `#main-pane`; only `.active` is shown.
  * @param {"conversation" | "applications" | "background" | "insights" | "data-explorer"} viewId
  */
 function switchView(viewId) {
@@ -70,19 +67,12 @@ function switchView(viewId) {
 }
 window.switchView = switchView;
 
-/**
- * @returns {string} e.g. "insights-view" — "" when none is active (pre-init).
- */
 function getActiveViewId() {
 	const active = document.querySelector("#main-pane .view.active");
 	return active ? /** @type {HTMLElement} */ (active).id : "";
 }
 
 /**
- * Set the top-bar connectivity chip's state and text. The detail is flat —
- * `text.textContent = detail`, no spans, no parsing. When space gets tight
- * the text wraps because the chip is the sole elastic element of the top
- * bar (it absorbs the pressure by narrowing; shell.css).
  * @param {"checking" | "ok" | "err"} status
  * @param {string} detail — human-readable status text.
  */
@@ -98,11 +88,6 @@ function setConnectivity(status, detail) {
 }
 window.setConnectivity = setConnectivity;
 
-/**
- * Health-check backend (GET /); a down backend reads as one coherent failure
- * rather than N scattered per-flow errors.
- * @returns {Promise<boolean>} true if the backend is reachable and healthy.
- */
 async function checkConnectivity() {
 	setConnectivity("checking", "Checking…");
 	try {
@@ -193,11 +178,6 @@ function showModelStatus(text) {
 	if (el) el.innerText = text;
 }
 
-/**
- * Fetch the tool registry (GET /tools) and render the top-bar bag toggles.
- * The tool registry is provider-independent; per-provider encoding happens
- * server-side.
- */
 async function fetchTools() {
 	try {
 		const response = await jdFetch(api("/tools"));
@@ -273,8 +253,6 @@ function handleToolBagToggle(bagName, enabled) {
 	JD.state.enabledTools = toolBags
 		.flatMap((b) => b.tools.map((t) => t.name))
 		.filter((n) => set.has(n));
-	// A bag toggle re-renders the Insights view while it's visible (its
-	// launcher gate re-reads the enabled set).
 	if (getActiveViewId() === "insights-view") {
 		renderInsightsView();
 	}
@@ -381,16 +359,11 @@ function showToolStatus(text) {
 }
 
 /**
- * The multi branch ignores the model-availability param — a continue needs no
- * model client-side. Re-evaluated at every generation's start and finally —
- * so a late-finishing generation can never re-enable the button while the
+ * A late-finishing generation can never re-enable the button while the
  * newly-open conversation is itself in flight.
  * @param {boolean} enabled — model availability.
  */
 function setSendEnabled(enabled) {
-	// Refresh the card action-button chrome (mirrors the open conversation's
-	// busy state) unconditionally, before any early return: this is the
-	// central re-evaluation point; no-op if the pane isn't rendered.
 	window.refreshCardActionChrome();
 	if (window.isOpenConversationGenerating()) {
 		sendBtn.innerText = "Stop";
@@ -416,33 +389,21 @@ async function handleSendMessage() {
 	const text = messageInput.value.trim();
 	if (!text) return;
 
-	// An empty model_id is a 400 when the POST creates the conversation —
-	// bail before the request.
 	if (models.length === 0) {
 		showTransientError("No models available — check your provider config.");
 		return;
 	}
 
-	// No separate "Sending..." state: the in-flight bit + setSendEnabled at
-	// start morphs the button to Stop, whose click stops the run. The field
-	// itself clears ONLY on the DB-confirmation U-node (sendMessage's relay),
-	// never here.
 	try {
 		await sendMessage(text);
 	} finally {
-		// Re-evaluate the send gate against the conversation open NOW, not the
-		// one this send started in (this finally may land after a navigation).
 		setSendEnabled(models.length > 0);
 	}
 }
 
 /**
- * The Send button's mode-aware action: stop (while the open conversation is
- * generating), the multi bar's batched continue (while the bar is active), or
- * a chat send. Shared by the button click AND the Enter key — Enter must route
- * here too, or a server-owned in-flight generation (e.g. reload-resume) would
- * be met with a chat POST instead of a stop. Label + enabled synced by
- * setSendEnabled.
+ * Enter must route here too, or a server-owned in-flight generation would be
+ * met with a chat POST instead of a stop.
  */
 function handleSendOrStop() {
 	if (window.isOpenConversationGenerating()) {
@@ -467,15 +428,9 @@ function handleKeyDown(e) {
 		e.preventDefault();
 		handleSendOrStop();
 	}
-	// Shift+Enter falls through: the textarea inserts the newline itself.
 }
 
 /**
- * The single write channel for the composer field: set the value. The
- * field's box resizes itself natively (chat.css `field-sizing: content`
- * with pinned line metrics), so a programmatic edit grows and shrinks the
- * field exactly like a user keystroke (the U-node clear, the Insights
- * prefill) with no JS height call.
  * @param {string} value
  */
 function setMessageInputValue(value) {
@@ -495,8 +450,6 @@ async function init() {
 	syncCacheTtlArea();
 	await fetchConversations();
 
-	// Not awaited: the first poll, the timer arm, and the (conditional)
-	// attach all run in the background — none of it blocks init.
 	window.discoverActiveGenerations();
 
 	await window.fetchApplications();
@@ -539,13 +492,8 @@ function resetConversationState() {
 	JD.state.bvcv = {};
 	JD.state.justSeenNodeIds = [];
 	cancelViewFlush();
-	// The attached relay stream follows the viewport (at most the open
-	// conversation's); on reset there's no open conversation, so detach it —
-	// the generation continues server-side (detach is not a stop).
-	// Idempotent no-op when none is attached.
+	// detach is not a stop: aborts the relay fetch only; stopGeneration POSTs the stop.
 	window.detachActiveStream();
-	// Clear the multi bar + restore #message-input (conversation-scoped UI;
-	// follows the viewport like the stream). Idempotent.
 	window.hideMultiInputBar();
 	JD.state.staleChildren = {};
 
@@ -568,15 +516,9 @@ function resetConversationState() {
 }
 window.resetConversationState = resetConversationState;
 
-/**
- * Unselect the current conversation: reset state, switch to the conversation
- * view, refresh the sidebar.
- */
 function createNewConversation() {
 	resetConversationState();
 
-	// A "New Chat" is a chat — clear any pending insight kind (the Insights
-	// launcher sets it again AFTER calling this, so the launcher still wins).
 	JD.state.pendingConversationKind = undefined;
 
 	switchView("conversation");
