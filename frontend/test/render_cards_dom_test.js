@@ -2,22 +2,6 @@
 /// <reference path="../global.d.ts" />
 import { Window as HappyDomWindow } from "happy-dom";
 
-/**
- * render_cards_dom_test.js — DOM tests for the run-card render path
- * (appendRunCard → the multi input bar) under a happy-dom harness.
- *
- * The harness emulates the browser's ONE classic-script global scope:
- * the render-path file texts are eval'd in a SINGLE indirect eval, in
- * index.html order — one shared lexical environment for the cross-file
- * `const`s, and the `function`/`var` declarations land on the writable
- * global object (the spy below reassigns `attachMessageChrome`).
- *
- * Run: `deno test --config test/deno.json test/render_cards_dom_test.js`
- * from `frontend/` (that config resolves the `happy-dom` import under
- * its own `test/deno.lock`); also part of `deno task --cwd frontend
- * validate`.
- */
-
 const win = new HappyDomWindow();
 
 globalThis.window = /** @type {Window & typeof globalThis} */ (globalThis);
@@ -250,8 +234,6 @@ Deno.test("ask_calibration CSS: the preamble is not bold (font-weight 400), the 
 		);
 });
 
-// --- plan 0150 U2: newline rendering (the message-text pre-wrap class) ---
-
 const MULTI_TEXT = "line1\nline2";
 
 // happy-dom's innerText setter implements the browser contract (a newline
@@ -371,9 +353,6 @@ Deno.test("CSS: .message-text declares white-space pre-wrap and word-break break
 		);
 });
 
-// --- plan 0150 Inc 9: the user bubble hugs + end-justifies, the user-run
-// notice mirrors it, and the accent border width is one shared token ---
-
 Deno.test("CSS: the user bubble hugs, is end-justified via justify-self, and keeps the 10% gutter (Inc 11)", async () => {
 	const css = await Deno.readTextFile(
 		new URL("../messages.css", import.meta.url),
@@ -460,7 +439,6 @@ Deno.test("CSS: the user-run notice is centered and its action row centers", asy
 		throw new Error(
 			"messages.css: the user-run notice must not keep the old calc(10% + 2.5rem) indent",
 		);
-	// The hover chrome (Delete + Continue) centers under the notice text.
 	const a =
 		/\.message\.notice\.user-run-notice\s+\.msg-actions\s*\{([^}]*)\}/.exec(
 			css,
