@@ -147,10 +147,8 @@ impl Tree {
         self.message_ids.iter().filter(|id| self.messages.get(*id).is_some_and(|m| m.role == role)).cloned().collect()
     }
 
-    /// The ids of all `role` messages at variant 1, in wire order: the
-    /// run heads of the first run under each U. Run heads keep variant
-    /// 1 under their U; run-internal members are variant 0; user nodes
-    /// are always variant 0, so this is empty for role "user".
+    /// Variant scheme: first-run heads carry variant 1 under their U
+    /// (post-branch heads carry 2+); run-internal members and U nodes carry 0.
     pub fn head_ids(&self, role: &str) -> Vec<String> {
         self.message_ids
             .iter()
@@ -193,10 +191,9 @@ impl Tree {
         }))
     }
 
-    /// The `provisional` flag of the node with `id`. Reads the grown detail
-    /// snapshot (`self.raw`); panics if the node is absent or the field
-    /// is not a bool. Keyed by raw id (not a label): the provisional
-    /// node is created by a raw branch op and carries no DSL label.
+    /// The `provisional` flag of the node with `id`. Keyed by raw id: the
+    /// provisional node is created server-side at run start
+    /// (handlers/provisional.rs) and carries no DSL label.
     pub fn provisional(&self, id: &str) -> bool {
         self.raw["messages"]
             .as_array()
@@ -235,11 +232,6 @@ impl Tree {
         )
     }
 
-    /// The `(id, name)` of EVERY `tool_use` content block of the node
-    /// registered under `label`, in content order. A mixed C carries two:
-    /// the continuation + the non-continuation tool_use, in content
-    /// order. Panics if the node has no `tool_use` block or a block
-    /// lacks id/name.
     pub fn tool_use_blocks(&self, label: &str) -> Vec<(String, String)> {
         let id = self.require_id(label);
         let msg = self.raw["messages"]
@@ -370,13 +362,8 @@ impl Tree {
         self
     }
 
-    /// Assert content equals the expected string exactly.
-    ///
-    /// Unlike `assert_content` (substring), this pins the full stored
-    /// content — required when a substring appears in both the wrong and
-    /// the right output (e.g. nested `[context:]` suffixes). The panic
-    /// prints the full actual content, not a preview: for exact-match
-    /// failures the diff IS the diagnosis.
+    /// Exact pin when a substring also occurs in wrong outputs (e.g. nested mock
+    /// `[context:]` suffixes); the panic prints full actual content — the diff IS the diagnosis.
     pub fn assert_content_eq(&self, label: &str, expected: &str) -> &Self {
         let id = self.require_id(label);
         let msg = &self.messages[&id];
@@ -571,9 +558,8 @@ impl Tree {
     }
 
     /// Assert the value at RFC 6901 JSON pointer `pointer` in the final
-    /// detail snapshot (`self.raw`) equals `expected`. Field-VALUE only —
-    /// structural asserts stay hand-rolled (see `testkit::asserts`). A
-    /// pointer that does not resolve is itself a failure.
+    /// detail snapshot (`self.raw`) equals `expected`. A pointer that
+    /// does not resolve is itself a failure.
     #[allow(dead_code)]
     pub fn assert_field(&self, pointer: &str, expected: &Value) -> &Self {
         match super::asserts::resolve_pointer(&self.raw, pointer) {
@@ -598,13 +584,9 @@ impl Tree {
         self
     }
 
-    /// The per-node `unseen` flag for the node registered under `label`.
-    ///
-    /// Read from the grown detail snapshot (`self.raw`, the final detail-GET
-    /// body): the detail GET read-marks the viewed path's nodes in the same
-    /// transaction (conversations.rs), so the grown `raw` is POST-MARK — the
-    /// value reflects the read-mark of the same GET, not a pre-existing
-    /// state (selected path `unseen == false`, unselected siblings `true`).
+    /// The per-node `unseen` flag — POST-MARK: the detail GET read-marks the
+    /// viewed path in the same transaction (conversations.rs), so this reflects
+    /// the same GET's read-mark, not pre-existing state.
     #[allow(dead_code)]
     pub fn unseen_of(&self, label: &str) -> bool {
         let id = self.id_of(label);
@@ -625,16 +607,9 @@ impl Tree {
             .expect("the message's unseen field is a bool")
     }
 
-    /// The top-level `last_seen_revision` of the grown detail snapshot
-    /// (`self.raw`).
-    ///
-    /// **Wire subtlety — do NOT use this to verify a revision bump.** This
-    /// field equals the conversation's revision **PRE-mark** — captured
-    /// before the same transaction's read-mark (conversations.rs). A wire
-    /// read of the bumped value cannot distinguish "the bump happened"
-    /// from "the column was already at this value" (the conv-level column
-    /// is bumped only by the detail GET). The DB ground truth stays the
-    /// `get_markers` read (markers/mod.rs).
+    /// PRE-mark: equals revision before this GET's own read-mark
+    /// (conversations.rs); cannot verify a bump over the wire — use the DB
+    /// ground truth (tests/markers/mod.rs get_markers).
     #[allow(dead_code)]
     pub fn last_seen_revision(&self) -> i64 {
         self.raw["last_seen_revision"]
@@ -650,9 +625,6 @@ impl Tree {
             .to_string()
     }
 
-    /// Resolve a label to its UUID, or panic. Labels must carry the `$`
-    /// prefix (e.g. `$root_assistant`) — enforced by `require_label_prefix`;
-    /// an unknown label is an authoring error, not something to guess at.
     fn require_id(&self, label: &str) -> String {
         require_label_prefix(label);
         self.ctx.node_id(label).cloned().unwrap_or_else(|| {
