@@ -14,17 +14,9 @@ fn anthropic_role(role: MessageRole) -> &'static str {
     }
 }
 
-/// The `budget_tokens` for the Anthropic thinking knob. The real Anthropic API requires
-/// `budget_tokens` to be STRICTLY less than `max_tokens` (equal -> 400); 124k leaves 4k of
-/// `MAX_TOKENS` for the response text.
+/// Anthropic requires `budget_tokens` < `max_tokens` (equal → 400); 124k reserves 4k of the 128k output cap for response text.
 const THINKING_BUDGET_TOKENS: u64 = 124 * 1024;
 
-/// Build the Anthropic Messages-API request body. A Reasoning block's `signature`
-/// is omitted when `None` — `None` is reachable when an OpenAI-dialect turn precedes
-/// an Anthropic-dialect turn (no signature was captured by that arm).
-///
-/// The `cache_control` object for a TTL setting. Always explicit values:
-/// `short` = `{"type": "ephemeral", "ttl": "5m"}`; `long` = `ttl: "1h"`.
 fn anthropic_cache_control(ttl: crate::llm::cache::CacheTtl) -> serde_json::Value {
     use crate::llm::cache::{CacheTtl, ANTHROPIC_CACHE_TYPE, ANTHROPIC_TTL_LONG, ANTHROPIC_TTL_SHORT};
     match ttl {
@@ -34,10 +26,7 @@ fn anthropic_cache_control(ttl: crate::llm::cache::CacheTtl) -> serde_json::Valu
     }
 }
 
-/// `cache_ttl == Off` emits no cache fields (byte-identical to the pre-marker
-/// wire); otherwise the 4-slot marker plan is applied: `cache_control` on the
-/// LAST tool definition (slot 1, tools non-empty only) and on the chosen
-/// message content blocks (slots 2–4: tail + up to two branch points).
+/// Build the Anthropic Messages-API request body.
 pub(crate) fn anthropic_body(
     model: &str,
     messages: &[Message],
@@ -46,15 +35,10 @@ pub(crate) fn anthropic_body(
     cache_ttl: crate::llm::cache::CacheTtl,
     branch_points: &[crate::llm::cache::BranchPoint],
 ) -> serde_json::Value {
-    // The (message index, block index) positions of the slot 2–4 markers, from
-    // the FINAL wire message list. Empty when Off (no cache fields anywhere).
     let positions: std::collections::HashSet<(usize, usize)> = if cache_ttl == crate::llm::cache::CacheTtl::Off {
         std::collections::HashSet::new()
     } else {
-        // Anthropic markable roles: user + assistant. A synthetic's wire role
-        // is `system` — not documented markable, so the plan walks back past it.
         let eligible = |r: MessageRole| matches!(r, MessageRole::User | MessageRole::Assistant);
-        // Thinking blocks ride along but can't be marked; empty text can't.
         let markable = |b: &ContentBlock| match b {
             ContentBlock::Text { text } => !text.is_empty(),
             ContentBlock::ToolUse { .. } | ContentBlock::ToolResult { .. } => true,
@@ -107,8 +91,7 @@ pub(crate) fn anthropic_body(
         "model": model,
         "max_tokens": MAX_TOKENS,
         "messages": api_messages
-        // temperature omitted: a real Anthropic request with extended thinking is
-        // rejected with a 400 when temperature != 1.
+        // temperature omitted: Anthropic rejects temperature != 1 when extended thinking is enabled (400).
     });
     body["thinking"] = if generate_reasoning {
         json!({ "type": "enabled", "budget_tokens": THINKING_BUDGET_TOKENS })
@@ -121,8 +104,6 @@ pub(crate) fn anthropic_body(
             .map(|t| json!({ "name": t.name, "description": t.description, "input_schema": t.input_schema }))
             .collect();
         if cache_ttl != crate::llm::cache::CacheTtl::Off {
-            // Slot 1 — stable head: a marker on the LAST tool definition caches
-            // everything up to and including the tools array.
             let last = tool_defs.len() - 1;
             tool_defs[last]["cache_control"] = anthropic_cache_control(cache_ttl);
         }
@@ -257,8 +238,6 @@ mod tests {
         );
     }
 
-    // ---- prompt-cache marker wire tests (0139) ----
-
     use crate::llm::cache::{BranchPoint, CacheTtl};
 
     fn tmsg(role: MessageRole, id: Option<&str>, blocks: Vec<ContentBlock>) -> Message {
@@ -278,7 +257,6 @@ mod tests {
             })
             .collect()
     }
-    /// Count every `cache_control` in the body (tools + message content blocks).
     fn count_markers(body: &serde_json::Value) -> usize {
         let mut n = 0;
         if let Some(tools) = body.get("tools").and_then(|t| t.as_array()) {
@@ -296,8 +274,6 @@ mod tests {
 
     #[test]
     fn marker_off_is_byte_identical_to_pre_marker_wire() {
-        // The regression invariant: off = today's wire exactly, even with a
-        // branch point present.
         let msgs = vec![
             tmsg(MessageRole::System, None, vec![txt("SYS")]),
             tmsg(MessageRole::User, Some("u1"), vec![txt("first")]),
@@ -526,7 +502,6 @@ mod tests {
 
     #[test]
     fn marker_dedupes_coincident_branch_and_tail() {
-        // The branch run's last eligible message IS the tail message: one marker, not two.
         let msgs = vec![tmsg(MessageRole::User, Some("u1"), vec![txt("first")])];
         let bp = vec![BranchPoint { node_ids: vec!["u1".to_string()], variant_count: 2, depth: 0 }];
         let body = anthropic_body("m", &msgs, &two_tools(), false, CacheTtl::Short, &bp);
