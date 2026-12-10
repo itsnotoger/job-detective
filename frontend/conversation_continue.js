@@ -1,13 +1,6 @@
 /// <reference path="./global.d.ts" />
 
 /**
- * Run continuation: the pending-tool / truncation predicates and the
- * continue entry points (continueLeafForNode, continueRun). Loaded after
- * conversation.js (continueRun calls back into its syncConversation /
- * placeRelayedRow) and before branching.js.
- */
-
-/**
  * @param {Message} leaf
  * @returns {Array<{id: string, name: string}>}
  */
@@ -40,10 +33,6 @@ function pendingToolUses(leaf) {
 }
 
 /**
- * Whether a tool name is a continuation tool — resolved against the FULL
- * registry (`JD.state.toolBags`), not the request's `enabledTools`: the
- * `continues` designation is a tool-spec property (the backend resolves it
- * against the enabled set it's sent).
  * @param {string} name
  * @returns {boolean}
  */
@@ -77,10 +66,6 @@ function findToolUseBlockById(leaf, toolUseId) {
 }
 
 /**
- * Extract the model-composed `question`/`choices`/`preamble`/`tab_name` from
- * an ask_calibration block's `input` (the ask_calibration input_schema is
- * `{question: string, choices: string[], preamble?: string,
- * tab_name?: string}`).
  * @param {{type: "tool_use", id: string, name: string, input: Record<string, unknown>}} block
  * @returns {{question: string, choices: string[], preamble: string, tab_name: string}}
  */
@@ -132,10 +117,7 @@ function pendingAskCalibrations(leaf) {
 }
 
 /**
- * Whether a raw provider stop reason is the token-limit truncation —
- * `max_tokens` (Anthropic) / `length` (OpenAI), the two provider spellings
- * of the backend's `StopReason::MaxTokens`. The one check of these literals.
- * @param {string | null} stopReason the raw stop reason (null when absent)
+ * @param {string | null} stopReason
  * @returns {boolean}
  */
 function isTruncatedStopReason(stopReason) {
@@ -143,9 +125,6 @@ function isTruncatedStopReason(stopReason) {
 }
 
 /**
- * Whether a node is a truncated assistant leaf — resumable via continue
- * (the backend re-invokes the LLM in the same run after a truncation
- * notice); a terminal A (any other stop_reason) is not.
  * @param {Message} message
  * @returns {boolean}
  */
@@ -157,14 +136,6 @@ function isTruncatedALeaf(message) {
 }
 
 /**
- * Determine whether a node is a continuable run leaf, and if so the run_id to
- * send (null when the node is not one): a childless U starts the run (runId
- * null); a C/R leaf, a truncated A, or a [U, N] user-run notice leaf
- * resumes/starts with the run's id. The full shape contract (both N shapes,
- * the branch-flow / backfill exclusions) lives on
- * types/conversation_continue.d.ts. Leaf-ness is role-scoped: a U is
- * startable iff it has no run-head children (run_id !== null) — a run_id-NULL
- * notice is a staleness marker, not a run head.
  * @param {string} nodeId
  * @returns {{runId: string | null} | null}
  */
@@ -187,7 +158,7 @@ function continueLeafForNode(nodeId) {
 		}
 	}
 	if (node.role === "tool_use" || node.role === "tool_result") {
-		if (!node.run_id) return null; // contract: C/R members carry run_id
+		if (!node.run_id) return null;
 		return { runId: node.run_id };
 	}
 	if (isTruncatedALeaf(node)) {
@@ -198,16 +169,9 @@ function continueLeafForNode(nodeId) {
 }
 
 /**
- * Continue a resumable run leaf: POSTs to `/conversations/:id/continue`,
- * streams the run (live-placing each relayed row via placeRelayedRow), then
- * the authoritative syncConversation on the final type-less line. The backend
- * is authoritative on legality — rejections surfaced verbatim.
- * @param {string} nodeId — the run's leaf node id (see continueLeafForNode)
- * @param {Array<JDContinuationAnswer>} [preAnswers] - the pre-supplied
- * answers (one per pending continuation tool_use); on a pure pause with no
- * answers this is a contract violation (the multi input bar is the answer
- * UI) — error + `return false`, no fallback.
- * @returns {Promise<boolean>} true on success, false on failure/cancel
+ * @param {string} nodeId
+ * @param {Array<JDContinuationAnswer>} [preAnswers]
+ * @returns {Promise<boolean>}
  */
 async function continueRun(nodeId, preAnswers) {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
@@ -219,8 +183,6 @@ async function continueRun(nodeId, preAnswers) {
 		return false;
 	}
 
-	// Per-conversation in-flight gate — the concurrency discipline
-	// (branching.js header; state.js inflightOps).
 	if (JD.state.inflightOps[convId]) {
 		showInflightGuard(convId);
 		return false;
@@ -277,10 +239,6 @@ async function continueRun(nodeId, preAnswers) {
 		return false;
 	}
 
-	// U11 (plan 0147): operation start is the deferred clear moment for this
-	// conversation's recorded generation error (a fresh error from THIS
-	// operation, if it fails, re-records through showRunFailure) and the
-	// transient clear moment (sweep the open conversation's transients).
 	clearRunFailure(convId);
 	clearTransientSurfaces(convId);
 
@@ -301,9 +259,6 @@ async function continueRun(nodeId, preAnswers) {
 				body: JSON.stringify(
 					/** @type {JDContinueRequest} */ ({
 						run_id: runId,
-						// The globally enabled tool NAMES, sent dense-in — the
-						// backend validates unknown names (specs_for), never a
-						// silent ignore.
 						tools: JD.state.enabledTools,
 						answers,
 						generate_reasoning: JD.state.generateReasoning,
@@ -315,12 +270,6 @@ async function continueRun(nodeId, preAnswers) {
 			{ streaming: true },
 		);
 		if (!response.ok) {
-			// Event-based grace (issue B), event (i): a NON-2xx response is a
-			// synchronous failure (no relay left to fail later) - arm the
-			// hold expiry clocks for the surfaces this op start held. (A 2xx
-			// acceptance does NOT arm: the run can still fail later as a
-			// relayed RunFailedError line, which must find the held surface
-			// and wiggle it in place; the settle in the finally arms then.)
 			armHoldExpiry(convId);
 			const errMsg = await extractErrorMessage(response);
 			showTransientError(`Failed to continue run:\n${errMsg}`);
@@ -340,15 +289,9 @@ async function continueRun(nodeId, preAnswers) {
 				},
 			)
 		);
-		// Persist the user's current navigation before the authoritative
-		// sync, so a re-pointed stored view can't yank the viewport
-		// (syncConversation wholesale-replaces bvcv).
 		if (convIdInput.value === convId) {
 			await window.persistViewNow(convId);
 		}
-		// The continue response carries no bvcv — the sync below
-		// wholesale-replaces it, and aborts if the user navigated away
-		// mid-stream.
 		await syncConversation(data.conversation_id);
 		return true;
 	} catch (err) {
@@ -356,15 +299,12 @@ async function continueRun(nodeId, preAnswers) {
 			if (convIdInput.value === convId) {
 				await window.persistViewNow(convId);
 				await syncConversation(convId);
-				// Hint (plan 0147): an explicit non-failure ending.
 				showHint(
 					"Generation stopped — the run ended at a resumable leaf (Continue resumes it).",
 				);
 			}
 			return false;
 		}
-		// Honest label (plan 0147): the run's own failure text verbatim,
-		// prefixed with the operation name.
 		showRunFailure(convId, `Continue: ${runFailureText(err)}`);
 		console.error("continueRun failed:", err);
 		return false;
@@ -375,9 +315,6 @@ async function continueRun(nodeId, preAnswers) {
 		clearInflightGuard(convId);
 		setSendEnabled(JD.state.models.length > 0);
 		window.refetchConversationsIfClosed(convId);
-		// Clear a stale in-progress "…" placeholder a mid-run failure left
-		// (no-op on success — the sync's re-render already wiped it);
-		// per-viewport.
 		if (convIdInput.value === convId) removeInProgressEllipsis();
 	}
 }
