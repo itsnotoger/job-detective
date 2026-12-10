@@ -1,5 +1,3 @@
-//! Generation public-API contract through HTTP + the DB: stop, attach (replay + survival), the one-in-flight-generation guard, and the mid-run status/error lines.
-
 use reqwest::{Client, Response, StatusCode};
 
 use crate::testkit::mock;
@@ -8,11 +6,6 @@ use crate::testkit::{
     post_json_status, seed_conversation, BranchCtx, Forest, ForestGrow, Tree, TreeSpec,
 };
 
-/// Send a chat (`POST /`) with `[MOCK_HANG]` and return the streaming response
-/// (200 confirmed). The seam sleeps the LLM call for a bounded 3s (mock.rs
-/// [MOCK_HANG]); the U is committed + relayed (unit 0) BEFORE the LLM call
-/// (chat.rs), so once the U line is read the generation is mid-flight — the
-/// stop / attach window.
 async fn send_hang_chat(client: &Client, base_url: &str, conv_id: &str) -> Response {
     let body = serde_json::json!({
         "conversation_id": conv_id,
@@ -237,11 +230,7 @@ async fn attach_replays_the_ring_and_survives_the_original_client_drop() {
     );
 }
 
-/// A second generation for the same conversation is a 409 Conflict from the
-/// registry. The public-API route to the guard is a second `branch` while the
-/// first branch is in flight: branch has no leaf check, whereas a second
-/// `chat` 400s at the leaf check first (chat.rs is_leaf + leaf-assistant
-/// checks run before the registry insert; branching.rs has no such check).
+/// A second chat would 400 at chat.rs's leaf check before reaching the registry guard; branch has no such check, so it is the public-API route to the 409.
 #[tokio::test]
 async fn second_branch_while_generation_active_is_409() {
     let client = Client::new();
@@ -429,7 +418,6 @@ async fn status_line_recurs_once_per_round_before_its_content() {
     );
 }
 
-/// The continue path owns a generation too — all paths start it through call_llm → send_started (llm/mod.rs).
 #[tokio::test]
 async fn continue_path_emits_status_before_continued_head() {
     let forest = Forest::fresh().await;
@@ -444,7 +432,6 @@ async fn continue_path_emits_status_before_continued_head() {
     let u_id = tree.sole_id("user");
     let head_id = tree.sole_head_id("tool_use");
 
-    // A module-UNIQUE answer so the cleanup below finds + deletes exactly this row (it searches by question + answer).
     const ANSWER: &str = "status-line continue probe (generations module)";
     let continue_body = serde_json::json!({
         "run_id": format!("r_{head_id}"),
