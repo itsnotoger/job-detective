@@ -1,7 +1,4 @@
 /// <reference path="./global.d.ts" />
-/**
- * Module role and typing live in types/calibration.d.ts.
- */
 
 /**
  * @param {string} value
@@ -14,9 +11,6 @@ function formatCalibrationDateTime(value) {
 	if (Number.isNaN(d.getTime())) return value;
 	return d.toLocaleString();
 }
-
-// formatCalibrationProvenance is a shared window global (utils.js), also used
-// by the background page's pill.
 
 async function fetchCalibrationQuestions() {
 	const slot = JD.state.calibrationQuestions;
@@ -58,17 +52,8 @@ async function fetchCalibrationQuestions() {
 function renderQuestionsList(listEl) {
 	const slot = JD.state.calibrationQuestions;
 	if (slot.questionsStatus !== "done") {
-		// Pending/idle pass: leave any existing content in place. A refetch
-		// over already-populated content keeps the old list visible
-		// (stale-while-revalidate), so #background-view never collapses, the
-		// browser never clamps its scrollTop, and the user sees no empty
-		// flash. The done pass below swaps in the fresh list in one write.
 		return;
 	}
-	// Build the fresh list in a detached fragment, then write it with a
-	// single replaceChildren — no clear-then-rebuild, no empty intermediate
-	// frame (the empty phase is what used to cause both the flicker and the
-	// scroll clamp).
 	const fragment = document.createDocumentFragment();
 	if (slot.questions.length === 0) {
 		const empty = document.createElement("p");
@@ -125,21 +110,14 @@ function renderQuestionsList(listEl) {
 			const dateEl = document.createElement("span");
 			dateEl.innerText = formatCalibrationDateTime(q.created_at);
 			meta.appendChild(dateEl);
-			// The pills wrapper keeps both pills grouped on the right under the
-			// meta row's space-between (the date stays on the left).
 			const pills = document.createElement("div");
 			pills.className = "calibration-qa-meta-pills";
 			if (q.origin_conversation_id !== null) {
 				const originId = q.origin_conversation_id;
-				// The pill shows the origin conversation's TITLE, resolved from the
-				// shared conversation list (JD.state.conversations — the same data
-				// source the sidebar renders from) with the sidebar's title
-				// convention. A live lookup (not baked into the row) keeps the
-				// pill in step with the app's conversation state — the row itself
-				// carries only the id (the wire fact). If the conversation can't
-				// be resolved (a rare race — the list was fetched, then the
-				// conversation was deleted before resolution), fall back to the
-				// short id; the click still surfaces the backend error as designed.
+				// Live lookup, not baked in: the row carries only the id (the
+				// wire fact). Unresolved origin (rare race: deleted after
+				// fetch) falls back to the short id; the click still surfaces
+				// the backend error.
 				const originConv = JD.state.conversations.find(
 					(c) => c.id === originId,
 				);
@@ -372,9 +350,6 @@ async function handleQuestionsDeleteAll() {
 	}
 }
 
-/**
- * The pane's own `hidden` is driven by renderBackgroundView (background.js).
- */
 function renderQuestionsView() {
 	const slot = JD.state.calibrationQuestions;
 
@@ -382,9 +357,6 @@ function renderQuestionsView() {
 		document.getElementById("questions-pending")
 	);
 	if (pendingEl) {
-		// A refetch over already-populated content keeps the old list
-		// visible — with content on screen, an empty-state "loading"
-		// indicator is noise.
 		pendingEl.hidden =
 			slot.questionsStatus !== "pending" || slot.questions.length > 0;
 	}
@@ -430,11 +402,6 @@ function renderQuestionsView() {
 			slot.questionsStatus === "pending" || slot.questions.length === 0;
 }
 
-/**
- * Also reachable mid-edit via the view-switch re-open (switchView, app.js):
- * re-showing a VISIBLE subpage runs this fresh-open path, not just the entry
- * button.
- */
 function openCalibrationQuestions() {
 	const slot = JD.state.calibrationQuestions;
 	if (
@@ -445,10 +412,6 @@ function openCalibrationQuestions() {
 	}
 	slot.visible = true;
 	slot.questionsStatus = "idle";
-	// Keep slot.questions: a re-open over an already-populated subpage keeps
-	// the old list visible during the refetch (no empty phase, no scroll
-	// clamp). A fresh open arrives with slot.questions already [] (cleared
-	// by backToBackground), which shows the pending indicator as before.
 	slot.questionsError = "";
 	slot.addError = "";
 	slot.editingId = null;
@@ -478,10 +441,6 @@ function backToBackground() {
 	slot.notice = "";
 	window.renderBackgroundView();
 }
-
-// The entry button (background-questions-btn) lives in the background page's
-// header nav row (hidden by renderBackgroundView on the subpage) but its
-// handler belongs to this flow.
 
 const questionsAddForm = /** @type {HTMLFormElement | null} */ (
 	document.getElementById("questions-add-form")
