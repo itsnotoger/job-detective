@@ -1,20 +1,16 @@
 //! The DD5 shape (`U → N_user → N_stal → A'`) end to end, through the public API.
 //!
-//! Run-membership distinction (the crux): `N_user` is the USER-RUN-MEMBER kind
-//! notice — it carries the user run's `run_id` (`'r_' || U.id`), which the
-//! branch gate verifies (branching.rs) — while `N_stal` is a run MEMBER/ANCHOR
-//! of A2's assistant run: when a staleness notice precedes the provisional,
-//! the notice node becomes the run head (`run_id = r_<notice_id>`).
+//! Crux: `N_user` carries the user run's `run_id` (`'r_' || U.id`, the scheme
+//! the branch gate verifies in branching.rs); `N_stal` becomes the run head
+//! itself (`run_id = r_<notice_id>`) when it precedes the provisional.
 //!
-//! Test-only seam: `[MOCK_FORCE_STALENESS: <uuids>]` in the message body is
-//! Mock-gated in staleness.rs (`compute_notice`) and forces the real notice
-//! pipeline on the branch/scan path only — inert on the creation path (the
-//! marker lives in the message being created, so `parse_force_staleness`
-//! scans nothing until the first branch).
+//! Test-only seam: `[MOCK_FORCE_STALENESS: <uuids>]` is Mock-gated in
+//! staleness.rs (`compute_notice`); inert on the creation path because the
+//! marker lives in the message being created and `parse_force_staleness`
+//! scans history, which lacks it until the first branch.
 //!
-//! Wire coalesce: two consecutive synthetic notices merge into ONE N on the
-//! provider wire — providers reject two adjacent synthetic notices (see
-//! `coalesce_consecutive_synthetic`, llm/messages.rs).
+//! Consecutive synthetic notices coalesce on the wire: see
+//! `coalesce_consecutive_synthetic` in llm/messages.rs.
 
 use reqwest::StatusCode;
 use serde_json::Value;
@@ -56,14 +52,6 @@ async fn test_dd5_consecutive_notices() {
 
     let app_id = forest.seed_app(AppSeed::new("Acme").job_title("Backend Engineer")).await;
 
-    // Steps 2-8 (the grow below produces exactly these):
-    //   2. root insight conversation — creation is clean (the seam is inert on the creation path), so the base is U1 → N_user → A1.
-    //   3. first branch — the seam fires on the scan path: DD5 U1 → N_user → N_stal → A2 (N_stal is a run MEMBER of A2's run).
-    //   4. re-branch on the DD5 run — N_stal2 at the next variant under N_user.
-    //   5. chat on the DD5 head — the wire shows ONE coalesced notice.
-    //   6. the staleness notice carries the real `notified:` round-trip line.
-    //   7. fork the DD5 path — N_stal' at variant 1 under N_user'.
-    //   8. the app is cleaned by `Forest::drop` at test end.
     let shape_msg = format!("shape check {}", mock::shape());
     let forest = forest
         .grow(
@@ -86,10 +74,8 @@ async fn test_dd5_consecutive_notices() {
 
     forest.assert_reply_eq("$dd5_reply", "shape: S:t U:t N:t A:t U:t");
 
-    // Step 6: the staleness notice carries the real round-trip line
-    // `notice observed:0 notified:1` — `observed:` is the max marker revision
-    // seen in history (0); `notified:` is the live DB revision at notice time,
-    // not a count (staleness.rs `decide_notices`).
+    // Round-trip line: `observed:` = max marker revision in history, `notified:`
+    // = live DB revision at notice time, not a count (staleness.rs `decide_notices`).
     let conv_id = forest.first_conv_id();
     let (status, body) = get_parsed(&forest.client, &format!("{}/conversations/{}", forest.base_url, conv_id)).await;
     asserts::status(status, StatusCode::OK);
