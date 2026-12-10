@@ -1,6 +1,3 @@
-//! Application staleness end to end, through the public HTTP API: the chat-flow round
-//! trip and the branch-flow notice. The `@@jd-app` marker formats live in `src/staleness.rs`.
-
 mod branch_flow;
 mod chat_notice_ops;
 mod fork_and_delete;
@@ -77,13 +74,6 @@ async fn put_bump_rev2(client: &Client, base_url: &str, app_id: &str) {
     asserts::field(&row, "/revision", &json!(2));
 }
 
-/// A drop guard that deletes every conversation the test created at drop,
-/// success or panic.
-///
-/// `Drop` is synchronous, so the async deletes run on a fresh `std::thread`
-/// (a runtime cannot be `block_on`-ed from the test's own) with a FRESH sqlx
-/// pool: tokio I/O resources are bound to the runtime that created them, so a
-/// pool from the test's runtime driven from the fresh one would hang.
 struct ConversationCleanup {
     conversation_ids: Vec<String>,
 }
@@ -162,15 +152,6 @@ impl Drop for ConversationCleanup {
     }
 }
 
-/// The shared branch-flow setup: create an application,
-/// run a turn-1 fetch (stamping the read marker at revision 1 on the shared
-/// path root→U2), and a quiet turn 2 (U2 + run2, a single text node). Returns
-/// the ids and the post-turn-2 bvcv map needed to drive a branch.
-///
-/// The read marker MUST sit on the shared path root→U2 (hence two turns): a
-/// fetch in the branched run's own subtree is correctly invisible to the
-/// branch's re-scan, so a single turn would never notice. The caller tracks
-/// `conv_id` for cleanup and then bumps the app / branches / forks from here.
 struct BranchBase {
     app_id: String,
     conv_id: String,
@@ -209,11 +190,6 @@ async fn setup_branch_base(client: &Client, base_url: &str) -> BranchBase {
     BranchBase { app_id, conv_id, u1_id, u2_id, head2_id, turn2_bvcv }
 }
 
-/// The branch-notice state: the base setup plus an external PUT
-/// (rev→2, making the app stale vs the turn-1 read marker) plus a branch from
-/// run2's head. The stale re-scan (root→U2 inclusive) fires the notice N under
-/// U2 (variant 2) and the mock re-fetches (v2_head under N). Returns the ids
-/// and the full branch response for detailed assertions.
 #[allow(dead_code)]
 struct NoticedBranch {
     app_id: String,
