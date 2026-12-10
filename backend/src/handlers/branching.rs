@@ -17,7 +17,6 @@ use axum::{
 use std::sync::Arc;
 use tracing::{debug, error};
 
-/// Branch re-generates the whole run as a sibling variant of the old head under its U node.
 pub async fn branch_message(
     State(state): State<Arc<AppState>>,
     Path(conversation_id): Path<String>,
@@ -220,12 +219,7 @@ pub async fn branch_message(
         None => head_id.clone(),
     };
     let run_id = format!("r_{provisional_node_id}");
-    // The anchor is the provisional node: the branch's run-start placeholder
-    // (the run head at promotion, or the notice node when a staleness notice
-    // precedes it). It rides the /generations poll (anchor_node) so the gate
-    // can re-derive the indicator by node identity after a reload.
     let (gen, rx) = state.generations.insert(&conversation_id, &provisional_node_id).map_err(AppError::Conflict)?;
-    // The stored bvcv lags client-only navigation — the source sibling comes from the validated payload (bvcv module doc).
     let source_variant: i64 = payload.branch_viewed_child_variant.get(&branch_point_id).copied().unwrap_or(0);
     let (provisional_variant, provisional_row) = match provisional::persist_branch_provisional_node(
         &state,
@@ -254,9 +248,6 @@ pub async fn branch_message(
     );
     let generate_reasoning = payload.generate_reasoning.unwrap_or(true);
     let cache_ttl = CacheTtl::parse(payload.cache_ttl.as_deref())?;
-    // Branch points come from the UNFILTERED history: the run-segment end
-    // computation (first assistant/tool_use after a U) needs every node role,
-    // including the tool nodes the no-tools shaping filters out below.
     let path_roles: Vec<(String, String)> =
         history.iter().filter_map(|h| h.id.as_ref().map(|id| (id.clone(), h.role.clone()))).collect();
     let branch_points = crate::llm::cache::compute_branch_points(&state.db, &path_roles).await?;
@@ -297,9 +288,6 @@ pub async fn branch_message(
                         return;
                     }
                 };
-                // Post-op dense bvcv = the STORED map after persist_head committed
-                // (a mid-run view flush may have re-pointed the branch point), not
-                // the run-start payload.
                 let branch_viewed_child_variant =
                     match crate::handlers::bvcv::stored_dense_bvcv(&state, &conversation_id).await {
                         Ok(m) => m,
@@ -348,9 +336,6 @@ pub async fn branch_message(
                         return;
                     }
                 };
-                // Post-op dense bvcv = the STORED map after persist_head committed
-                // (a mid-run view flush may have re-pointed the branch point), not
-                // the run-start payload.
                 let branch_viewed_child_variant =
                     match crate::handlers::bvcv::stored_dense_bvcv(&state, &conversation_id).await {
                         Ok(m) => m,
