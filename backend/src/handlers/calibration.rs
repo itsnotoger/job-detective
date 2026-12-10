@@ -185,11 +185,8 @@ pub async fn derive_background(
             messages: &messages,
             tools: &[],
             generate_reasoning,
-            // The derive flow respects the user's TTL setting: a re-derive is a
-            // full-prefix hit on the prior derive's tail write. `branch_points`
-            // stays empty on purpose — derive sends no tools and a distinct
-            // system prompt, so the conversation's cache writes don't cover its
-            // prefixes (they diverge at the system level).
+            // Re-derives share the prior derive's prompt prefix, so the user's cache_ttl applies here (the inclusion pass forces Off).
+            // branch_points stays empty: the derive system prompt diverges at position 0, so no conversation cache marker covers it.
             cache_ttl,
             branch_points: &[],
             started_relay: None,
@@ -243,10 +240,6 @@ pub async fn resolve_background_draft(
 mod tests {
     use super::*;
 
-    /// In-memory AppState with the two tables `derive_background` touches and
-    /// a minimal derive prompt (the template variables the handler resolves).
-    /// The Mock provider answers the derive call, so a full handler run is
-    /// possible without a live database.
     async fn derive_test_state() -> Arc<AppState> {
         let in_memory = || sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:");
         let db = in_memory().await.expect("failed to open in-memory sqlite pool");
@@ -286,9 +279,6 @@ mod tests {
         }
     }
 
-    /// The derive handler honors the same cache_ttl convention as chat/branch/continue:
-    /// an unknown literal is a validation error naming the offending value and
-    /// the allowed set (checked before any mutation or LLM call).
     #[tokio::test]
     async fn derive_rejects_unknown_cache_ttl_naming_allowed_set() {
         let state = derive_test_state().await;
@@ -307,8 +297,6 @@ mod tests {
             msg.contains("eternal") && msg.contains("off, short, long"),
             "the error must name the offending value and the allowed set: {msg}"
         );
-        // The 400 must have written nothing (the draft row is the only write;
-        // its absence rules out the LLM call that precedes it).
         assert_eq!(
             sqlx::query_scalar!("SELECT COUNT(*) FROM user_background")
                 .fetch_one(&state.db)
@@ -319,8 +307,6 @@ mod tests {
         );
     }
 
-    /// Absent (the documented default, short) and each valid literal pass the
-    /// parse and run the handler to completion (the draft is written).
     #[tokio::test]
     async fn derive_accepts_absent_and_valid_cache_ttl() {
         for cache_ttl in [None, Some("off"), Some("short"), Some("long")] {
