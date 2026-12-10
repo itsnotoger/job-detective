@@ -46,10 +46,7 @@ async fn test_dsl_navigation() {
                     assy: "$svelte_light_reply",
                     tools: Vec::new(),
                 })
-                // ← LAST EDIT
                 .branch(BranchOp { target: "$svelte_light_reply", assy: "$svelte_no_runtime", tools: vec![] })
-                // Trailing navigations never persist: the testkit never sets nav
-                // state via PUT /view — nav state comes only from the public nav ops (P1).
                 .switch_sibling("$svelte_no_runtime", 1)
                 .switch_sibling("$svelte", 2),
         )
@@ -61,13 +58,11 @@ async fn test_dsl_navigation() {
     tree.assert_variant("$rails_conventions", 2);
     tree.assert_variant("$svelte_no_runtime", 2);
 
-    // ── Assert selected_path_variants ──────────────────────────────────────
-
     // P1: persisted bvcv = last EDIT, not last navigation. The trailing
     // navigations are ephemeral testkit state, never persisted, so this fresh
     // GET walks the last-EDIT path. Encoding: U nodes contribute v0; run heads
     // (assistant) contribute their variant — [0,4,0,2] = root_user (v0),
-    // svelte (bvcv=4), svelte_light (v0), svelte_no_runtime (v2).
+    // svelte (v4), svelte_light (v0), svelte_no_runtime (v2).
     tree.assert_selected_path(&[0, 4, 0, 2]);
 
     tree.assert_parent("$rails_perf", "$rails_why");
@@ -107,7 +102,6 @@ async fn test_switch_sibling_undeclared_variant() {
         .await;
 }
 
-/// Chat from django (off the active path after off_path_base) panics.
 #[tokio::test]
 #[should_panic(expected = "is not reachable from the active path")]
 async fn test_chat_off_path_panics() {
@@ -127,7 +121,6 @@ async fn test_chat_off_path_panics() {
         .await;
 }
 
-/// Branch from django (off the active path after off_path_base) panics.
 #[tokio::test]
 #[should_panic(expected = "is not reachable from the active path")]
 async fn test_branch_off_path_panics() {
