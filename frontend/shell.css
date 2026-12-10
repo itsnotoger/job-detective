@@ -1,14 +1,7 @@
-/* App shell: top bar / sidebar / main pane / view container. */
-
 #top-bar {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	/* two-tier space budget: in-row pressure is absorbed by the
-	   connectivity chip first (the sole elastic element); below the
-	   non-elastic floor, whole blocks wrap to a second row rather than
-	   the shell outgrowing the viewport (the 0090 mobile invariant,
-	   restored by 0155). */
 	flex-wrap: wrap;
 	gap: var(--jd-sp-lg);
 	padding: var(--jd-sp-md) var(--jd-sp-lg);
@@ -21,7 +14,6 @@
 	display: flex;
 	align-items: center;
 	gap: var(--jd-sp-md);
-	/* title + hamburger never yield: the staged shrink is the chip alone. */
 	flex-shrink: 0;
 }
 
@@ -49,25 +41,17 @@
 .top-bar-right {
 	display: flex;
 	align-items: center;
-	/* the settings wrap item-by-item when the row is tight; in-row
-	   pressure still goes to the chip inside first. */
 	flex-wrap: wrap;
-	/* flex item of #top-bar: must be able to yield, or its children could
-	   never shrink. */
 	min-width: 0;
 	gap: var(--jd-sp-lg);
 }
 
-/* Shared top-bar selection area (model / tool / cache): the cache select is
-   styled exactly like the model select via this single class. */
 .selection-area {
 	display: flex;
 	align-items: center;
 	gap: var(--jd-sp-sm);
 	color: var(--jd-gray-200);
 	font-size: var(--jd-fs-md);
-	/* settings blocks refuse to shrink — what makes the shrink staged, not
-	   simultaneous. */
 	flex-shrink: 0;
 }
 
@@ -80,8 +64,6 @@
 	max-width: 220px;
 }
 
-/* `display: flex` above overrides the UA `[hidden]` rule, so hiding a
-   selection area (the cache area is developer-mode gated) needs this. */
 .selection-area[hidden] {
 	display: none;
 }
@@ -109,9 +91,7 @@
 	gap: var(--jd-sp-xs);
 	white-space: nowrap;
 	cursor: pointer;
-	/* static clickable labels: no text highlight on a quick click. */
 	user-select: none;
-	/* like .selection-area: the settings blocks never yield. */
 	flex-shrink: 0;
 }
 
@@ -129,24 +109,14 @@
 
 #connectivity-status {
 	display: inline-flex;
-	/* center (not flex-start): the status text may linebreak when space gets
-	   tight, and the dot sits vertically centered against the whole chip,
-	   not pinned to line 1. */
 	align-items: center;
 	gap: var(--jd-sp-sm);
 	font-size: var(--jd-fs-md);
 	color: var(--jd-gray-200);
-	/* the SOLE elastic element in the top bar: grows to its natural
-	   one-line width when space allows, absorbs 100% of the pressure by
-	   shrinking when the bar is tight. */
 	flex: 0 1 auto;
 	min-width: 0;
 }
 
-/* As the chip narrows, the text wraps at word boundaries (the spaces in
-   the string ARE the soft linebreaks), force-breaking unbreakable tokens
-   last. No max-width: growth is unbounded by the stylesheet — the parent
-   owns the chip's width. */
 #connectivity-text {
 	overflow-wrap: break-word;
 }
@@ -154,11 +124,9 @@
 #connectivity-status .dot {
 	width: 9px;
 	height: 9px;
-	/* Vertically centered by the chip's flex align-items — no offset. */
 	border-radius: 50%;
 	background: var(--jd-gray-400);
 	display: inline-block;
-	/* the dot never squashes as the chip yields. */
 	flex-shrink: 0;
 }
 
@@ -196,9 +164,6 @@
 }
 
 #sidebar h3 {
-	/* The flex gap gives 8px above AND below; the extra margin goes ABOVE
-	   (16px above, 8px below) - the header labels the list, so it stays close
-	   to it and separates from the button group above. */
 	margin: var(--jd-sp-sm) 0 0;
 	font-size: var(--jd-fs-xl);
 }
@@ -233,7 +198,6 @@
 	height: 0.7rem;
 }
 
-/* Precedence: spinner (generating) > error (U11 recorded, --jd-red) > dot (server `unseen`) > empty; render logic in sidebar.js. */
 #sidebar-list li .conv-status-dot::before,
 #sidebar-list li .conv-status-spinner::before,
 #sidebar-list li .conv-status-error::before {
@@ -247,7 +211,6 @@
 	background: var(--jd-blue);
 }
 
-/* U11 recorded-error indicator: same filled-circle convention as the dot, in the app's red. */
 #sidebar-list li .conv-status-error::before {
 	background: var(--jd-red);
 }
@@ -269,8 +232,6 @@
 	min-width: 0;
 }
 
-/* Action bar: Stop (generating rows, hover-reveal) + the ⋮ menu button
-   (always visible), right-aligned. The width grows to fit Stop + ⋮ (D6). */
 #sidebar-list li .conv-actions {
 	flex-shrink: 0;
 	display: flex;
@@ -280,7 +241,7 @@
 	min-width: 3rem;
 }
 
-/* Shown for ANY generating conv, incl. the open one — an explicit user override of the "no duplicate affordance" rule. */
+/* Shown for every generating row incl. the open one; deliberately duplicates the open conversation's Send→Stop button. */
 #sidebar-list li .conv-stop {
 	padding: var(--jd-sp-xs) var(--jd-sp-sm);
 	font-size: var(--jd-fs-2xs);
@@ -305,8 +266,6 @@
 	color: white;
 }
 
-/* The per-row ⋮ (D1): ALWAYS VISIBLE — subtle gray glyph, emphasized on row
-   hover / its own hover. Sits at the very right of the action bar. */
 #sidebar-list li .conv-menu-btn {
 	padding: var(--jd-sp-xs);
 	font-size: var(--jd-fs-lg);
@@ -328,7 +287,6 @@
 	background: var(--jd-gray-100);
 }
 
-/* The inline rename input (D4): takes the title span's slot. */
 #sidebar-list li .conv-title-input {
 	flex: 1;
 	min-width: 0;
@@ -340,8 +298,6 @@
 	border-radius: 4px;
 }
 
-/* A rename / delete failure: the raw details under the row (the li's
-   nowrap/ellipsis would clip a diagnostic line, so it wraps). */
 #sidebar-list li .conv-rename-error,
 #sidebar-list li .conv-delete-error {
 	display: block;
@@ -352,9 +308,6 @@
 	white-space: normal;
 }
 
-/* The JD menu (plan-0054 D2): the app's first dropdown menu. Fixed-position
-   and appended to <body> by openJdMenu (sidebar.js) — a row-level dropdown
-   would be clipped by the li's overflow. */
 .jd-menu {
 	position: fixed;
 	z-index: 100;
@@ -386,7 +339,6 @@
 	background: var(--jd-gray-100);
 }
 
-/* The danger entry (Inc 2's Delete): the app's red convention (--jd-red). */
 .jd-menu-item.danger {
 	color: var(--jd-red, #dc2626);
 }
