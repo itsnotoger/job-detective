@@ -6,10 +6,8 @@ use crate::tools::ToolSpec;
 
 use super::{role_str, LlmAssistantTurn, Message, MessageRole, MAX_TOKENS};
 
-/// The per-breakpoint `prompt_cache_breakpoint` object for a TTL setting.
-/// Always explicit values: `short` = `{mode: "explicit", ttl: "30m"}`; `long` =
-/// `ttl: "12h"`. (The top-level `prompt_cache_options.ttl` is 30m-only and is
-/// deliberately omitted.)
+/// Per-breakpoint cache object; the top-level `prompt_cache_options.ttl` is
+/// 30m-only and deliberately omitted.
 fn openai_breakpoint(ttl: crate::llm::cache::CacheTtl) -> serde_json::Value {
     use crate::llm::cache::{CacheTtl, OPENAI_CACHE_MODE, OPENAI_TTL_LONG, OPENAI_TTL_SHORT};
     match ttl {
@@ -19,14 +17,11 @@ fn openai_breakpoint(ttl: crate::llm::cache::CacheTtl) -> serde_json::Value {
     }
 }
 
-/// Build the OpenAI chat-completions request body. A top-level
-/// `prompt_cache_options: {mode: "explicit"}` is ALWAYS present — it actively
-/// suppresses the provider's implicit cache (with zero breakpoints, off means
-/// "no caching at all", not "let the provider decide"). For `short`/`long`
-/// the 4-slot marker plan is additionally applied: `prompt_cache_breakpoint`
-/// on the system message (slot 1 — covers tools + system, since tools render
-/// before system on this wire) and on the tail / branch-point messages (slots
-/// 2–4), each rendered in content-parts form.
+/// Build the OpenAI chat-completions request body. The always-present top-level
+/// `prompt_cache_options: {mode: "explicit"}` actively suppresses the provider's
+/// implicit cache (off = no caching at all). For `short`/`long`, a ≤4-slot marker
+/// plan adds content-parts `prompt_cache_breakpoint`s: slot 1 = system message
+/// (tools render before system on this wire), slots 2–4 = tail + branch points.
 pub(crate) fn openai_body(
     model: &str,
     messages: &[Message],
@@ -35,10 +30,6 @@ pub(crate) fn openai_body(
     cache_ttl: crate::llm::cache::CacheTtl,
     branch_points: &[crate::llm::cache::BranchPoint],
 ) -> Result<serde_json::Value, AppError> {
-    // Build the wire messages, tracking each canonical Message's api_message
-    // range so marker block indices (slots 2–4) map onto the flattened wire
-    // (a ToolResult block becomes its own `tool` api_message after the
-    // message's primary, if any).
     #[derive(Clone, Copy)]
     struct ApiRange {
         base: usize,
@@ -49,8 +40,6 @@ pub(crate) fn openai_body(
     for m in messages {
         let base = api_messages.len();
         let produced = openai_messages_for(m.role, &m.content)?;
-        // The primary (if produced) is the first, and is the only non-`tool`
-        // message in the batch.
         let has_primary = !produced.is_empty() && produced[0].get("role").and_then(|r| r.as_str()) != Some("tool");
         ranges.push(ApiRange { base, has_primary });
         api_messages.extend(produced);
@@ -65,9 +54,6 @@ pub(crate) fn openai_body(
         };
         let positions = crate::llm::cache::message_marker_positions(messages, branch_points, &eligible, &markable);
 
-        // Collect (api_message_index, is_tool) targets: slot 1 (system) first,
-        // then the slot 2–4 positions; dedup by api_message_index so a
-        // coincident slot keeps a single breakpoint (≤ 4 total with slot 1).
         let mut targets: Vec<(usize, bool)> = Vec::new();
         if let Some(sys_idx) = messages.iter().position(|m| matches!(m.role, MessageRole::System)) {
             if messages[sys_idx].content.iter().any(|b| matches!(b, ContentBlock::Text { text } if !text.is_empty())) {
@@ -103,10 +89,7 @@ pub(crate) fn openai_body(
         }
     }
 
-    // Reasoning knob is binary — no effort levels. On: `null` (the
-    // provider applies its own model-tailored default; no explicit level
-    // like "medium" is sent). Off: `"none"`. The field is always present,
-    // never omitted.
+    // null = provider's model-tailored default; "none" = off; field always present.
     let reasoning_effort = if generate_reasoning { serde_json::Value::Null } else { json!("none") };
     let mut body = json!({
         "model": model,
@@ -116,8 +99,6 @@ pub(crate) fn openai_body(
         // model-tailored default — a hardcoded constant would be silent magic.
         "reasoning_effort": reasoning_effort
     });
-    // Always present — explicit mode with zero breakpoints is how `off`
-    // actively suppresses the provider's implicit cache.
     body["prompt_cache_options"] = json!({ "mode": crate::llm::cache::OPENAI_CACHE_MODE });
     if !tools.is_empty() {
         body["tools"] = json!(tools
@@ -161,11 +142,6 @@ pub(crate) fn openai_messages_for(
                     "function": { "name": name, "arguments": arguments }
                 }));
             }
-            // The OpenAI `tool` wire message has no error flag (shape is
-            // exactly `{role, tool_call_id, content}`): `is_error` — the
-            // canonical model's failure marker — is deliberately dropped here,
-            // unlike the Anthropic arm which emits it always-explicit. The `..`
-            // makes the drop explicit rather than a silent omission.
             ContentBlock::ToolResult { tool_use_id, content, .. } => {
                 tool_results.push(json!({
                     "role": "tool",
@@ -309,8 +285,6 @@ mod tests {
         assert_eq!(msgs[0]["content"], "lock open");
     }
 
-    // ---- prompt-cache marker wire tests (0139) ----
-
     use crate::llm::cache::{BranchPoint, CacheTtl};
 
     fn tmsg(role: MessageRole, id: Option<&str>, blocks: Vec<ContentBlock>) -> Message {
@@ -330,7 +304,6 @@ mod tests {
             })
             .collect()
     }
-    /// Count `prompt_cache_breakpoint` objects across the wire messages' content parts.
     fn count_openai_markers(body: &serde_json::Value) -> usize {
         let mut n = 0;
         if let Some(msgs) = body.get("messages").and_then(|m| m.as_array()) {
@@ -345,11 +318,6 @@ mod tests {
 
     #[test]
     fn openai_marker_off_zero_breakpoints_explicit_mode() {
-        // The round-2 off invariant: off = ZERO breakpoints (plain-string
-        // content, even with a branch point) but `prompt_cache_options:
-        // {mode: "explicit"}` ALWAYS present — it actively suppresses the
-        // provider's implicit cache. (Anthropic's off stays byte-identical to
-        // the pre-marker wire; see the anthropic test.)
         let msgs = vec![
             tmsg(MessageRole::System, None, vec![txt("SYS")]),
             tmsg(MessageRole::User, Some("u1"), vec![txt("first")]),
@@ -527,9 +495,6 @@ mod tests {
 
     #[test]
     fn openai_marker_synthetic_run_end_is_eligible() {
-        // Unlike Anthropic (where a synthetic's wire role is `system` — not
-        // markable), the OpenAI wire renders a synthetic as `user` — eligible,
-        // so the marker stays on the run's last message with no walk-back.
         let msgs = vec![
             tmsg(MessageRole::System, None, vec![txt("SYS")]),
             tmsg(MessageRole::User, Some("u1"), vec![txt("first")]),
