@@ -47,10 +47,6 @@ pub(super) async fn insert_node(
     .execute(&mut *tx)
     .await
     .map_err(AppError::DatabaseError)?;
-    // Insert the node's content blocks in the same tx. For an R node `parent`
-    // is the C row, whose blocks are already committed — so the tool_result
-    // pairing FK resolves against it; for C/A/N there are no tool_result
-    // blocks, so the FK lookup is a no-op.
     crate::content::insert_content_blocks(tx, &node.id, &node.blocks, parent).await?;
     Ok(())
 }
@@ -112,13 +108,6 @@ pub(super) async fn persist_head(
                 (provisional_node_id.clone(), 1, false)
             };
 
-            // The stored bvcv is authoritative and is NOT rewritten here. The
-            // branch point was already re-pointed to the new variant at run start
-            // (the provisional persist) — the "view follows the run" state — and a
-            // mid-run client view flush (PUT /view) may have re-pointed it to a
-            // different sibling since; a wholesale write would clobber that
-            // navigation (the run-end snap). Same "left alone" principle as the
-            // rollback path (provisional.rs).
             (notice_id, head_parent, head_variant, Some(*provisional_variant), promote_head_in_place)
         }
     };
@@ -136,9 +125,6 @@ pub(super) async fn persist_head(
         .execute(&mut *tx)
         .await
         .map_err(AppError::DatabaseError)?;
-        // Replace the provisional node's (empty) blocks with the assistant
-        // node's blocks. The promoted node is an assistant node, so there are
-        // no tool_result blocks and the FK parent is None.
         sqlx::query!("DELETE FROM content_blocks WHERE message_id = ?", head.id)
             .execute(&mut *tx)
             .await
@@ -252,17 +238,17 @@ pub(super) async fn inject_truncation_notice(
         vec![ContentBlock::Text { text: crate::content::system_notice(crate::content::TRUNCATION_NOTICE_BODY) }];
     let n_node = ChainNode { id: n_id.clone(), role: "synthetic".into(), blocks: notice_blocks, stop_reason: None };
     let n_row = persist_internal(state, relay, &n_node, run_id, Some(truncated_a_id), conversation_id).await?;
-    // The truncation notice is a synthetic node INSIDE the current assistant
-    // run: it adds no variant children to any user run, so the rebuilt branch
-    // points equal the caller's (chat/branch runs keep their request-time
-    // snapshot; continue has no snapshot and adopts these).
+    // The notice is a synthetic node inside the run — it adds no counted
+    // variant children. chat/branch runs keep their request-time snapshot (the
+    // run's own head can still change the rebuilt set); continue has no
+    // snapshot and adopts these.
     let (new_in, branch_points) = build_llm_input(state, &n_id, resolved_specs).await?;
     Ok((n_row, n_id, new_in, branch_points))
 }
 
-/// The source rows were committed by earlier units, so they are gathered on the
-/// pool BEFORE the unit-2 write transaction opens — keeping the write unit
-/// minimal and the reads on committed pre-round state.
+/// Source rows are gathered on the pool before the R-persist transaction
+/// opens, so that transaction contains only writes and the reads see committed
+/// pre-round state.
 pub(super) async fn fetch_r_source(
     state: &Arc<AppState>,
     c_id: &str,
@@ -332,8 +318,6 @@ pub(super) async fn persist_r_in_tx(
 ) -> AppResult<String> {
     match existing_r_id {
         Some(r_id) => {
-            // Replace the R node's blocks. The parent is the source C row
-            // (committed), so tool_result pairing FKs resolve against it.
             sqlx::query!("DELETE FROM content_blocks WHERE message_id = ?", r_id)
                 .execute(&mut *tx)
                 .await
