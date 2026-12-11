@@ -58,7 +58,9 @@
       "Bash(*validation.lock)",
       "PowerShell(*validation.lock)",
       "Read(*gate.sh)",
-      "Read(*codehash.sh)"
+      "Read(*codehash.sh)",
+      "PowerShell(.claude/agents/CommentQuizzer/file-metrics.sh *)",
+      "PowerShell(.claude/agents/CommentQuizzer/strip-comments.sh *)"
     ]
   },
   "hooks": {
