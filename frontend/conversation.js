@@ -24,6 +24,10 @@ async function showConversation(conversationId, modelId) {
 	if (s.isFetchingConversation.value) return;
 	s.isFetchingConversation.value = true;
 
+	// Navigating to an existing conversation must never leave the onboarding
+	// scene stuck on screen.
+	window.retireOnboardingLanding();
+
 	const outgoingConvIdEl = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
 	);
@@ -305,10 +309,16 @@ function adoptConversationIntoViewport(
 }
 
 /**
+ * Send a user message through the real chat path.
  * @param {string} text
+ * @param {(() => void) | undefined} onDispatch called synchronously once the
+ * send is committed (guards passed, POST about to go out), before any
+ * provider response exists. Used by the onboarding flow to retire the
+ * landing the moment send fires, so the user watches the provisional
+ * ellipsis in the regular chat view.
  * @returns {Promise<boolean>}
  */
-async function sendMessage(text) {
+async function sendMessage(text, onDispatch) {
 	if (!text || typeof text !== "string") {
 		showTransientError("Cannot send: message text is empty or invalid.");
 		return false;
@@ -342,6 +352,7 @@ async function sendMessage(text) {
 	clearRunFailure(conversationId);
 
 	beginAuthoritativeOp(conversationId, true);
+	onDispatch?.();
 
 	try {
 		const url = window.api("/");

@@ -158,6 +158,12 @@
 	padding: var(--jd-sp-lg);
 	border-right: 1px solid var(--jd-gray-200);
 	overflow-y: auto;
+	/* overflow-x computes to auto whenever overflow-y is a scroll value, which
+	   lets the parked onboarding badge (translated off to the right) extend the
+	   scrollable area and produce a horizontal scrollbar. clip keeps the sidebar
+	   out of the horizontal scroll axis entirely; it is not a scroll container in
+	   any state, so the parked badge can never add scrollable width here. */
+	overflow-x: clip;
 	display: flex;
 	flex-direction: column;
 	gap: var(--jd-sp-sm);

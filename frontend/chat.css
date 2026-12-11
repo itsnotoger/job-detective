@@ -16,6 +16,7 @@
 	justify-content: space-between;
 	gap: var(--jd-sp-md);
 }
+
 .validate-btn {
 	font-size: var(--jd-fs-xs);
 	padding: var(--jd-sp-xs) var(--jd-sp-md);

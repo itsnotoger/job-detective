@@ -17,6 +17,7 @@
     <link rel="stylesheet" href="page-applications.css">
     <link rel="stylesheet" href="page-calibration.css">
     <link rel="stylesheet" href="page-background.css">
+    <link rel="stylesheet" href="onboarding.css">
 </head>
 <body>
     <header id="top-bar">
@@ -61,7 +62,10 @@
     <div id="app-layout">
         <nav id="sidebar">
             <button type="button" id="apps-btn" class="btn-lg">Applications</button>
-            <button type="button" id="new-conv-btn" class="btn-lg">New Chat</button>
+            <div id="new-conv-slot">
+                <button type="button" id="new-conv-btn" class="btn-lg">New Chat</button>
+                <button type="button" id="onboarding-badge-btn" class="ob-favicon-badge" title="Reopen the first-run scene"></button>
+            </div>
             <button type="button" id="background-btn" title="Edit your user background" class="btn-lg">Background</button>
             <button type="button" id="insights-btn" class="btn-lg">Insights</button>
             <h3>Conversations</h3>
@@ -338,6 +342,7 @@
     <script defer src="./applications_joblink.js"></script>
     <script defer src="./applications.js"></script>
     <script defer src="./calibration.js"></script>
+    <script defer src="./onboarding.js"></script>
     <script defer src="./app.js"></script>
 </body>
 </html>

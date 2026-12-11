@@ -28,3 +28,4 @@
 /// <reference path="./types/branching.d.ts" />
 /// <reference path="./types/utils.d.ts" />
 /// <reference path="./types/table.d.ts" />
+/// <reference path="./types/onboarding.d.ts" />

@@ -395,11 +395,35 @@ async function handleSendMessage() {
 	}
 
 	try {
-		await sendMessage(text);
+		/* The landing retires the moment the send dispatches, not when the
+		   reply lands: the user watches the provisional ellipsis in the
+		   regular chat view. */
+		const ok = await sendMessage(text, () => window.retireOnboardingLanding());
+		return ok;
 	} finally {
 		setSendEnabled(models.length > 0);
 	}
 }
+
+/**
+ * Plan 0152: send path for the onboarding landing's SEND buttons and the
+ * job-posting sheet. Mirrors handleSendMessage's models guard; the landing
+ * retires as soon as the send dispatches.
+ * @param {string} text message text to send
+ * @returns {Promise<boolean>} true only when the send fully succeeded
+ */
+async function sendOnboardingMessage(text) {
+	if (models.length === 0) {
+		showTransientError("No models available — check your provider config.");
+		return false;
+	}
+	try {
+		return await sendMessage(text, () => window.retireOnboardingLanding());
+	} finally {
+		setSendEnabled(models.length > 0);
+	}
+}
+window.sendOnboardingMessage = sendOnboardingMessage;
 
 /**
  * Enter must route here too, or a server-owned in-flight generation would be
@@ -469,10 +493,22 @@ async function init() {
 		window.flushViewOnPagehide();
 	});
 
-	switchView("applications");
+	if (JD.state.conversations.length === 0) {
+		// Plan 0152 first-run gate: no conversations yet, so the onboarding
+		// landing takes over the new-chat surface. Any conversation retires it.
+		switchView("conversation");
+		window.mountOnboardingLanding();
+	} else {
+		switchView("applications");
+	}
 }
 
 function resetConversationState() {
+	// Every fresh new chat (New Chat button, job-link chat, post-delete reset)
+	// starts scene-free; the badge is the only path that re-mounts it, and only
+	// by explicitly calling mountOnboardingLanding after this reset.
+	window.retireOnboardingLanding();
+
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
 		document.getElementById("current-conversation-id")
 	);
