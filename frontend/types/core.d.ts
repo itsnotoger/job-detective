@@ -22,6 +22,15 @@ interface JDConfig {
 	requestTimeout: number;
 }
 
+/**
+ * Result of the one-time health ping of GET / (plan 0159). On failure the
+ * raw detail (method + URL + provider error) travels with it: the project
+ * policy is no obfuscation, and the connection gate shows it verbatim.
+ */
+type JDConnectivityResult =
+	| { ok: true; provider: string }
+	| { ok: false; detail: string };
+
 type JDViewStatus = "idle" | "pending" | "done" | "error";
 
 type JDCacheTtl = "off" | "short" | "long";

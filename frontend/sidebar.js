@@ -722,11 +722,18 @@ function refetchConversationsIfClosed(endedConvId) {
 	window.fetchConversations();
 }
 
+/**
+ * Fetch the conversation list. Resolves true only when the fetch SUCCEEDED
+ * and the payload was a valid array; every failure path resolves false (the
+ * error is still surfaced in the sidebar list). The first-run gate in app.js
+ * consumes this boolean so a failed fetch cannot masquerade as an empty list.
+ * @returns {Promise<boolean>}
+ */
 async function fetchConversations() {
 	const listEl = /** @type {HTMLDivElement | null} */ (
 		document.getElementById("sidebar-list")
 	);
-	if (!listEl) return;
+	if (!listEl) return false;
 	try {
 		const response = await jdFetch(api("/conversations"));
 		if (!response.ok) {
@@ -738,7 +745,7 @@ async function fetchConversations() {
 				errMsg,
 				false,
 			);
-			return;
+			return false;
 		}
 		let data;
 		try {
@@ -752,7 +759,7 @@ async function fetchConversations() {
 				err,
 				false,
 			);
-			return;
+			return false;
 		}
 		if (!Array.isArray(data)) {
 			const bad = JSON.stringify(data).slice(0, 300);
@@ -763,7 +770,7 @@ async function fetchConversations() {
 				bad,
 				false,
 			);
-			return;
+			return false;
 		}
 		recordRequestSuccess("GET /conversations");
 		renameError = null;
@@ -777,10 +784,12 @@ async function fetchConversations() {
 		}
 		JD.state.conversations = data;
 		renderConversationList();
+		return true;
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		listEl.innerHTML = `<li class="empty" style="color:var(--jd-red)">Conversations: ${escapeHtml(msg)}</li>`;
 		recordRequestFailure("GET /conversations", "network error", err, true);
+		return false;
 	}
 }
 

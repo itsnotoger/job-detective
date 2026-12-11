@@ -18,6 +18,11 @@ declare function setConnectivity(
 ): void;
 declare function setSendEnabled(enabled: boolean): void;
 /**
+ * One-time health ping of GET / (plan 0159). Never throws: every failure
+ * mode resolves { ok: false, detail } with the raw error text.
+ */
+declare function checkConnectivity(): Promise<JDConnectivityResult>;
+/**
  * The single write channel for the composer field: set the value. The
  * field's box resizes itself natively (chat.css field-sizing: content
  * with pinned line metrics), so a programmatic edit grows and shrinks the
@@ -40,6 +45,13 @@ declare interface Window {
 	BACKEND_URL: string;
 	REQUEST_TIMEOUT_SECS: number;
 	__JD_CONFIG__: JDConfig | undefined;
+	/**
+	 * Plan 0159 State A flag: true when .jd-config.js is missing or
+	 * incomplete, i.e. setup never ran. Set by config.js at script-eval
+	 * time; app.js mounts the static connection gate on it.
+	 */
+	__JD_SETUP_MISSING__: boolean;
+	checkConnectivity(): Promise<JDConnectivityResult>;
 	createNewConversation(): void;
 	resetConversationState(): void;
 	setConnectivity(status: "checking" | "ok" | "err", detail: string): void;
