@@ -26,7 +26,10 @@ interface JDConversationDetail {
 declare function syncConversation(
 	conversationId: string,
 ): Promise<JDConversationDetail | false>;
-declare function sendMessage(text: string): Promise<boolean>;
+declare function sendMessage(
+	text: string,
+	onDispatch?: () => void,
+): Promise<boolean>;
 declare function deleteMessage(messageId: string): Promise<void>;
 /** The neutral box's delete — see the `appendNeutralBox` doc (types/render_cards.d.ts). */
 declare function deleteNode(nodeId: string): Promise<void>;
@@ -60,7 +63,7 @@ declare interface Window {
 	syncConversation(
 		conversationId: string,
 	): Promise<JDConversationDetail | false>;
-	sendMessage(text: string): Promise<boolean>;
+	sendMessage(text: string, onDispatch?: () => void): Promise<boolean>;
 	deleteMessage(messageId: string): Promise<void>;
 	deleteNode(nodeId: string): Promise<void>;
 	editMessage(messageId: string): Promise<void>;
