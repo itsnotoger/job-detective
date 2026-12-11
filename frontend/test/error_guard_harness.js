@@ -218,6 +218,22 @@ export async function setup() {
 					}),
 				);
 			}
+			if (id.endsWith("/stop") && method === "POST") {
+				// The backend's stop endpoint (POST /conversations/:id/stop)
+				// returns 200 {"status":"stopped"} when a generation is active.
+				return Promise.resolve(
+					new Response(
+						JSON.stringify({
+							status: "stopped",
+							conversation_id: id.slice(0, -"/stop".length),
+						}),
+						{
+							status: 200,
+							headers: { "Content-Type": "application/json" },
+						},
+					),
+				);
+			}
 			if (id.endsWith("/stream") && method === "GET") {
 				const lines = st.nextStreamLines;
 				st.nextStreamLines = null;
