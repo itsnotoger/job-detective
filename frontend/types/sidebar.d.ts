@@ -23,7 +23,13 @@ interface JDMenuItem {
 declare function openJdMenu(anchor: HTMLElement, items: JDMenuItem[]): void;
 declare function closeJdMenu(): void;
 declare function toggleSidebar(): void;
-declare function fetchConversations(): Promise<void>;
+/**
+ * Resolves true only when the fetch SUCCEEDED and the payload was a valid
+ * array; every failure path resolves false (the error is still surfaced in
+ * the sidebar list). The first-run gate in app.js consumes this so a failed
+ * fetch cannot masquerade as an empty list.
+ */
+declare function fetchConversations(): Promise<boolean>;
 declare function renderConversationList(): void;
 /** unseen reflects any-message granularity across all branches; viewing one branch does not clear the conversation dot while sibling branches remain unseen. */
 declare function patchConversationListEntry(
@@ -41,7 +47,7 @@ declare interface Window {
 	openJdMenu(anchor: HTMLElement, items: JDMenuItem[]): void;
 	closeJdMenu(): void;
 	toggleSidebar(): void;
-	fetchConversations(): Promise<void>;
+	fetchConversations(): Promise<boolean>;
 	renderConversationList(): void;
 	patchConversationListEntry(
 		convId: string,

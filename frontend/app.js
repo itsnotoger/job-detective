@@ -88,6 +88,13 @@ function setConnectivity(status, detail) {
 }
 window.setConnectivity = setConnectivity;
 
+/**
+ * One-time health ping of GET /. Never throws: every failure mode resolves
+ * { ok: false, detail } carrying the raw error text (project policy: no
+ * obfuscation). The detail is what the connection gate (gate.js) shows
+ * verbatim; the chip wording is unchanged.
+ * @returns {Promise<JDConnectivityResult>}
+ */
 async function checkConnectivity() {
 	setConnectivity("checking", "Checking…");
 	try {
@@ -98,23 +105,30 @@ async function checkConnectivity() {
 				"err",
 				`backend unreachable (HTTP ${response.status}: ${errMsg})`,
 			);
-			return false;
+			return {
+				ok: false,
+				detail: `GET ${api("/")} — HTTP ${response.status}: ${errMsg}`,
+			};
 		}
 		const data = /** @type {{ status: string, provider: string }} */ (
 			await response.json()
 		);
 		if (data.status !== "ok") {
 			setConnectivity("err", `backend unhealthy: ${JSON.stringify(data)}`);
-			return false;
+			return {
+				ok: false,
+				detail: `GET ${api("/")} — backend unhealthy: ${JSON.stringify(data)}`,
+			};
 		}
 		setConnectivity("ok", `Connected (${data.provider})`);
-		return true;
+		return { ok: true, provider: data.provider };
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		setConnectivity("err", `backend unreachable (${msg})`);
-		return false;
+		return { ok: false, detail: `GET ${api("/")} — ${msg}` };
 	}
 }
+window.checkConnectivity = checkConnectivity;
 
 async function fetchModels() {
 	try {
@@ -463,7 +477,22 @@ function setMessageInputValue(value) {
 window.setMessageInputValue = setMessageInputValue;
 
 async function init() {
-	await checkConnectivity();
+	// Plan 0159 State A: setup never ran (.jd-config.js absent/incomplete).
+	// Static gate; init stops here - zero network calls (the port is unknown
+	// until the config exists), recovery is the gate's Reload button.
+	if (window.__JD_SETUP_MISSING__) {
+		window.mountConnectionGate("setup-missing");
+		return;
+	}
+	// Plan 0159 State B: the one-time health ping failed, so the backend is
+	// confirmed unreachable. The gate mounts on confirmed failure only (never
+	// as an initial-check flash), polls every 2s, and lifts itself; init
+	// resumes below the await. The healthy path is unchanged: no gate, no new
+	// timers, no added latency.
+	const health = await checkConnectivity();
+	if (!health.ok) {
+		await window.mountConnectionGate("backend-down", health.detail);
+	}
 	await fetchModels();
 	await fetchTools();
 	updateReasoningToggle();
@@ -472,7 +501,7 @@ async function init() {
 	syncValidateButton();
 	syncDataExplorerButton();
 	syncCacheTtlArea();
-	await fetchConversations();
+	const conversationsOk = await fetchConversations();
 
 	window.discoverActiveGenerations();
 
@@ -493,9 +522,11 @@ async function init() {
 		window.flushViewOnPagehide();
 	});
 
-	if (JD.state.conversations.length === 0) {
-		// Plan 0152 first-run gate: no conversations yet, so the onboarding
-		// landing takes over the new-chat surface. Any conversation retires it.
+	if (conversationsOk && JD.state.conversations.length === 0) {
+		// Plan 0152 first-run gate: the conversations fetch SUCCEEDED and the
+		// list is genuinely empty, so the onboarding landing takes over the
+		// new-chat surface. Any conversation retires it. A failed fetch must
+		// NOT look like a first run (false redirect), hence the boolean.
 		switchView("conversation");
 		window.mountOnboardingLanding();
 	} else {

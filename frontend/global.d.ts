@@ -29,3 +29,4 @@
 /// <reference path="./types/utils.d.ts" />
 /// <reference path="./types/table.d.ts" />
 /// <reference path="./types/onboarding.d.ts" />
+/// <reference path="./types/gate.d.ts" />

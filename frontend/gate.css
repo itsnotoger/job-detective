@@ -1,0 +1,105 @@
+/* gate.css — Plan 0159: the full-page connection gate.
+   Single fixed overlay above the shell (same z-index as the onboarding
+   sheet). The card is the only chrome: centered, one border, nothing
+   decorative. Red is reserved for the failed state, matching the app's
+   danger vocabulary (sidebar error li, connectivity chip .err). Tokens
+   come from base.css. */
+
+#connection-gate {
+	position: fixed;
+	inset: 0;
+	z-index: 1000;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: var(--jd-sp-2xl);
+	background: var(--jd-gray-50);
+}
+
+.gate {
+	display: flex;
+	flex-direction: column;
+	gap: var(--jd-sp-lg);
+	padding: var(--jd-sp-xl) var(--jd-sp-2xl);
+	border: 1px solid var(--jd-gray-200);
+	border-radius: 4px;
+	background: var(--jd-gray-25);
+}
+
+.gate-status {
+	display: flex;
+	align-items: center;
+	gap: var(--jd-sp-sm);
+	font-size: var(--jd-fs-lg);
+	font-weight: 600;
+}
+
+.gate-title-down {
+	color: var(--jd-red-dark);
+}
+
+.gate-detail {
+	font-family: var(--jd-mono);
+	font-size: var(--jd-fs-xs);
+	color: var(--jd-gray-600);
+	background: var(--jd-gray-100);
+	border-left: var(--jd-accent-border-width) solid var(--jd-red);
+	border-radius: 2px;
+	padding: var(--jd-sp-sm) var(--jd-sp-md);
+	overflow-wrap: anywhere;
+	line-height: 1.5;
+}
+
+.gate-help {
+	font-size: var(--jd-fs-sm);
+	color: var(--jd-gray-600);
+	line-height: 1.6;
+}
+
+.gate-help code {
+	font-family: var(--jd-mono);
+	font-size: var(--jd-fs-xs);
+	color: var(--jd-gray-800);
+	background: var(--jd-gray-100);
+	padding: 0 var(--jd-sp-xs);
+	border-radius: 2px;
+}
+
+.gate-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--jd-sp-md);
+	border-top: 1px solid var(--jd-gray-200);
+	padding-top: var(--jd-sp-lg);
+}
+
+.gate-poll-note {
+	font-size: var(--jd-fs-xs);
+	color: var(--jd-gray-500);
+}
+
+/* Buttons: same vocabulary as the app's primary small buttons (blue). */
+.gate-btn {
+	font: inherit;
+	font-size: var(--jd-fs-sm);
+	color: #fff;
+	background: var(--jd-blue);
+	border: 1px solid var(--jd-blue-dark);
+	border-radius: 3px;
+	padding: var(--jd-sp-xs) var(--jd-sp-lg);
+	cursor: pointer;
+}
+
+.gate-btn:hover {
+	background: var(--jd-blue-dark);
+}
+
+/* Failed-state dot: static red, mirrors the connectivity chip .err. */
+.err-dot {
+	width: 10px;
+	height: 10px;
+	border-radius: 50%;
+	background: var(--jd-red);
+	flex: none;
+}
