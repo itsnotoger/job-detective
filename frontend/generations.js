@@ -397,9 +397,16 @@ async function stopGeneration(conversationId) {
 		return;
 	}
 	delete JD.state.activeGenerations[conversationId];
+	// The stop is the authoritative end signal for this session's generation
+	// state: clear the session bits the owning op's finally would clear on
+	// stream termination, so the sidebar indicator resolves immediately even
+	// if the POST / stream lags. The op's finally re-deletes are no-ops.
+	delete JD.state.inflightGenerations[conversationId];
+	delete JD.state.activeGenerationRun[conversationId];
 	setSendEnabled(JD.state.models.length > 0);
 	window.renderConversationList();
 	window.refetchConversationsIfClosed(conversationId);
+	if (isOpenConv(conversationId)) removeInProgressEllipsis();
 }
 
 window.discoverActiveGenerations = discoverActiveGenerations;
