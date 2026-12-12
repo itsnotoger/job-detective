@@ -1,35 +1,10 @@
-/**
- * Plan 0152: first-run onboarding landing (frontend only, no backend).
- *
- * The landing is the new-chat surface while the user has zero conversations:
- * the animated noir detective scene (img/noir-detective-office.svg) with three
- * interactive evidence tags. The gate is `JD.state.conversations.length === 0`,
- * checked once at boot in app.js init(); any conversation permanently retires
- * the surface. The scene image animates via SMIL inside a plain <img>, and its
- * internals are not scriptable, so all interactivity lives in HTML/SVG overlay
- * layers on top of it (the fx layer with lamp spots, pencil rings and hit
- * polygons, plus the tag buttons), mirroring the approved mockup at
- * .plans/artifacts/0152_ui-layer-mockup.html.
- *
- * The two "what can you do" / "get to know you" tags are SEND buttons: they
- * fire the real send path (window.sendOnboardingMessage in app.js, which goes
- * through conversation.js sendMessage). The third tag opens the job-posting
- * sheet overlay, whose valid submit also sends through the real path.
- */
 (() => {
-	/* ------------------------------------------------------------------ */
-	/* Every user-facing string on the landing lives in this block so the	*/
-	/* texts can be swapped without touching logic. The three tag texts	*/
-	/* are FINAL (user-delivered).						*/
-	/* ------------------------------------------------------------------ */
 	const TEXTS = {
 		/* newspaper element: opens the job-posting sheet overlay */
 		tagSheet:
 			"A shiny new posting from a company with a checkered past. Tell me if this is my big break or just another dead end.",
-		/* corkboard element: SEND button (fires the real send path) */
 		tagHow:
 			"Before I trust you with my next move, tell me how you dig up the truth when a company’s PR department has covered the tracks.",
-		/* chair+coffee element: SEND button (fires the real send path) */
 		tagIntro:
 			"Pull up a chair, detective. Before we look at a single listing, let’s have a cup of joe and get my story straight.",
 		sceneAlt:
@@ -47,37 +22,21 @@
 		msgEmpty: "Nothing here yet. Paste the posting text.",
 		msgLeadingUrl:
 			"That opening line is a link. I can't follow addresses. Copy the posting's text and paste that instead.",
-		/* PENDING: user-owned copy. The quiet way back out of the mounted
-		 * landing, returning to the plain chat composer.			 */
 		backLabel: "Back to chat",
 		backTitle: "Leave the scene and return to the chat composer",
 	};
 
-	/** Minimum word count for a pasted listing (plan 0152 Q8). */
 	const MIN_WORDS = 30;
-	/** Maximum character count for a pasted listing (plan 0152 Q8). */
 	const MAX_CHARS = 12000;
 
-	/**
-	 * Start-anchored URL test (Q8): rejects text that OPENS with URL-like
-	 * text. URLs mid-description are allowed, so unlike the mockup's
-	 * anywhere-match this is anchored at the start (after optional leading
-	 * whitespace).
-	 */
+	/** Start-anchored so URLs inside a pasted posting are not rejected. */
 	const LEADING_URL =
 		/^\s*(?:https?:\/\/|www\.|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|co|de|uk|jobs|careers|ai|app|dev|me|eu|us|ly|gl|ch|at|fr|nl|info|biz|work|tech)\b)/i;
 
-	/**
-	 * Reduced-motion guard. The DOM test harness sets
-	 * `globalThis.window = globalThis`, where matchMedia may be absent, so
-	 * the window lookup must stay guarded.
-	 */
 	const RM = !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-	/** Timers collapse to 0 under reduced motion (the CSS block does the rest). */
 	/** @param {number} ms */
 	const T = (ms) => (RM ? 0 : ms);
 
-	/* Module state: the landing/sheet element caches and the sheet machine. */
 	/** @type {HTMLElement | null} */
 	let wrapEl = null;
 	/** @type {HTMLElement | null} */
@@ -96,18 +55,11 @@
 	let markEl = null;
 	/** @type {HTMLElement | null} */
 	let caseNoEl = null;
-	/** false | "filing": guards double-entry while a choice is in flight. */
 	/** @type {boolean | "filing"} */
 	let busy = false;
-	/** Validation messages stay suppressed until blur/paste (mockup behavior). */
 	let touched = false;
 
-	/* ------------------------------------------------------------------ */
-	/* Pure validation (exported for tests)					*/
-	/* ------------------------------------------------------------------ */
-
 	/**
-	 * Word count: whitespace-separated tokens, edge-trimmed.
 	 * @param {string} text
 	 * @returns {number}
 	 */
@@ -117,10 +69,7 @@
 	}
 
 	/**
-	 * Validate pasted job-listing text. Pure: no DOM, no timers.
-	 * Check order: the character cap first, then the start-anchored URL
-	 * reject, then the word minimum.
-	 * @param {string} text raw textarea value
+	 * @param {string} text
 	 * @returns {JDListingValidation}
 	 */
 	function validateListingText(text) {
@@ -132,7 +81,6 @@
 	}
 
 	/**
-	 * Scene-fitting flavor text for a validation failure.
 	 * @param {JDListingValidation["status"]} status
 	 * @param {number} words
 	 * @returns {string}
@@ -149,20 +97,14 @@
 		return TEXTS.msgLeadingUrl;
 	}
 
-	/* ------------------------------------------------------------------ */
-	/* Pencil rings (mockup generator, ported verbatim)			*/
-	/* ------------------------------------------------------------------ */
-
 	/**
-	 * A slightly wobbly, overshooting loop around an object, in the 800x600
-	 * scene space. Ported verbatim from the approved mockup.
 	 * @param {number} cx
 	 * @param {number} cy
 	 * @param {number} rx
 	 * @param {number} ry
 	 * @param {number} rot
 	 * @param {number} seed
-	 * @returns {string} an SVG path `d` attribute value
+	 * @returns {string}
 	 */
 	function ring(cx, cy, rx, ry, rot, seed) {
 		const pts = [];
@@ -187,13 +129,7 @@
 		return `M${pts.join(" L")}`;
 	}
 
-	/* ------------------------------------------------------------------ */
-	/* Landing										*/
-	/* ------------------------------------------------------------------ */
-
 	/**
-	 * Build the landing section. Create-if-absent lives in
-	 * mountOnboardingLanding(); this only assembles the fresh markup.
 	 * @returns {HTMLElement}
 	 */
 	function buildLanding() {
@@ -228,9 +164,6 @@
 	}
 
 	/**
-	 * Wire one freshly built landing: pencil rings, hover/focus hot-linking
-	 * between tags and hit areas, the click dispatcher, and the quiet way
-	 * back out to the plain chat composer.
 	 * @param {HTMLElement} landing
 	 */
 	function wireLanding(landing) {
@@ -258,9 +191,6 @@
 	}
 
 	/**
-	 * Set the hot link (the hovered/focused object) on the wrap element;
-	 * the CSS keys the spots, rings, tag emphasis and sibling dimming off
-	 * the data-hot attribute.
 	 * @param {string} id
 	 */
 	function hot(id) {
@@ -268,9 +198,7 @@
 	}
 
 	/**
-	 * The click dispatcher. Tag 1 opens the job-posting sheet; tags 2 and 3
-	 * are SEND buttons that fire the real send path immediately.
-	 * @param {string} id "1" | "2" | "3"
+	 * @param {string} id
 	 */
 	function choose(id) {
 		if (busy) return;
@@ -286,9 +214,6 @@
 	}
 
 	/**
-	 * Fire the real send path from a SEND tag. app.js retires the landing as
-	 * soon as the send dispatches (the user watches the provisional ellipsis
-	 * in the regular chat view); busy resets when the send settles either way.
 	 * @param {string} text
 	 */
 	function sendFromTag(text) {
@@ -302,15 +227,6 @@
 		);
 	}
 
-	/* ------------------------------------------------------------------ */
-	/* Job-posting sheet overlay						*/
-	/* ------------------------------------------------------------------ */
-
-	/**
-	 * Create-if-absent the sheet overlay on document.body and wire its
-	 * events. Idempotent: after retire clears the caches, a later ensure
-	 * rebuilds from scratch.
-	 */
 	function ensureSheet() {
 		if (sheetFormEl) return;
 		const wrap = document.createElement("div");
@@ -380,9 +296,6 @@
 	}
 
 	/**
-	 * Validate the textarea and update the counter, the stamp's
-	 * aria-disabled state and the status message. The data-key guard avoids
-	 * DOM churn when the message would not change.
 	 * @returns {JDListingValidation}
 	 */
 	function renderValidation() {
@@ -414,16 +327,12 @@
 		return result;
 	}
 
-	/** Open the sheet: fresh case number, inert landing, focused textarea. */
 	function openSheet() {
 		ensureSheet();
 		if (!sheetWrapEl || !caseNoEl) return;
 		caseNoEl.textContent = String(Math.floor(Math.random() * 9000) + 1000);
 		sheetWrapEl.classList.remove("leaving");
-		/* Force the start-state style to commit before .open lands, so the
-		   entrance transition animates on the FIRST open too (the sheet is
-		   created dynamically; without this flush the browser never paints
-		   the start transform and the transition is skipped). */
+		/* Force style commit before .open so the first-open entrance transition animates (dynamic creation; without the flush the browser never paints the start state). */
 		void sheetWrapEl.offsetWidth;
 		sheetWrapEl.classList.add("open");
 		sheetWrapEl.setAttribute("aria-hidden", "false");
@@ -436,7 +345,6 @@
 	}
 
 	/**
-	 * Close the sheet (optionally refocusing tag 1) and reset the machine.
 	 * @param {boolean} refocus
 	 */
 	function closeSheet(refocus) {
@@ -456,9 +364,6 @@
 	}
 
 	/**
-	 * Form submit: validate, shake on failure, run the stamp choreography on
-	 * success and hand the composed message (the tag-1 prompt text, then the
-	 * pasted listing after a blank line) to the real send path.
 	 * @param {Event} event
 	 */
 	function onSheetSubmit(event) {
@@ -476,8 +381,6 @@
 		}
 		busy = "filing";
 		const listing = listingEl ? listingEl.value.trim() : "";
-		/* The sent user message leads with the tag-1 prompt text, then the
-		   pasted listing after a blank-line separator. */
 		const text = `${TEXTS.tagSheet}\n\n${listing}`;
 		if (stampEl) stampEl.classList.add("down");
 		setTimeout(() => {
@@ -502,7 +405,6 @@
 		}, T(1750));
 	}
 
-	/* Escape closes the sheet unless a filing is mid-flight. */
 	document.addEventListener("keydown", (event) => {
 		if (
 			event.key === "Escape" &&
@@ -514,14 +416,6 @@
 		}
 	});
 
-	/* ------------------------------------------------------------------ */
-	/* Mount / retire (window exports consumed by app.js)			*/
-	/* ------------------------------------------------------------------ */
-
-	/**
-	 * Mount the onboarding landing on the new-chat surface: create-if-absent,
-	 * insert before #messages, hide the (empty) messages pane. Idempotent.
-	 */
 	function mountOnboardingLanding() {
 		const existing = document.getElementById("onboarding-landing");
 		const messages = document.getElementById("messages");
@@ -537,11 +431,6 @@
 		wireLanding(landing);
 	}
 
-	/**
-	 * Retire the surface: any conversation ends the first run. Removes the
-	 * landing and the sheet overlay, unhides the messages pane and resets the
-	 * machine. Idempotent.
-	 */
 	function retireOnboardingLanding() {
 		const landing = document.getElementById("onboarding-landing");
 		if (landing) landing.remove();
@@ -562,33 +451,18 @@
 		touched = false;
 	}
 
-	/* ------------------------------------------------------------------ */
-	/* The hover-dwell favicon badge (plan 0152 round 2)				*/
-	/* ------------------------------------------------------------------ */
-
-	/**
-	 * The badge is the only way back into the first-run scene. It lives on the
-	 * New Chat button's right edge and slides out after the pointer lingers on
-	 * the button for DWELL_MS. Desktop-only for now: no touch-hold. There is
-	 * no first-run gating; the trigger is available whenever.
-	 */
+	/** Badge press is the only way back into the scene; trigger is ungated by design (desktop-only for now). */
 	const DWELL_MS = 1000;
-	/** Grace before the badge retracts after the pointer leaves it. */
 	const HIDE_GRACE_MS = 200;
 
 	/** @type {ReturnType<typeof setTimeout> | null} */
 	let badgeDwellTimer = null;
 	/** @type {ReturnType<typeof setTimeout> | null} */
 	let badgeHideTimer = null;
-	/** The badge element itself: created once, toggled in place. */
 	/** @type {HTMLButtonElement | null} */
 	let badgeBtn = null;
 
 	/**
-	 * Show or hide the badge in place (no DOM churn: identity-based reuse).
-	 * Visibility is class-driven (.on), not the hidden attribute: the parked
-	 * state uses visibility:hidden so the slide transition has a rendered
-	 * start state and the parked badge stays out of the tab order.
 	 * @param {boolean} shown
 	 */
 	function setBadgeShown(shown) {
@@ -596,7 +470,6 @@
 		badgeBtn.classList.toggle("on", shown);
 	}
 
-	/** Whether the badge is currently revealed (the .on state). */
 	function badgeShown() {
 		return badgeBtn?.classList.contains("on") === true;
 	}
@@ -615,10 +488,6 @@
 		}
 	}
 
-	/**
-	 * Schedule the badge's retraction once the pointer has left both the
-	 * trigger button and the badge itself.
-	 */
 	function scheduleBadgeHide() {
 		cancelBadgeHide();
 		badgeHideTimer = setTimeout(() => {
@@ -627,10 +496,6 @@
 		}, T(HIDE_GRACE_MS));
 	}
 
-	/**
-	 * Wire the hover-dwell trigger on the New Chat button. The badge element
-	 * is static in index.html; this only attaches the state machine.
-	 */
 	function wireBadgeTrigger() {
 		const btn = /** @type {HTMLButtonElement | null} */ (
 			document.getElementById("new-conv-btn")
@@ -653,10 +518,7 @@
 			cancelBadgeDwell();
 			if (badgeShown()) scheduleBadgeHide();
 		});
-		/* Only keyboard focus reveals the badge (round 4 finding f): a mouse
-		   click focuses the button but must not pop the badge out; the
-		   mouseenter dwell timer above stays the only pointer path (mobile taps
-		   emulate hover, so the dwell keeps working there). */
+		/* Only keyboard focus reveals the badge; mouse-click focus must not pop it. Mobile taps emulate hover, so the dwell path still works. */
 		btn.addEventListener("focus", () => {
 			if (btn.matches(":focus-visible")) setBadgeShown(true);
 		});
@@ -673,10 +535,6 @@
 			if (badgeShown()) scheduleBadgeHide();
 		});
 
-		/* The badge press strictly opens a new chat WITH the scene, and must not
-		   double-fire the underlying New Chat button. The reset is idempotent:
-		   pressing the badge repeatedly just re-resets to the same fresh
-		   new-chat state, and no conversation row exists until first send. */
 		badge.addEventListener("click", (event) => {
 			event.stopPropagation();
 			event.preventDefault();
