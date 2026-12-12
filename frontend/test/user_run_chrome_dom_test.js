@@ -260,6 +260,35 @@ Deno.test("user-run chrome: the connector visibility rides the head card's revea
 		throw new Error(
 			"messages.css: the connector reveal must declare visibility: visible",
 		);
+	// Plan 0105: the connector fades at the shelf's tempo - the same duration
+	// token and easing the .msg-actions shelf transitions on. Opacity fades the
+	// drawn path in place; a transform on the SVG would shift the measured
+	// endpoints off the notice, so the shelf's transform leg is deliberately
+	// not mirrored, only its tempo.
+	if (!/opacity:\s*0\s*;/.test(base[1]))
+		throw new Error(
+			"messages.css: .user-run-connector must declare opacity: 0 (the parked fade start)",
+		);
+	if (
+		!/opacity\s+var\(--jd-anim-fast\)\s+cubic-bezier\(0\.2,\s*0\.8,\s*0\.4,\s*1\)/.test(
+			base[1],
+		)
+	)
+		throw new Error(
+			"messages.css: the connector's rest transition must ride the shelf's tempo (opacity var(--jd-anim-fast) cubic-bezier(0.2, 0.8, 0.4, 1))",
+		);
+	if (!/opacity:\s*1\s*;/.test(reveal[1]))
+		throw new Error(
+			"messages.css: the connector reveal must declare opacity: 1",
+		);
+	if (
+		!/opacity\s+var\(--jd-anim-fast\)\s+cubic-bezier\(0\.2,\s*0\.8,\s*0\.4,\s*1\)/.test(
+			reveal[1],
+		)
+	)
+		throw new Error(
+			"messages.css: the connector reveal transition must ride the shelf's tempo (opacity var(--jd-anim-fast) cubic-bezier(0.2, 0.8, 0.4, 1))",
+		);
 });
 
 Deno.test("fork targeting: the head-U chrome Fork targets the whole run - the wire forking point is the notice, not the U (0105 DD-1)", async () => {
