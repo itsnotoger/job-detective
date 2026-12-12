@@ -277,16 +277,27 @@ button:disabled {
 	overflow: visible;
 	pointer-events: none;
 	visibility: hidden;
+	opacity: 0;
+	transition:
+		opacity var(--jd-anim-fast) cubic-bezier(0.2, 0.8, 0.4, 1)
+		var(--jd-anim-hysteresis),
+		visibility 0s linear calc(var(--jd-anim-hysteresis) + var(--jd-anim-fast));
 }
 
 /* The connector rides the shelf's reveal lifecycle: hidden until the head
-   card is hovered or the shelf holds focus. Unlike the shelf there is no
-   transition/hysteresis here: the connector is pointer-events: none, so no
-   hover-retract window needs protecting (the shelf's delay exists solely to
-   keep the shelf hoverable mid-retract). */
+   card is hovered or the shelf holds focus. It mirrors the shelf's
+   transition structure at the same tempo: opacity fades the drawn path in
+   place (a transform on the SVG would shift the measured endpoints off the
+   notice), and the hide-side hysteresis plus the delayed visibility leg
+   match the shelf's, so the fade-out stays visible and in sync with the
+   retract instead of vanishing when visibility snaps. */
 .user-run-head:hover .user-run-connector,
 .user-run-head:focus-within .user-run-connector {
 	visibility: visible;
+	opacity: 1;
+	transition:
+		opacity var(--jd-anim-fast) cubic-bezier(0.2, 0.8, 0.4, 1),
+		visibility 0s;
 }
 
 .user-run-connector path {
