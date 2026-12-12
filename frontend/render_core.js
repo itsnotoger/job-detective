@@ -198,7 +198,7 @@ function buildReasoningEntry(block) {
  *   actual non-assistant role (`showBranch` opts back in).
  * @param {string} messageId - the final-leaf node id the chrome's actions
  *   navigate by.
- * @param {{hideEdit?: boolean, hideFork?: boolean, hideDelete?: boolean, hideContinue?: boolean, showSiblings?: boolean, showBranch?: boolean}} [options]
+ * @param {{hideEdit?: boolean, hideFork?: boolean, hideDelete?: boolean, hideContinue?: boolean, showContinue?: boolean, showSiblings?: boolean, showBranch?: boolean}} [options]
  *   - action-visibility overrides; see the destructured defaults.
  */
 // biome-ignore lint/correctness/noUnusedVariables: cross-file call - render_turn.js / render_cards.js
@@ -208,6 +208,7 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		hideFork = false,
 		hideDelete = false,
 		hideContinue = false,
+		showContinue = false,
 		showSiblings = false,
 		showBranch = role === "assistant",
 	} = options;
@@ -365,14 +366,19 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 
 		// hideContinue suppresses Continue when the inline ask_calibration
 		// form takes the continuation point instead (render_cards.js).
+		// showContinue force-shows Continue even when continueLeafForNode is
+		// null for this node: the user-run head composes the gate over the U
+		// head and its notice child (DD-3, plan 0105); the composition of
+		// those two continueLeafForNode calls stays the single source, it
+		// just lives in appendUserRun, and the builder receives the verdict.
 		if (!provisional && !hideContinue) {
 			const continueInfo = continueLeafForNode(messageId);
-			if (continueInfo !== null) {
+			if (showContinue || continueInfo !== null) {
 				const continueBtn = document.createElement("button");
 				continueBtn.className = "msg-action-btn continue-action";
 				continueBtn.innerText = "Continue";
 				continueBtn.title =
-					continueInfo.runId === null
+					continueInfo === null || continueInfo.runId === null
 						? "This run has not started — continue it"
 						: "This run is in progress — continue it";
 				continueBtn.disabled = busy;

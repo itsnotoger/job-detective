@@ -31,6 +31,15 @@ declare function buildAskCalibrationFormDom(info: {
 	preamble: string;
 	tab_name: string;
 }): HTMLElement;
+/**
+ * Render a user run [U, N]: the head U card carries the run's chrome (the
+ * mocked set is Edit/Fork/Delete/Continue; Branch stays hidden - DD-7), and
+ * the dev-gated notice block hangs under it. The head U's Continue visibility
+ * is the DD-3 composition of continueLeafForNode over the U head and its
+ * notice child, computed here and handed to the builder via showContinue. In
+ * dev mode a measured-geometry connector (drawUserRunConnector, DD-10)
+ * bridges the shelf and the notice.
+ */
 declare function appendUserRun(
 	uNode: Message,
 	nNode: Message,

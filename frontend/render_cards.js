@@ -264,6 +264,11 @@ function appendRunCard(members, onPath) {
 }
 
 /**
+ * Render a user run: the head U card carries the run's chrome (DD-1, plan
+ * 0105) and the dev-gated notice block hangs under it. The head U's Continue
+ * visibility is the DD-3 composition of continueLeafForNode over the U head
+ * and over the notice child - computed here and handed to the builder via
+ * showContinue; no fresh childrenByParent check.
  * @param {Message} uNode
  * @param {Message} nNode - the user-run notice, the run's leaf (run_id
  *     `'r_' || U.id`, or NULL for legacy data).
@@ -273,7 +278,7 @@ function appendRunCard(members, onPath) {
 // biome-ignore lint/correctness/noUnusedVariables: used cross-file
 function appendUserRun(uNode, nNode, onPath) {
 	const uEl = document.createElement("div");
-	uEl.className = "message user";
+	uEl.className = "message user user-run-head";
 	uEl.setAttribute("data-msg-id", uNode.id);
 	if (onPath) {
 		uEl.classList.add("on-path");
@@ -282,10 +287,24 @@ function appendUserRun(uNode, nNode, onPath) {
 	uContent.className = "message-text";
 	uContent.innerText = plainTextBlocks(uNode.content);
 	uEl.appendChild(uContent);
+	// DD-3 composition: visible iff the U head OR its notice child resolves a
+	// continuation point. (Legacy N rows with run_id NULL make the U head gate
+	// fire on its own - accepted over-show per plan 0105.)
+	const continueVisible =
+		continueLeafForNode(uNode.id) !== null ||
+		continueLeafForNode(nNode.id) !== null;
+	// DD-1/DD-6/DD-7: the run's chrome anchors on the head U in every mode;
+	// Branch stays hidden (the builder's showBranch default is
+	// role === "assistant"); the mocked set is Edit/Fork/Delete/Continue.
+	attachMessageChrome(uEl, "user", uNode.id, {
+		showContinue: continueVisible,
+	});
 	messagesDiv.appendChild(uEl);
 
+	/** @type {HTMLElement | null} */
+	let nEl = null;
 	if (JD.state.developerMode) {
-		const nEl = document.createElement("div");
+		nEl = document.createElement("div");
 		nEl.className = "message notice user-run-notice";
 		nEl.setAttribute("data-msg-id", nNode.id);
 		const body = buildNoticeBody(splitNoticeContent(nNode));
@@ -294,25 +313,92 @@ function appendUserRun(uNode, nNode, onPath) {
 		}
 		const actions = document.createElement("div");
 		actions.className = "msg-actions";
+		// DD-5 (plan 0105): Delete-only - Continue lives on the head U's
+		// chrome (DD-1), not on the notice's manual bar.
 		const deleteBtn = document.createElement("button");
 		deleteBtn.className = "msg-action-btn delete-action";
 		deleteBtn.innerText = "Delete";
 		deleteBtn.title = "Delete this message";
 		deleteBtn.onclick = () => deleteNode(nNode.id);
 		actions.appendChild(deleteBtn);
-		const continueBtn = document.createElement("button");
-		continueBtn.className = "msg-action-btn continue-action";
-		continueBtn.innerText = "Continue";
-		continueBtn.title =
-			"Continue this user run (start the run from the user message)";
-		continueBtn.onclick = () => continueRun(nNode.id);
-		actions.appendChild(continueBtn);
 		nEl.appendChild(actions);
 		messagesDiv.appendChild(nEl);
+		drawUserRunConnector(uEl, nEl);
 	}
 
 	messagesDiv.scrollTop = messagesDiv.scrollHeight;
 	return nNode.id;
 }
+
+/**
+ * Draw (or redraw) the measured-geometry connector bridging a user-run head's
+ * chrome shelf to its centered notice (DD-10, plan 0105). The SVG overlay is
+ * a child of the head card (inset: 0, overflow: visible), so every coordinate
+ * is card-relative and scroll-invariant; the geometry is read fresh on each
+ * call and the overlay's children are reused in place (no churn).
+ * @param {HTMLElement} uEl - the user-run head card
+ * @param {HTMLElement} nEl - the user-run notice block
+ */
+function drawUserRunConnector(uEl, nEl) {
+	const shelf = uEl.querySelector(".msg-actions");
+	if (!shelf) return;
+	let svg = uEl.querySelector("svg.user-run-connector");
+	if (!svg) {
+		svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+		svg.setAttribute("class", "user-run-connector");
+		svg.setAttribute("aria-hidden", "true");
+		uEl.appendChild(svg);
+	}
+	const uRect = uEl.getBoundingClientRect();
+	const shelfRect = shelf.getBoundingClientRect();
+	const nRect = nEl.getBoundingClientRect();
+	// The hidden shelf is translated up by its own height
+	// (translate3d(0, -100%, 0)) until the card is hovered. Anchor the path
+	// at the shelf's REVEALED position (card bottom edge + half its height)
+	// so the drawing is hover-state independent; the card has no vertical
+	// borders, so its border-box height is the top:100% reference.
+	const by = uRect.height + shelfRect.height / 2;
+	const bx = shelfRect.left - uRect.left;
+	const nx = nRect.left - uRect.left + nRect.width / 2;
+	const ny = nRect.top - uRect.top;
+	svg.setAttribute("viewBox", `0 0 ${uRect.width} ${uRect.height}`);
+	// Elbow: shelf left-center -> horizontal -> vertical -> arrowhead landing
+	// on the notice's top-center. Colors ride the amber tokens via CSS.
+	let path = svg.querySelector("path");
+	if (!path) {
+		path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+		svg.appendChild(path);
+	}
+	path.setAttribute("d", `M ${bx} ${by} L ${nx} ${by} L ${nx} ${ny - 7}`);
+	let arrow = svg.querySelector("polygon");
+	if (!arrow) {
+		arrow = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+		svg.appendChild(arrow);
+	}
+	arrow.setAttribute(
+		"points",
+		`${nx - 4},${ny - 7} ${nx + 4},${ny - 7} ${nx},${ny}`,
+	);
+}
+
+/**
+ * Redraw every user-run connector after a window resize: card-relative
+ * geometry only moves when widths reflow. ONE listener for the page lifetime
+ * (no per-card listeners to leak); the notice-before-head adjacency is
+ * established synchronously by appendUserRun.
+ */
+function redrawUserRunConnectors() {
+	for (const notice of messagesDiv.querySelectorAll(
+		".message.notice.user-run-notice",
+	)) {
+		const nEl = /** @type {HTMLElement} */ (notice);
+		const uEl = /** @type {HTMLElement | null} */ (nEl.previousElementSibling);
+		if (uEl?.classList.contains("user-run-head")) {
+			drawUserRunConnector(uEl, nEl);
+		}
+	}
+}
+
+window.addEventListener("resize", redrawUserRunConnectors);
 
 window.appendNeutralBox = appendNeutralBox;
