@@ -130,7 +130,7 @@ async function pollTick() {
 	}
 }
 
-// setInterval, not a self-arming setTimeout chain: each tick is an independent timer task (constant stack depth, no growing async-stack chain in DevTools), so the poll's console shape stays uniform.
+// setInterval, not a self-arming setTimeout chain: each tick is an independent timer task, so DevTools' async stack does not grow across ticks.
 function pollGenerations() {
 	if (generationsPollTimer !== null) return;
 	generationsPollTimer = setInterval(pollTick, GENERATIONS_POLL_MS);
@@ -202,7 +202,7 @@ async function onGenerationTerminal(conversationId, stream) {
 
 /**
  * @param {string} conversationId
- * @param {number} watermark — the sync's `active_generation_seq` (0 when null).
+ * @param {number} watermark
  */
 async function attachStream(conversationId, watermark) {
 	let seqWatermark = typeof watermark === "number" ? watermark : 0;
@@ -287,7 +287,6 @@ async function attachStream(conversationId, watermark) {
 					line.type === undefined
 				) {
 					await onGenerationTerminal(conversationId, stream);
-					// Notices are appended AFTER onGenerationTerminal's re-sync re-render so they survive it.
 					if (line.type === "error" && line.error) {
 						showRunFailure(conversationId, `Generation error:\n${line.error}`);
 					}
@@ -397,10 +396,7 @@ async function stopGeneration(conversationId) {
 		return;
 	}
 	delete JD.state.activeGenerations[conversationId];
-	// The stop is the authoritative end signal for this session's generation
-	// state: clear the session bits the owning op's finally would clear on
-	// stream termination, so the sidebar indicator resolves immediately even
-	// if the POST / stream lags. The op's finally re-deletes are no-ops.
+	// Stop is the authoritative end signal: clear the session bits the owning op's finally would clear on stream termination, so the sidebar indicator resolves immediately even if the stream lags; the op's finally re-deletes are no-ops.
 	delete JD.state.inflightGenerations[conversationId];
 	delete JD.state.activeGenerationRun[conversationId];
 	setSendEnabled(JD.state.models.length > 0);

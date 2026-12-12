@@ -9,9 +9,12 @@ const state = {
 	staleChildren: {},
 	sidebarVisible: { value: true },
 	// Generation-cluster ownership (canonical):
-	// - inflightGenerations (this session's generation ops): SOLE deleter is the
-	//   owning op's finally (gate sites check the CURRENT conv; set/clear key on
-	//   the CAPTURED conv). Fork is a pure write op — sets inflightOps only.
+	// - inflightGenerations (this session's generation ops): two deleters - the
+	//   owning op's finally, and stopGeneration's eager delete (stop clears the
+	//   session bits the owning op's finally would clear on stream termination;
+	//   the op's finally re-deletes are no-ops). Gate sites check the CURRENT
+	//   conv; set/clear key on the CAPTURED conv. Fork is a pure write op —
+	//   sets inflightOps only.
 	// - activeGenerations (the server's set, from the `GET /generations` poll;
 	//   survives reload): the poll wholesale-replaces it, the stream's terminal
 	//   line is its AUTHORITATIVE delete, a syncConversation seeds it from its

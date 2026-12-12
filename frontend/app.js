@@ -2,8 +2,10 @@
 
 /**
  * Model-scoping contract: the top-bar selector is the DEFAULT model for new
- * conversations and stateless flows; an open conversation's model is locked at
- * creation and never re-pointed.
+ * conversations and stateless flows (the one instance: background.js
+ * getCalibrationModelId). An open conversation's model is locked at creation
+ * and never re-pointed - enforced backend-side, chat.rs ignores
+ * payload.model_id for existing conversations.
  */
 
 const { models, toolBags } = JD.state;
@@ -89,10 +91,6 @@ function setConnectivity(status, detail) {
 window.setConnectivity = setConnectivity;
 
 /**
- * One-time health ping of GET /. Never throws: every failure mode resolves
- * { ok: false, detail } carrying the raw error text (project policy: no
- * obfuscation). The detail is what the connection gate (gate.js) shows
- * verbatim; the chip wording is unchanged.
  * @returns {Promise<JDConnectivityResult>}
  */
 async function checkConnectivity() {
@@ -373,9 +371,7 @@ function showToolStatus(text) {
 }
 
 /**
- * A late-finishing generation can never re-enable the button while the
- * newly-open conversation is itself in flight.
- * @param {boolean} enabled — model availability.
+ * @param {boolean} enabled
  */
 function setSendEnabled(enabled) {
 	window.refreshCardActionChrome();
@@ -409,9 +405,6 @@ async function handleSendMessage() {
 	}
 
 	try {
-		/* The landing retires the moment the send dispatches, not when the
-		   reply lands: the user watches the provisional ellipsis in the
-		   regular chat view. */
 		const ok = await sendMessage(text, () => window.retireOnboardingLanding());
 		return ok;
 	} finally {
@@ -420,11 +413,8 @@ async function handleSendMessage() {
 }
 
 /**
- * Plan 0152: send path for the onboarding landing's SEND buttons and the
- * job-posting sheet. Mirrors handleSendMessage's models guard; the landing
- * retires as soon as the send dispatches.
- * @param {string} text message text to send
- * @returns {Promise<boolean>} true only when the send fully succeeded
+ * @param {string} text
+ * @returns {Promise<boolean>}
  */
 async function sendOnboardingMessage(text) {
 	if (models.length === 0) {
@@ -439,10 +429,6 @@ async function sendOnboardingMessage(text) {
 }
 window.sendOnboardingMessage = sendOnboardingMessage;
 
-/**
- * Enter must route here too, or a server-owned in-flight generation would be
- * met with a chat POST instead of a stop.
- */
 function handleSendOrStop() {
 	if (window.isOpenConversationGenerating()) {
 		const openId = /** @type {HTMLInputElement | null} */ (
@@ -477,18 +463,10 @@ function setMessageInputValue(value) {
 window.setMessageInputValue = setMessageInputValue;
 
 async function init() {
-	// Plan 0159 State A: setup never ran (.jd-config.js absent/incomplete).
-	// Static gate; init stops here - zero network calls (the port is unknown
-	// until the config exists), recovery is the gate's Reload button.
 	if (window.__JD_SETUP_MISSING__) {
 		window.mountConnectionGate("setup-missing");
 		return;
 	}
-	// Plan 0159 State B: the one-time health ping failed, so the backend is
-	// confirmed unreachable. The gate mounts on confirmed failure only (never
-	// as an initial-check flash), polls every 2s, and lifts itself; init
-	// resumes below the await. The healthy path is unchanged: no gate, no new
-	// timers, no added latency.
 	const health = await checkConnectivity();
 	if (!health.ok) {
 		await window.mountConnectionGate("backend-down", health.detail);
@@ -523,10 +501,6 @@ async function init() {
 	});
 
 	if (conversationsOk && JD.state.conversations.length === 0) {
-		// Plan 0152 first-run gate: the conversations fetch SUCCEEDED and the
-		// list is genuinely empty, so the onboarding landing takes over the
-		// new-chat surface. Any conversation retires it. A failed fetch must
-		// NOT look like a first run (false redirect), hence the boolean.
 		switchView("conversation");
 		window.mountOnboardingLanding();
 	} else {
@@ -535,9 +509,6 @@ async function init() {
 }
 
 function resetConversationState() {
-	// Every fresh new chat (New Chat button, job-link chat, post-delete reset)
-	// starts scene-free; the badge is the only path that re-mounts it, and only
-	// by explicitly calling mountOnboardingLanding after this reset.
 	window.retireOnboardingLanding();
 
 	const convIdInput = /** @type {HTMLInputElement | null} */ (
@@ -559,7 +530,6 @@ function resetConversationState() {
 	JD.state.bvcv = {};
 	JD.state.justSeenNodeIds = [];
 	cancelViewFlush();
-	// detach is not a stop: aborts the relay fetch only; stopGeneration POSTs the stop.
 	window.detachActiveStream();
 	window.hideMultiInputBar();
 	JD.state.staleChildren = {};

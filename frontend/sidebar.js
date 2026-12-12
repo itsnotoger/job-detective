@@ -34,9 +34,9 @@ function setOnConversationSelected(fn) {
 window.setOnConversationSelected = setOnConversationSelected;
 
 /**
- * @property {string} label — the item's text.
- * @property {string} [className] — extra class (e.g. the Inc 2 danger item).
- * @property {() => void} onclick — runs after the menu is closed.
+ * @property {string} label
+ * @property {string} [className]
+ * @property {() => void} onclick
  */
 /** @typedef {{ label: string, className?: string, onclick: () => void }} JDMenuItem */
 
@@ -205,7 +205,7 @@ let deleteError = null;
 
 /**
  * @param {string} convId
- * @param {string} title — the row's stored title, named in the prompt.
+ * @param {string} title
  */
 async function deleteConversation(convId, title) {
 	const display = title.trim() ? title : "Untitled";
@@ -303,15 +303,15 @@ function cancelRename() {
  */
 function saveRenameOnBlur(convId, input) {
 	if (!renamingConv || renamingConv.convId !== convId) return;
-	renamingWantsFocus = false; // a real blur: the user moved away
+	renamingWantsFocus = false;
 	const trimmed = input.value.trim();
 	if (trimmed === "") {
-		cancelRename(); // blank → revert, no request
+		cancelRename();
 		return;
 	}
 	const entry = JD.state.conversations.find((c) => c.id === convId);
 	if (trimmed === (entry?.title ?? "").trim()) {
-		cancelRename(); // unchanged → close, no request
+		cancelRename();
 		return;
 	}
 	saveRename(convId, input);
@@ -426,7 +426,7 @@ function buildConversationRow(conv) {
 
 /**
  * @param {JDConversationListItem} conv
- * @param {{ convId: string, draft: string }} renaming - the edit this row owns.
+ * @param {{ convId: string, draft: string }} renaming
  * @returns {HTMLInputElement}
  */
 function createRenameInput(conv, renaming) {
@@ -453,8 +453,8 @@ function createRenameInput(conv, renaming) {
 
 /**
  * @param {HTMLElement} li - the row.
- * @param {string} cls - the line's class (conv-rename-error / conv-delete-error).
- * @param {string | null} text - the raw details, or null for none.
+ * @param {string} cls
+ * @param {string | null} text
  */
 function syncErrorLine(li, cls, text) {
 	const line = /** @type {HTMLElement | null} */ (li.querySelector(`.${cls}`));
@@ -475,10 +475,10 @@ function syncErrorLine(li, cls, text) {
 }
 
 /**
- * @param {HTMLElement} li - the row (already in the DOM).
+ * @param {HTMLElement} li
  * @param {JDConversationListItem} conv
- * @param {{ convId: string, draft: string } | null} renaming - the edit this row owns, if any.
- * @param {HTMLInputElement | null} convIdInput - the open-conversation input.
+ * @param {{ convId: string, draft: string } | null} renaming
+ * @param {HTMLInputElement | null} convIdInput
  */
 function syncConversationRow(li, conv, renaming, convIdInput) {
 	const title = conv.title?.trim() ? conv.title : "Untitled";
@@ -687,10 +687,9 @@ function renderConversationList() {
 
 /**
  * @param {string} convId
- * @param {number} lastSeenRevision — the sync response's `last_seen_revision`
- * @param {string} updatedAt — the sync response's `updated_at`
- * @param {boolean} unseen — the re-derived conversation-level flag (any node
- *   unseen?), from the sync response's per-node `unseen`
+ * @param {number} lastSeenRevision
+ * @param {string} updatedAt
+ * @param {boolean} unseen
  */
 function patchConversationListEntry(
 	convId,
@@ -723,10 +722,6 @@ function refetchConversationsIfClosed(endedConvId) {
 }
 
 /**
- * Fetch the conversation list. Resolves true only when the fetch SUCCEEDED
- * and the payload was a valid array; every failure path resolves false (the
- * error is still surfaced in the sidebar list). The first-run gate in app.js
- * consumes this boolean so a failed fetch cannot masquerade as an empty list.
  * @returns {Promise<boolean>}
  */
 async function fetchConversations() {
