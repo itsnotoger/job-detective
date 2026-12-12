@@ -11,17 +11,24 @@ globalThis.document = /** @type {Document} */ (
 
 if (!document.body)
 	throw new Error("harness: happy-dom's document has no body");
-document.body.innerHTML = `<div id="messages"></div>`;
+document.body.innerHTML = `<div id="messages"></div><input id="current-conversation-id" />`;
+
+// config.js reads window.__JD_CONFIG__ at load (index.html loads a
+// provisioner-generated .jd-config.js first); synthesize the same shape.
+globalThis.__JD_CONFIG__ = { port: 3004, requestTimeout: 600 };
 
 /** @type {string[]} */
 const loadedTexts = [];
 for (const file of [
+	"config.js",
 	"state.js",
+	"utils.js",
 	"tree.js",
 	"render_core.js",
 	"conversation_continue.js",
 	"render_notices.js",
 	"render_cards.js",
+	"branching.js",
 ]) {
 	loadedTexts.push(
 		await Deno.readTextFile(new URL(`../${file}`, import.meta.url)),
@@ -34,6 +41,10 @@ globalThis.eval(loadedTexts.join(";\n"));
 // (render_core.js); the stubs keep busy=false.
 window.openConversationId = () => null;
 window.isConversationGenerating = () => false;
+// forkConversation touches these app-level globals (branching.js); this
+// partial harness does not load their files.
+window.setSendEnabled = () => {};
+window.refetchConversationsIfClosed = () => {};
 
 /**
  * @param {string} id
@@ -249,4 +260,67 @@ Deno.test("user-run chrome: the connector visibility rides the head card's revea
 		throw new Error(
 			"messages.css: the connector reveal must declare visibility: visible",
 		);
+});
+
+Deno.test("fork targeting: the head-U chrome Fork targets the whole run - the wire forking point is the notice, not the U (0105 DD-1)", async () => {
+	JD.state.developerMode = false;
+	const u1 = uMsg("u1");
+	const n1 = nMsg("n1", "u1", "r_u1");
+	seed({ u1, n1 });
+	// The bvcv is dense over U nodes: the U head's viewed child is
+	// variant 0 (the notice n1).
+	JD.state.bvcv = { u1: 0 };
+
+	/** @type {string | null} */
+	let forkBody = null;
+	globalThis.fetch = (input, init) => {
+		const url =
+			typeof input === "string"
+				? input
+				: input instanceof URL
+					? input.href
+					: input.url;
+		const path = new URL(url).pathname;
+		if (path.endsWith("/fork") && init?.method === "POST") {
+			forkBody = typeof init.body === "string" ? init.body : null;
+			// A non-ok response keeps the op on its failure path, so the
+			// success-path globals (showConversation, fetchConversations)
+			// are not needed in this partial harness.
+			return Promise.resolve(
+				new Response(JSON.stringify({ error: "fork stub" }), {
+					status: 400,
+				}),
+			);
+		}
+		return Promise.resolve(new Response("not found", { status: 404 }));
+	};
+
+	const convIdInput = /** @type {HTMLInputElement} */ (
+		document.getElementById("current-conversation-id")
+	);
+	convIdInput.value = "conv1";
+
+	appendUserRun(u1, n1, true);
+	const uCard = document.querySelector(
+		`#messages .message.user[data-msg-id="u1"]`,
+	);
+	if (!uCard) throw new Error("the user-run head card must render");
+	const forkBtn = /** @type {HTMLElement} */ (
+		uCard.querySelector(".fork-action")
+	);
+	if (!forkBtn) throw new Error("the head U chrome must carry Fork");
+	forkBtn.click();
+	// Let the op's promise chain settle (the fetch stub resolves in a
+	// microtask; jdFetch disarms its timeout timer once the race lands).
+	await new Promise((resolve) => setTimeout(resolve, 0));
+
+	if (forkBody === null) {
+		throw new Error("the Fork click must POST the fork endpoint");
+	}
+	const body = JSON.parse(forkBody);
+	if (body.forking_point_id !== "n1") {
+		throw new Error(
+			`fork must target the whole run: forking_point_id must be the notice n1, got ${JSON.stringify(body.forking_point_id)}`,
+		);
+	}
 });

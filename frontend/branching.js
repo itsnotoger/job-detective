@@ -207,6 +207,11 @@ async function branchMessage(messageId) {
 }
 
 /**
+ * Fork the conversation at the run containing messageId. The run is the unit
+ * of action: forking a user-role target forks the whole [U, N] run, so the
+ * wire forking point is the viewed notice child of U, not U itself. A
+ * childless U passes through so the backend's "the run has not started"
+ * rejection remains the error surface.
  * @param {string} messageId
  */
 async function forkConversation(messageId) {
@@ -229,11 +234,39 @@ async function forkConversation(messageId) {
 	clearTransientSurfaces(convId);
 
 	try {
+		// The run is the unit of action: when the target is the head U of a
+		// user run, fork the whole [U, N] run by sending the viewed notice
+		// child as the forking point. The backend clones selected_path[..=fp]
+		// inclusive, so forking at N keeps U as an ancestor; forking at U
+		// would end the clone at U and drop the notice. Childless U passes
+		// through so the backend's "the run has not started" rejection is the
+		// error surface.
+		let forkPointId = messageId;
+		const target = JD.state.messageById[messageId];
+		if (target?.role === "user") {
+			const children = JD.state.childrenByParent.get(messageId);
+			if (children && children.length > 0) {
+				const v = JD.state.bvcv[messageId];
+				if (v === undefined) {
+					throw new Error(
+						"The bvcv is dense over U nodes - every U node with at least one child carries an entry - so a missing entry is a bvcv contract violation.",
+					);
+				}
+				const found = children.find((c) => c.variant === v);
+				if (!found) {
+					throw new Error(
+						`Stale navigation - the bvcv entry for U ${messageId} points at variant ${v}, but no child of U carries that variant.`,
+					);
+				}
+				forkPointId = found.id;
+			}
+		}
+
 		const response = await jdFetch(api(`/conversations/${convId}/fork`), {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
-				forking_point_id: messageId,
+				forking_point_id: forkPointId,
 				branch_viewed_child_variant: JD.state.bvcv,
 			}),
 		});
