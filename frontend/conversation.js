@@ -309,6 +309,22 @@ function adoptConversationIntoViewport(
 }
 
 /**
+ * PUTs the viewed branch state before a terminal sync, so the backend's
+ * just_seen response comes back empty for the run that just ended (the
+ * continue flow's PUT-first precedent, conversation_continue.js). No-op
+ * when the conversation is not the one currently viewed.
+ * @param {string} conversationId
+ */
+async function persistViewIfViewed(conversationId) {
+	const convIdInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
+	);
+	if (convIdInput?.value === conversationId) {
+		await window.persistViewNow(conversationId);
+	}
+}
+
+/**
  * Send a user message through the real chat path.
  * @param {string} text
  * @param {(() => void) | undefined} onDispatch called synchronously once the
@@ -463,12 +479,14 @@ async function sendMessage(text, onDispatch) {
 			}
 		}
 
+		await persistViewIfViewed(data.conversation_id);
 		await syncConversation(data.conversation_id);
 
 		return true;
 	} catch (err) {
 		if (err instanceof RunStoppedError) {
 			if (convIdInput.value === adoptedId) {
+				await persistViewIfViewed(adoptedId);
 				await syncConversation(adoptedId);
 				showHint(
 					"Generation stopped — the run ended at a resumable leaf (Continue resumes it).",
@@ -489,6 +507,7 @@ async function sendMessage(text, onDispatch) {
 			JD.state.pendingConversationKind = undefined;
 			removeInProgressEllipsis();
 			window.fetchConversations();
+			await persistViewIfViewed(errorConvId);
 			await syncConversation(errorConvId);
 		}
 		showRunFailure(errorConvId, runFailureText(err));
