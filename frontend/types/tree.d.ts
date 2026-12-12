@@ -54,6 +54,18 @@ declare function resolveRunAnchor(head: Message): {
 };
 declare function branchPointOf(anchor: Message, topmost: Message): Message;
 declare function variantCarrierOf(head: Message, branchPoint: Message): Message;
+/**
+ * Canonical remap from an action target to its run target (plan 0105 DD-1:
+ * the run is the unit of action). A user-role target resolves to its viewed
+ * notice child (BVCV resolution; a missing bvcv entry or a no-match variant
+ * throws - no fallbacks); a childless user target passes through unchanged
+ * (the backend's "the run has not started" rejection is the error surface);
+ * any other target is identity (an assistant run's chrome keys on A, which is
+ * already the run's end).
+ * @param messageId the action-target message id
+ * @returns the id run-granular actions should act on
+ */
+declare function resolveRunTarget(messageId: string): string;
 
 declare interface Window {
 	buildTree(): void;
@@ -70,6 +82,7 @@ declare interface Window {
 	};
 	branchPointOf(anchor: Message, topmost: Message): Message;
 	variantCarrierOf(head: Message, branchPoint: Message): Message;
+	resolveRunTarget(messageId: string): string;
 	reapplyInProgressEllipsis(): void;
 	subtreeHasUnseen(nodeId: string): boolean;
 	applyJustSeenBorders(): void;
