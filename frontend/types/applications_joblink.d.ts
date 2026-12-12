@@ -1,5 +1,5 @@
 /**
- * Per-row "Chat" action: link-at-birth is gone — the model links the job
+ * Per-row "Chat" action: link-at-birth is gone - the model links the job
  * via its tools.
  */
 
@@ -13,7 +13,7 @@ declare function updateConversationJobDisplay(
 	applicationIds: string[],
 ): Promise<void>;
 /**
- * Soft-unlink a job from the open conversation — a later touch re-links.
+ * Soft-unlink a job from the open conversation - a later touch re-links.
  */
 declare function unlinkConversationApplication(
 	applicationId: string,

@@ -153,7 +153,7 @@ function wirePanelCapture(i, form) {
 
 /**
  * Show the bar for a run paused on ask_calibration call(s). Rebuilds from
- * scratch — a re-render resets the local capture (mirrors the reload
+ * scratch - a re-render resets the local capture (mirrors the reload
  * behavior).
  * @param {string} terminalId the paused run's terminal node id (a C/R leaf)
  * @param {Array<{id: string, question: string, choices: string[], preamble: string, tab_name: string}>} askInfos the pending ask_calibration blocks (C order)

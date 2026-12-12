@@ -22,7 +22,7 @@ const BACKEND_URL = SETUP.backendUrl;
 const REQUEST_TIMEOUT_SECS = SETUP.requestTimeoutSecs;
 
 /**
- * @param {string} path — e.g. '/conversations'
+ * @param {string} path - e.g. '/conversations'
  * @returns {string}
  */
 function api(path) {

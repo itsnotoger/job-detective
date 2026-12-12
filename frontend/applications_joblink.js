@@ -1,6 +1,6 @@
 /// <reference path="./global.d.ts" />
 /**
- * Membership UI for the conversation header; link-at-birth is gone — the model
+ * Membership UI for the conversation header; link-at-birth is gone - the model
  * links jobs via its tools, the user soft-unlinks from the header.
  */
 
@@ -21,7 +21,7 @@ async function ensureApplicationsLoaded() {
 }
 
 /**
- * A fresh conversation starts unlinked — the model links the job via its tools
+ * A fresh conversation starts unlinked - the model links the job via its tools
  * during chat.
  * @param {string} applicationId
  */

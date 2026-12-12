@@ -188,7 +188,7 @@ function clearActiveStreamIf(stream) {
 async function onGenerationTerminal(conversationId, stream) {
 	clearActiveStreamIf(stream);
 	if (isOpenConv(conversationId)) {
-		// Persist the current navigation BEFORE the sync: syncConversation wholesale-replaces bvcv from the stored view, which may point at another branch — persisting first prevents the stored view yanking the viewport back.
+		// Persist the current navigation BEFORE the sync: syncConversation wholesale-replaces bvcv from the stored view, which may point at another branch - persisting first prevents the stored view yanking the viewport back.
 		await window.persistViewNow(conversationId);
 		await syncConversation(conversationId);
 	}

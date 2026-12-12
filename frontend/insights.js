@@ -1,6 +1,6 @@
 /// <reference path="./global.d.ts" />
 /**
- * Insights + Data explorer views. Window globals (file:// constraint —
+ * Insights + Data explorer views. Window globals (file:// constraint -
  * no ES modules).
  */
 
@@ -16,7 +16,7 @@ function escapeHtml(str) {
 
 /**
  * The wizard's static example insight questions: natural language, not raw
- * SQL — the query_sql tool translates each into a read-only query.
+ * SQL - the query_sql tool translates each into a read-only query.
  */
 const INSIGHT_EXAMPLE_QUESTIONS = [
 	"How many applications am I tracking, and what stage is each at?",
@@ -91,8 +91,8 @@ function renderInsightsView() {
 
 /**
  * Launcher: start a new INSIGHT conversation. Marks the PENDING kind
- * 'insight' so the first chat POST — which actually creates the conversation
- * — is tagged kind: 'insight' (consumed by that creation). Set AFTER
+ * 'insight' so the first chat POST - which actually creates the conversation
+ * - is tagged kind: 'insight' (consumed by that creation). Set AFTER
  * createNewConversation, which clears any prior pending kind.
  */
 function createInsightConversation() {
@@ -101,7 +101,7 @@ function createInsightConversation() {
 }
 
 /**
- * @param {string} question — the example question to prefill.
+ * @param {string} question - the example question to prefill.
  */
 function createInsightConversationWithExample(question) {
 	createInsightConversation();
@@ -158,7 +158,7 @@ function renderDataExplorerView() {
 /**
  * Run the Data explorer query via POST /query {query}. Guard rejections
  * (non-SELECT, out-of-scope table, multi-statement) come back 400 with the
- * exact reason — surfaced verbatim.
+ * exact reason - surfaced verbatim.
  */
 async function handleDataExplorerRun() {
 	const slot = JD.state.dataExplorer;

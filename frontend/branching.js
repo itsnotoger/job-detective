@@ -30,10 +30,10 @@ function setConversationId(id) {
  * Adopt the branch's backend-allocated node. No view flush before adoption:
  * the backend 400s a dense bvcv referencing missing children
  * (backend/src/handlers/bvcv.rs validate_dense_bvcv).
- * @param {Message} node — the provisional node (from the status line or the
+ * @param {Message} node - the provisional node (from the status line or the
  *   first relayed row, already mapped via messageFromWireRow)
  * @param {string} branchPointId
- * @param {string} convId — the conversation captured at the op's start
+ * @param {string} convId - the conversation captured at the op's start
  */
 function adoptBranchNode(node, branchPointId, convId) {
 	JD.state.messageById[node.id] = node;
@@ -366,8 +366,8 @@ function flushViewOnPagehide() {
 
 /**
  * Navigate by user run. Branch-point/variant mechanics: tree.js + CLAUDE.md glossary (Run/Variant).
- * @param {string} messageId — the card's final-leaf id to navigate from
- * @param {number} direction — -1 for previous, 1 for next
+ * @param {string} messageId - the card's final-leaf id to navigate from
+ * @param {number} direction - -1 for previous, 1 for next
  */
 function navigateBranch(messageId, direction) {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (

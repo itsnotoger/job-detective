@@ -98,7 +98,7 @@ function partitionRuns(pathNodes) {
 }
 
 /**
- * @param {Array<Message>} runNodes — the run's nodes in path order.
+ * @param {Array<Message>} runNodes - the run's nodes in path order.
  * @returns {boolean}
  */
 function isKeepableRun(runNodes) {

@@ -4,8 +4,8 @@ import { Window as HappyDomWindow } from "happy-dom";
 
 /**
  * CSS-spec mechanism: a non-`visible` overflow on one axis makes the other compute to `auto`, so `#apps-list-pane` (`overflow-x: auto`)
- * is a scroll-container flex item whose automatic minimum size is 0 — the only shrinkable flex child of `#applications-view`; hence `flex-shrink: 0` on the pane.
- * happy-dom has no layout engine, so this test asserts the computed style of the real `page-applications.css` declaration — it guards the declaration, not layout behavior.
+ * is a scroll-container flex item whose automatic minimum size is 0 - the only shrinkable flex child of `#applications-view`; hence `flex-shrink: 0` on the pane.
+ * happy-dom has no layout engine, so this test asserts the computed style of the real `page-applications.css` declaration - it guards the declaration, not layout behavior.
  */
 
 const win = new HappyDomWindow();

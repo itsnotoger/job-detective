@@ -5,7 +5,7 @@
  */
 
 /**
- * @param {Array<Message>} run — the region's nodes in path order.
+ * @param {Array<Message>} run - the region's nodes in path order.
  * @returns {{ proper: Array<Message>, trailing: Array<Message> } | null}
  */
 function splitTrailingSynthetics(run) {
@@ -22,10 +22,10 @@ function splitTrailingSynthetics(run) {
 
 /**
  * The icon is a child of the message card, not a top-level child of #messages
- * — the flat data-msg-id model (clearMessagesExcept, render_core.js) must stay
+ * - the flat data-msg-id model (clearMessagesExcept, render_core.js) must stay
  * intact.
- * @param {number} startCount — child count before the fallback tier rendered.
- * @param {unknown} err — the thrown value, shown verbatim in each icon's title.
+ * @param {number} startCount - child count before the fallback tier rendered.
+ * @param {unknown} err - the thrown value, shown verbatim in each icon's title.
  */
 function markFallbackMessages(startCount, err) {
 	if (!JD.state.developerMode) return;
@@ -46,8 +46,8 @@ function markFallbackMessages(startCount, err) {
 /**
  * The run_id model (user-run recognition, chat-flow vs. branch-flow notices)
  * lives in types/tree.d.ts and types/conversation_continue.d.ts.
- * @param {Array<Message>} run — the region's nodes in path order.
- * @param {boolean} onPath — whether this run is on the active path.
+ * @param {Array<Message>} run - the region's nodes in path order.
+ * @param {boolean} onPath - whether this run is on the active path.
  */
 function appendTurnRobust(run, onPath) {
 	if (
@@ -75,7 +75,7 @@ function appendTurnRobust(run, onPath) {
 		}
 		// Re-capture right before rendering: if the split's appendTurn
 		// threw after appending its user card, that orphan is already in
-		// the DOM — the icons go on the cards rendered below, not the
+		// the DOM - the icons go on the cards rendered below, not the
 		// orphan.
 		const startCount = messagesDiv.children.length;
 		if (run[0].role === "user") {

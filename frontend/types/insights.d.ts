@@ -1,4 +1,4 @@
-/** insights.d.ts — insights + data explorer (insights.js). */
+/** insights.d.ts - insights + data explorer (insights.js). */
 
 interface JDDataExplorerState {
 	status: JDViewStatus;
@@ -20,7 +20,7 @@ interface JDQueryResponse {
 declare function renderInsightsView(): void;
 declare function createInsightConversation(): void;
 /**
- * @param question — the example question to prefill.
+ * @param question - the example question to prefill.
  */
 declare function createInsightConversationWithExample(question: string): void;
 declare function renderDataExplorerView(): void;

@@ -119,7 +119,7 @@ const loadedTexts = [];
 for (const resolved of resolvedSrcs) {
 	loadedTexts.push(await Deno.readTextFile(resolved));
 }
-// biome-ignore lint/security/noGlobalEval: deliberate — classic-script fidelity
+// biome-ignore lint/security/noGlobalEval: deliberate - classic-script fidelity
 globalThis.eval(loadedTexts.join(";\n"));
 
 window.discoverActiveGenerations = async () => {};
@@ -162,7 +162,7 @@ function buttonIn(scope, label) {
 /**
  * happy-dom has no layout engine, so the browser's clamp on an emptied list
  * is emulated here: the observer zeroes #background-view's scrollTop whenever
- * #questions-list empties — the atomic swap must keep the count at zero.
+ * #questions-list empties - the atomic swap must keep the count at zero.
  * @returns {{ emptied: () => number, disconnect: () => void }}
  */
 function installEmptyPhaseWatcher() {

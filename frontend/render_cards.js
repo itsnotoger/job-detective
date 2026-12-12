@@ -66,7 +66,7 @@ function appendNeutralBox(node, onPath) {
 }
 
 /**
- * FORM DOM only — multi_input_bar.js owns the per-choice/per-Skip capture
+ * FORM DOM only - multi_input_bar.js owns the per-choice/per-Skip capture
  * and the ONE global submit.
  * @param {{id: string, question: string, choices: string[], preamble: string, tab_name: string}} info
  * @returns {HTMLElement}
@@ -230,7 +230,7 @@ function appendRunCard(members, onPath) {
 	} else {
 		// A C/R terminal (a run in progress, resumable): chrome keeps the variant
 		// switcher (sibling navigation belongs at the end of a run regardless of the
-		// terminal's role — showSiblings re-enables it for non-assistant roles) and
+		// terminal's role - showSiblings re-enables it for non-assistant roles) and
 		// Branch as the start-over path (a new sibling variant re-runs the run,
 		// without finalizing or navigating; branchMessage's in-flight gate still
 		// protects an actively streaming run).
@@ -265,7 +265,7 @@ function appendRunCard(members, onPath) {
 
 /**
  * @param {Message} uNode
- * @param {Message} nNode — the user-run notice, the run's leaf (run_id
+ * @param {Message} nNode - the user-run notice, the run's leaf (run_id
  *     `'r_' || U.id`, or NULL for legacy data).
  * @param {boolean} onPath
  * @returns {string}

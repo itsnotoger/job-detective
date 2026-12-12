@@ -1,4 +1,4 @@
-/* gate.css — Plan 0159: the full-page connection gate.
+/* gate.css - Plan 0159: the full-page connection gate.
    Single fixed overlay above the shell (same z-index as the onboarding
    sheet). The card is the only chrome: centered, one border, nothing
    decorative. Red is reserved for the failed state, matching the app's

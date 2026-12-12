@@ -81,7 +81,7 @@
 }
 
 /* The origin pill matches the conversation-header pill (.conversation-job-chip):
-   clickable, no underline, chip padding — the pill chrome (rounded, gray, border)
+   clickable, no underline, chip padding - the pill chrome (rounded, gray, border)
    comes from the shared.css group. Long titles truncate with the sidebar's standard
    ellipsis (white-space: nowrap + overflow: hidden + text-overflow: ellipsis). */
 .calibration-qa-origin {

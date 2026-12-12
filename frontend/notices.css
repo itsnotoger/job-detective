@@ -11,7 +11,7 @@
 	max-height: 12rem;
 }
 
-/* Deliberately NOT dev-gated — a repair signal for the real user. */
+/* Deliberately NOT dev-gated - a repair signal for the real user. */
 .render-diagnostic-heading {
 	font-weight: 700;
 	font-size: var(--jd-fs-lg);
@@ -81,7 +81,7 @@
 }
 
 /* The 400 action slot: a red-accent action INSIDE the error bubble (the
-   error-section .retry-btn pattern in messages.css — the closest existing
+   error-section .retry-btn pattern in messages.css - the closest existing
    control). */
 .conversation-error-bubble .error-action-btn {
 	margin-top: var(--jd-sp-sm);
@@ -220,7 +220,7 @@
 	opacity: 0.55;
 }
 
-/* Contract drift: the backend sent a violation type with no copy entry — the raw type is the label. */
+/* Contract drift: the backend sent a violation type with no copy entry - the raw type is the label. */
 .validation-panel .validation-missing-copy {
 	flex: 1 1 100%;
 	font-size: var(--jd-fs-sm);

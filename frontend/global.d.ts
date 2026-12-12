@@ -1,5 +1,5 @@
 /**
- * global.d.ts — thin aggregator for the frontend's ambient type declarations.
+ * global.d.ts - thin aggregator for the frontend's ambient type declarations.
  * Triple-slash references are transitive, so one reference pulls in every concern file.
  */
 
