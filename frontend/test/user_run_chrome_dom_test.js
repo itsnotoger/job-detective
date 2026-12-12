@@ -225,3 +225,28 @@ Deno.test("user-run chrome: the connector is drawn in dev mode and absent in nor
 	if (uCard2.querySelector("svg.user-run-connector"))
 		throw new Error("normal mode must NOT draw a connector");
 });
+
+Deno.test("user-run chrome: the connector visibility rides the head card's reveal lifecycle (DD-10)", async () => {
+	const css = await Deno.readTextFile(
+		new URL("../messages.css", import.meta.url),
+	);
+	const base = /\.user-run-connector\s*\{([^}]*)\}/.exec(css);
+	if (!base)
+		throw new Error("messages.css: the .user-run-connector rule is missing");
+	if (!/visibility:\s*hidden\s*;/.test(base[1]))
+		throw new Error(
+			"messages.css: .user-run-connector must declare visibility: hidden (the connector paints only while the shelf is revealed)",
+		);
+	const reveal =
+		/\.user-run-head:hover\s+\.user-run-connector\s*,\s*\.user-run-head:focus-within\s+\.user-run-connector\s*\{([^}]*)\}/.exec(
+			css,
+		);
+	if (!reveal)
+		throw new Error(
+			"messages.css: the .user-run-head:hover/:focus-within reveal of .user-run-connector is missing",
+		);
+	if (!/visibility:\s*visible\s*;/.test(reveal[1]))
+		throw new Error(
+			"messages.css: the connector reveal must declare visibility: visible",
+		);
+});
