@@ -21,6 +21,7 @@ declare var attachMessageChrome: (
 		hideFork?: boolean;
 		hideDelete?: boolean;
 		hideContinue?: boolean;
+		showContinue?: boolean;
 		showSiblings?: boolean;
 		showBranch?: boolean;
 	},

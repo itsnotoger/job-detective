@@ -28,7 +28,10 @@
 	min-width: 18rem;
 	justify-self: end;
 	margin-inline-start: 10%;
-	border-end-end-radius: 2px;
+	/* Squared bottom corners (DD-10, plan 0105): the chrome shelf
+	   (radius 0 0 6px 6px) butts flush against the card's bottom edge. */
+	border-end-end-radius: 0;
+	border-end-start-radius: 0;
 }
 
 .assistant {
@@ -254,12 +257,35 @@ button:disabled {
 .user .msg-actions {
 	justify-content: flex-end;
 	inset-inline-start: auto;
-	inset-inline-end: var(--jd-sp-sm);
+	/* Literal per the mockup/DD-10 (plan 0105): no spacing token equals
+	   1.25rem; the inset keeps the shelf off the card's right edge. */
+	inset-inline-end: 1.25rem;
 }
 
 .message.notice.user-run-notice .msg-actions {
 	justify-content: center;
 	margin-inline: auto;
+}
+
+/* DD-10 (plan 0105): the measured-geometry bridge from a user-run head's
+   chrome shelf to the centered notice. The overlay is a child of the head
+   card; the path extends below the card box, so it must not clip. Colors
+   ride the amber notice tokens; the geometry is set from JS. */
+.user-run-connector {
+	position: absolute;
+	inset: 0;
+	overflow: visible;
+	pointer-events: none;
+}
+
+.user-run-connector path {
+	fill: none;
+	stroke: var(--jd-amber-border);
+	stroke-width: 2;
+}
+
+.user-run-connector polygon {
+	fill: var(--jd-amber);
 }
 
 .msg-action-btn {
