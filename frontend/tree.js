@@ -372,6 +372,44 @@ function isBranchingPoint(node) {
 }
 
 /**
+ * Canonical remap from an action target to its run target (plan 0105 DD-1:
+ * the run is the unit of action). Run-granular actions that address the wire
+ * must act on the whole run, so a user-role target resolves to its viewed
+ * notice child; every other case is identity:
+ * - user-role target with children: the viewed notice child (BVCV resolution
+ *   mirroring the extendToLeaf descent; a missing bvcv entry or a no-match
+ *   variant is a contract violation and throws - no fallbacks)
+ * - childless user target: the U id passes through unchanged, so the
+ *   backend's "the run has not started" rejection remains the error surface
+ * - any other target (an assistant run's chrome keys on A, which is already
+ *   the run's end; an unknown id passes through): identity
+ * @param {string} messageId - the action-target message id
+ * @returns {string} the id run-granular actions should act on
+ */
+function resolveRunTarget(messageId) {
+	const target = JD.state.messageById[messageId];
+	if (target?.role === "user") {
+		const children = JD.state.childrenByParent.get(messageId);
+		if (children && children.length > 0) {
+			const v = JD.state.bvcv[messageId];
+			if (v === undefined) {
+				throw new Error(
+					"The bvcv is dense over U nodes - every U node with at least one child carries an entry - so a missing entry is a bvcv contract violation.",
+				);
+			}
+			const found = children.find((c) => c.variant === v);
+			if (!found) {
+				throw new Error(
+					`Stale navigation - the bvcv entry for U ${messageId} points at variant ${v}, but no child of U carries that variant.`,
+				);
+			}
+			return found.id;
+		}
+	}
+	return messageId;
+}
+
+/**
  * @param {Message} anchor
  * @param {Message} topmost
  * @returns {Message}
@@ -487,6 +525,7 @@ window.extendToLeaf = extendToLeaf;
 window.renderTree = renderTree;
 window.renderNavigation = renderNavigation;
 window.resolveRunAnchor = resolveRunAnchor;
+window.resolveRunTarget = resolveRunTarget;
 window.branchPointOf = branchPointOf;
 window.variantCarrierOf = variantCarrierOf;
 window.isKeepableRun = isKeepableRun;
