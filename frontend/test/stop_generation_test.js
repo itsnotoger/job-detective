@@ -69,7 +69,7 @@ Deno.test("0158: stopping a NEW chat's generation clears the sidebar generating 
 
 	// The stop: the backend cancels the generation, but the frontend's
 	// POST / stream is still open (the provider may never deliver a byte).
-	// The sidebar indicator must clear NOW — it must not depend on the
+	// The sidebar indicator must clear NOW - it must not depend on the
 	// stream's terminal line arriving.
 	await window.stopGeneration(minted);
 	await settle();

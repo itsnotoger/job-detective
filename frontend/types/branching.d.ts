@@ -1,4 +1,4 @@
-/** branching.d.ts — edit ops + navigation (branching.js). */
+/** branching.d.ts - edit ops + navigation (branching.js). */
 
 declare function setConversationId(id: string): void;
 /**
@@ -31,7 +31,7 @@ declare function cancelViewFlush(): void;
  */
 declare function persistViewNow(convId: string): Promise<void>;
 /**
- * Best-effort keepalive PUT flush of the current bvcv map on page hide —
+ * Best-effort keepalive PUT flush of the current bvcv map on page hide -
  * durably persists the last navigation, which the debounced flushView may
  * not have landed yet (the reload-edge fix). Never throws (the page is
  * going away).

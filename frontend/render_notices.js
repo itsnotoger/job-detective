@@ -152,7 +152,7 @@ function dropDeadSurfaces(entry) {
 /**
  * @param {string} convId
  * @param {HTMLElement} el
- * @param {string} text — the surface's trimmed text (the wiggle key).
+ * @param {string} text - the surface's trimmed text (the wiggle key).
  * @param {SurfaceKind} kind
  */
 function registerSurface(convId, el, text, kind) {
@@ -166,7 +166,7 @@ function registerSurface(convId, el, text, kind) {
 }
 
 /**
- * @param {Message} node — the synthetic notice node (one text block).
+ * @param {Message} node - the synthetic notice node (one text block).
  * @returns {{ preamble: string, markerLines: string[] }}
  */
 function splitNoticeContent(node) {
@@ -189,7 +189,7 @@ function splitNoticeContent(node) {
 }
 
 /**
- * @param {{ preamble: string, markerLines: string[] }} parts — the output of
+ * @param {{ preamble: string, markerLines: string[] }} parts - the output of
  * splitNoticeContent.
  * @returns {HTMLDivElement | null}
  */
@@ -217,12 +217,12 @@ function buildNoticeBody(parts) {
 
 /**
  * Append ONE chat-flow synthetic staleness-notice node (run_id NULL) as a
- * STANDALONE amber block between the user card and the assistant card — no
+ * STANDALONE amber block between the user card and the assistant card - no
  * chrome: `attachMessageChrome` is keyed on the card's run (`run_id`), which
- * a standalone notice lacks. (The branch-flow interior notice — a run MEMBER
- * hanging between the U node and the run head — renders INSIDE the assistant
+ * a standalone notice lacks. (The branch-flow interior notice - a run MEMBER
+ * hanging between the U node and the run head - renders INSIDE the assistant
  * card via `appendTurn`, not here.)
- * @param {Message} node — the synthetic notice node (one text block, run_id
+ * @param {Message} node - the synthetic notice node (one text block, run_id
  * NULL).
  * @returns {string} the rendered node's id.
  */
@@ -247,7 +247,7 @@ function appendNotice(node) {
 }
 
 /**
- * @param {string} text — the bubble's content text.
+ * @param {string} text - the bubble's content text.
  * @param {{ color: string, extraClass?: string, action?: JDErrorBubbleAction }} opts
  * @returns {HTMLElement}
  */
@@ -327,7 +327,7 @@ function appendStrayRegistered(convId, text, opts, kind) {
 
 /**
  * @param {string} conversationId
- * @param {string} text — the raw error text (never a generic fallback).
+ * @param {string} text - the raw error text (never a generic fallback).
  */
 function showRunFailure(conversationId, text) {
 	if (!conversationId) {
@@ -452,7 +452,7 @@ function unregisterSurface(convId, el) {
 }
 
 /**
- * @param {string} convId — the conversation the guarded generation belongs to.
+ * @param {string} convId - the conversation the guarded generation belongs to.
  */
 function showInflightGuard(convId) {
 	const existing = messagesDiv.querySelector(".inflight-guard-bubble");
@@ -493,14 +493,14 @@ function diagnosticSnippet(blocks) {
 
 /**
  * Render a loud inline diagnostic for a conversation region that failed to
- * render: the region's nodes plus the thrown error VERBATIM (raw — never
- * obfuscated). Always visible, NOT dev-gated — a repair signal for the real
+ * render: the region's nodes plus the thrown error VERBATIM (raw - never
+ * obfuscated). Always visible, NOT dev-gated - a repair signal for the real
  * user. No repair: it shows what's there; it does not re-partition,
  * re-render the broken region, or make it branchable/editable.
- * @param {Array<Message | [string, number]>} nodes — the region's nodes in
+ * @param {Array<Message | [string, number]>} nodes - the region's nodes in
  * path order, or the active-path [id, variant] pairs when the node objects
  * are not fully available (a path-resolution failure).
- * @param {unknown} err — the thrown value, shown verbatim.
+ * @param {unknown} err - the thrown value, shown verbatim.
  */
 function appendTurnDiagnostic(nodes, err) {
 	const messageEl = document.createElement("div");

@@ -1,4 +1,4 @@
-/** gate.d.ts — the full-page connection gate (plan 0159, gate.js). */
+/** gate.d.ts - the full-page connection gate (plan 0159, gate.js). */
 
 /**
  * "setup-missing": .jd-config.js absent or incomplete, so setup never ran.

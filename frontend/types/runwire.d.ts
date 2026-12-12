@@ -6,13 +6,13 @@
  * completion marker are documented on `JDGenerationStreamLine`,
  * types/generations.d.ts), and ends in a terminal line: an error line (no
  * completion follows), a `stopped` line (an explicit stop), or a final line
- * WITHOUT a `type` field — the full endpoint-specific completion response
+ * WITHOUT a `type` field - the full endpoint-specific completion response
  * (JDChatResponse / JDBranchResponse / JDContinueResponse). These types are
  * the wire contract.
  */
 
 /**
- * One persisted message row — byte-identical to one row of
+ * One persisted message row - byte-identical to one row of
  * `GET /conversations/:id` (the `ApiConversationMessage` load shape).
  * `content` is the decoded content-block array, and `role` names the node
  * kind (the JDRole values, typed `string` on the wire).
@@ -31,7 +31,7 @@ interface JDWireMessage {
 	stop_reason: string | null;
 	provisional: boolean;
 	/**
-	 * The node's unseen flag: `revision > last_seen_revision` — content
+	 * The node's unseen flag: `revision > last_seen_revision` - content
 	 * committed on this node after the last seen-mark on it. Raw DB derivation
 	 * at read time; `GET /conversations/:id` overrides it to `false` for the
 	 * viewed path's nodes in the same response that marks them seen (their ids
@@ -112,7 +112,7 @@ interface JDContinueRequest {
 
 /**
  * The continue completion line. NOTE: unlike chat/branch it carries NO
- * `branch_viewed_child_variant` — the authoritative bvcv comes from the
+ * `branch_viewed_child_variant` - the authoritative bvcv comes from the
  * subsequent `GET /conversations/:id` (syncConversation). `completed` is true
  * only at a terminal A.
  */

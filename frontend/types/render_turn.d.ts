@@ -8,8 +8,8 @@ declare function appendMessage(
 	onPath?: boolean,
 ): string;
 /**
- * @param run — the turn's nodes in path order
- * @param onPath — whether this turn is on the active path
+ * @param run - the turn's nodes in path order
+ * @param onPath - whether this turn is on the active path
  * @returns the run's terminal node's id
  */
 declare function appendTurn(run: Array<Message>, onPath: boolean): string;

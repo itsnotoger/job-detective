@@ -1,4 +1,4 @@
-/** translations.d.ts — frontend-owned copy (translations.js). */
+/** translations.d.ts - frontend-owned copy (translations.js). */
 
 declare const VIOLATION_COPY: {
 	invariant: JDViolationCopy;

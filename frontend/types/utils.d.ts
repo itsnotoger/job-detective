@@ -6,7 +6,7 @@ declare function formatCalibrationProvenance(createdBy: string): {
 };
 
 /**
- * An explicit, user-initiated stop — a distinguishable terminal, not a
+ * An explicit, user-initiated stop - a distinguishable terminal, not a
  * failure. The caller must not restore the input: it clears it, shows a
  * neutral notice, and does the final sync.
  */
@@ -18,7 +18,7 @@ declare class RunStoppedError extends Error {
 /**
  * The run's stream ended in an error line (a provider or transport failure
  * mid-run). `message` carries the raw detail; `conversationId` is the error
- * line's `conversation_id` (null when the line predates the field) — for a
+ * line's `conversation_id` (null when the line predates the field) - for a
  * new chat, the error line is the only place the backend-minted id reaches
  * the client.
  */
@@ -54,7 +54,7 @@ declare function readRunResponse<T>(
  * @param endpoint the label used in the log lines (e.g. "GET /generations")
  * @param condition the short condition string (e.g. "HTTP 500", "non-JSON response")
  * @param detail raw detail, logged only on the first failure of the streak
- * @param silent true when the browser already logged this failure (network level — the stackable `GET <url> net::ERR_*` line)
+ * @param silent true when the browser already logged this failure (network level - the stackable `GET <url> net::ERR_*` line)
  */
 declare function recordRequestFailure(
 	endpoint: string,
@@ -69,7 +69,7 @@ declare function recordRequestFailure(
 declare function recordRequestSuccess(endpoint: string): void;
 
 /**
- * @param opts `{ streaming?: boolean }` — idle-timeout mode for streaming bodies.
+ * @param opts `{ streaming?: boolean }` - idle-timeout mode for streaming bodies.
  */
 declare function jdFetch(
 	input: RequestInfo | URL,

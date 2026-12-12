@@ -1,10 +1,10 @@
 /// <reference path="../global.d.ts" />
 /// <reference lib="deno.ns" />
 /**
- * utils_test.js — unit tests for `readRunResponse`'s terminal shapes.
+ * utils_test.js - unit tests for `readRunResponse`'s terminal shapes.
  *
  * Run from outside the frontend config dir with `--no-check`: `deno test`'s default
- * lib lacks the DOM the shared global .d.ts needs — there, `deno check --check-js .`
+ * lib lacks the DOM the shared global .d.ts needs - there, `deno check --check-js .`
  * is the type-checking authority.
  */
 

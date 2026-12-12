@@ -76,7 +76,7 @@ function getActiveViewId() {
 
 /**
  * @param {"checking" | "ok" | "err"} status
- * @param {string} detail — human-readable status text.
+ * @param {string} detail - human-readable status text.
  */
 function setConnectivity(status, detail) {
 	const el = /** @type {HTMLElement | null} */ (
@@ -246,8 +246,8 @@ function updateToolToggles() {
 }
 
 /**
- * @param {string} bagName — the toggled bag's name.
- * @param {boolean} enabled — the checkbox's new state.
+ * @param {string} bagName - the toggled bag's name.
+ * @param {boolean} enabled - the checkbox's new state.
  */
 function handleToolBagToggle(bagName, enabled) {
 	const bag = toolBags.find((b) => b.name === bagName);
@@ -280,7 +280,7 @@ function updateReasoningToggle() {
 }
 
 /**
- * @param {boolean} enabled — the checkbox's new state.
+ * @param {boolean} enabled - the checkbox's new state.
  */
 function handleReasoningToggle(enabled) {
 	JD.state.generateReasoning = enabled;
@@ -297,7 +297,7 @@ function updateCacheTtlSelect() {
 }
 
 /**
- * @param {JDCacheTtl} value — the select's new value.
+ * @param {JDCacheTtl} value - the select's new value.
  */
 function handleCacheTtlChange(value) {
 	JD.state.cacheTtl = value;
@@ -313,7 +313,7 @@ function updateDeveloperModeToggle() {
 }
 
 /**
- * @param {boolean} enabled — the checkbox's new state.
+ * @param {boolean} enabled - the checkbox's new state.
  */
 function handleDeveloperModeToggle(enabled) {
 	JD.state.developerMode = enabled;

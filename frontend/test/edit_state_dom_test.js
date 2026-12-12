@@ -3,7 +3,7 @@
 import { Window as HappyDomWindow } from "happy-dom";
 
 /**
- * edit_state_dom_test.js — the edit-state chrome language and its
+ * edit_state_dom_test.js - the edit-state chrome language and its
  * ownership contracts (full classic-script closure harness).
  */
 
@@ -151,7 +151,7 @@ const loadedTexts = [];
 for (const resolved of resolvedSrcs) {
 	loadedTexts.push(await Deno.readTextFile(resolved));
 }
-// biome-ignore lint/security/noGlobalEval: deliberate — classic-script fidelity
+// biome-ignore lint/security/noGlobalEval: deliberate - classic-script fidelity
 globalThis.eval(loadedTexts.join(";\n"));
 
 // No-op the generations poll: a recurring 2s setTimeout that would hang the Deno test runner.
@@ -653,7 +653,7 @@ Deno.test("R4 item 6: R7 no-flip on open — sync seeds activeGenerations from i
 	}
 	assertForkAlwaysEnabled(messagesDiv);
 
-	// A null-seq sync does NOT clear the bit — clearing is owned by the generations poll.
+	// A null-seq sync does NOT clear the bit - clearing is owned by the generations poll.
 	conversationDetail = makeDetail(null);
 	const result2 = await window.syncConversation(CONVERSATION_ID);
 	if (result2 === false) {
@@ -792,7 +792,7 @@ Deno.test("op-start shape (branch): branchMessage sets the ops + generation bits
 	);
 	if (!sendBtn) throw new Error("precondition: #send-btn missing");
 
-	// The completion line is the type-less NDJSON terminal (readRunResponse) — no relayed rows, so no adoption and no ellipsis.
+	// The completion line is the type-less NDJSON terminal (readRunResponse) - no relayed rows, so no adoption and no ellipsis.
 	/** @type {{ opsBit: boolean | undefined, genBit: boolean | undefined, send: { label: string, disabled: boolean } | null, viewPuts: number }} */
 	const recorded = {
 		opsBit: undefined,

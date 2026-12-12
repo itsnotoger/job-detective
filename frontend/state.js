@@ -13,7 +13,7 @@ const state = {
 	//   owning op's finally, and stopGeneration's eager delete (stop clears the
 	//   session bits the owning op's finally would clear on stream termination;
 	//   the op's finally re-deletes are no-ops). Gate sites check the CURRENT
-	//   conv; set/clear key on the CAPTURED conv. Fork is a pure write op —
+	//   conv; set/clear key on the CAPTURED conv. Fork is a pure write op -
 	//   sets inflightOps only.
 	// - activeGenerations (the server's set, from the `GET /generations` poll;
 	//   survives reload): the poll wholesale-replaces it, the stream's terminal
@@ -95,7 +95,7 @@ const state = {
 	enabledTools: [],
 	// Whether the model may GENERATE reasoning on the next turn, managed by the
 	// top-bar toggle. Sent dense-in as `generate_reasoning` on POST /, branch,
-	// continue, and derive bodies. Controls generation only — reasoning blocks
+	// continue, and derive bodies. Controls generation only - reasoning blocks
 	// are persisted and re-fed regardless of this flag.
 	generateReasoning: true,
 	// The prompt-cache marker TTL setting (top-bar select), sent dense-in as

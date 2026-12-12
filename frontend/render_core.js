@@ -114,14 +114,14 @@ function plainTextBlocks(blocks) {
 }
 
 /**
- * @param {JDContentBlock} block — a tool_use or tool_result block.
- * @param {string} nodeId — owning node id (for the error message).
- * @param {string | undefined} toolName — the producing tool's name (resolved
+ * @param {JDContentBlock} block - a tool_use or tool_result block.
+ * @param {string} nodeId - owning node id (for the error message).
+ * @param {string | undefined} toolName - the producing tool's name (resolved
  * from the matching tool_use's id); undefined when unresolvable (the neutral
  * fallback box).
  * @returns {HTMLDetailsElement}
  */
-// biome-ignore lint/correctness/noUnusedVariables: cross-file call — render_turn.js / render_cards.js
+// biome-ignore lint/correctness/noUnusedVariables: cross-file call - render_turn.js / render_cards.js
 function buildActivityEntry(block, nodeId, toolName) {
 	if (block.type !== "tool_use" && block.type !== "tool_result") {
 		throw new Error(
@@ -162,13 +162,13 @@ function buildActivityEntry(block, nodeId, toolName) {
 }
 
 /**
- * Build the collapsible reasoning entry — the same entry shape as the tool
+ * Build the collapsible reasoning entry - the same entry shape as the tool
  * entries, for the model's reasoning. The signature is null on this path
  * and deliberately not rendered.
- * @param {JDContentBlock} block — a reasoning block.
+ * @param {JDContentBlock} block - a reasoning block.
  * @returns {HTMLDetailsElement}
  */
-// biome-ignore lint/correctness/noUnusedVariables: cross-file call — render_turn.js / render_cards.js
+// biome-ignore lint/correctness/noUnusedVariables: cross-file call - render_turn.js / render_cards.js
 function buildReasoningEntry(block) {
 	if (block.type !== "reasoning") {
 		throw new Error(
@@ -193,15 +193,15 @@ function buildReasoningEntry(block) {
  * Attach the per-message chrome (variant badge + stale indicator for
  * assistant cards; the unified Edit/Branch/Fork/Delete action set) to a
  * message card element.
- * @param {HTMLElement} messageEl — the card element to attach to.
- * @param {JDRole} role — the card's role; a C/R run terminal passes its
+ * @param {HTMLElement} messageEl - the card element to attach to.
+ * @param {JDRole} role - the card's role; a C/R run terminal passes its
  *   actual non-assistant role (`showBranch` opts back in).
- * @param {string} messageId — the final-leaf node id the chrome's actions
+ * @param {string} messageId - the final-leaf node id the chrome's actions
  *   navigate by.
  * @param {{hideEdit?: boolean, hideFork?: boolean, hideDelete?: boolean, hideContinue?: boolean, showSiblings?: boolean, showBranch?: boolean}} [options]
- *   — action-visibility overrides; see the destructured defaults.
+ *   - action-visibility overrides; see the destructured defaults.
  */
-// biome-ignore lint/correctness/noUnusedVariables: cross-file call — render_turn.js / render_cards.js
+// biome-ignore lint/correctness/noUnusedVariables: cross-file call - render_turn.js / render_cards.js
 function attachMessageChrome(messageEl, role, messageId, options = {}) {
 	const {
 		hideEdit = false,
@@ -213,11 +213,11 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 	} = options;
 	// A provisional node's run_id is self-referencing (it names the node
 	// itself), so the regular leaf → run_id → head chain resolves it like any
-	// other leaf — no provisional shortcut. Chrome rules: see
+	// other leaf - no provisional shortcut. Chrome rules: see
 	// JDMessage.provisional (types/core.d.ts).
 	const provisional = JD.state.messageById[messageId]?.provisional === true;
 	// `busy`: a generation or a local write op is in flight for the open
-	// conversation — the backend 409s writes during a generation, and there
+	// conversation - the backend 409s writes during a generation, and there
 	// is one local writer at a time. Fork and navigation stay allowed.
 	// refreshCardActionChrome re-applies this on state changes without a
 	// re-render.
@@ -382,7 +382,7 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		}
 
 		// Fork is suppressed on a C/R run terminal (a run in progress has no
-		// stable path to clone) and on a provisional node (backend 400 —
+		// stable path to clone) and on a provisional node (backend 400 -
 		// forking.rs).
 		if (!provisional && !hideFork) {
 			const forkBtn = document.createElement("button");
@@ -393,7 +393,7 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 			actions.appendChild(forkBtn);
 		}
 
-		// Delete is the one mutating action kept on a provisional node — the
+		// Delete is the one mutating action kept on a provisional node - the
 		// escape hatch (see JDMessage.provisional).
 		if (!hideDelete) {
 			const deleteBtn = document.createElement("button");

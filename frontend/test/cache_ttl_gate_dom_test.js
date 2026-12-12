@@ -65,7 +65,7 @@ const loadedTexts = [];
 for (const resolved of resolvedSrcs) {
 	loadedTexts.push(await Deno.readTextFile(resolved));
 }
-// biome-ignore lint/security/noGlobalEval: deliberate — classic-script fidelity
+// biome-ignore lint/security/noGlobalEval: deliberate - classic-script fidelity
 globalThis.eval(loadedTexts.join(";\n"));
 
 window.discoverActiveGenerations = async () => {};

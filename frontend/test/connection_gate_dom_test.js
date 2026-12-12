@@ -167,7 +167,7 @@ async function loadApp(opts) {
 		}
 		loadedTexts.push(await Deno.readTextFile(resolved));
 	}
-	// biome-ignore lint/security/noGlobalEval: deliberate — classic-script fidelity
+	// biome-ignore lint/security/noGlobalEval: deliberate - classic-script fidelity
 	globalThis.eval(loadedTexts.join(";\n"));
 	window.discoverActiveGenerations = async () => {};
 	await new Promise((r) => setTimeout(r, 10));

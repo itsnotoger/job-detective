@@ -33,7 +33,7 @@ function appendMessage(role, blocks, messageId, onPath = false) {
 }
 
 /**
- * @param {Array<Message>} run — the turn's nodes in path order.
+ * @param {Array<Message>} run - the turn's nodes in path order.
  * @param {boolean} onPath
  * @returns {string} the run's terminal node's id.
  */
@@ -64,7 +64,7 @@ function appendTurn(run, onPath) {
 			: null;
 	const runStart = stalenessNotice ? 3 : notice ? 2 : 1;
 
-	// A childless U (all runs under it deleted) is a leaf — the viewed path
+	// A childless U (all runs under it deleted) is a leaf - the viewed path
 	// ends at the question. No notice follows it: notices follow only a
 	// COMPLETED assistant turn.
 	if (run.length === 1) {
@@ -130,12 +130,12 @@ function appendTurn(run, onPath) {
 
 	if (isUserRunNotice) {
 		// Continued user run: the [U, N] unit renders via appendUserRun
-		// (render_cards.js) — the chrome-LESS U card + dev-gated user-run N block.
+		// (render_cards.js) - the chrome-LESS U card + dev-gated user-run N block.
 		appendUserRun(userNode, notice, onPath);
 	} else {
 		appendMessage(userNode.role, userNode.content, userNode.id, onPath);
 
-		// Chat-flow notice: a standalone block between the two cards —
+		// Chat-flow notice: a standalone block between the two cards -
 		// appendNotice (render_notices.js) dev-gates it (no DOM in normal mode).
 		if (notice && !isBranchNotice) {
 			appendNotice(notice);

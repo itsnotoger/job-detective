@@ -456,7 +456,7 @@ Deno.test("SEND tag: tag 2 fires the real send path with its final text; the sur
 	});
 	click(tag2);
 	// Dispatch-time retirement (manual review finding 5): the landing must
-	// already be gone while the stream is still empty — the user is in the
+	// already be gone while the stream is still empty - the user is in the
 	// regular chat view watching the provisional ellipsis, not stuck on the
 	// scene waiting for the reply.
 	if (document.getElementById("onboarding-landing") !== null)

@@ -55,8 +55,8 @@ function closeJdMenu() {
 }
 
 /**
- * @param {HTMLElement} anchor — the button the menu anchors to.
- * @param {Array<JDMenuItem>} items — the menu entries, in order.
+ * @param {HTMLElement} anchor - the button the menu anchors to.
+ * @param {Array<JDMenuItem>} items - the menu entries, in order.
  */
 function openJdMenu(anchor, items) {
 	closeJdMenu();
@@ -276,7 +276,7 @@ let renameError = null;
 
 /**
  * @param {string} convId
- * @param {string} currentTitle — the row's stored title.
+ * @param {string} currentTitle - the row's stored title.
  */
 function enterRename(convId, currentTitle) {
 	if (renameError && renameError.convId === convId) renameError = null;

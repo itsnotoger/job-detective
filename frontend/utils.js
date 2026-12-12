@@ -337,10 +337,10 @@ window.readRunResponse = readRunResponse;
 const failureStreaks = new Map();
 
 /**
- * @param {string} endpoint — the label used in the log lines (e.g. "GET /generations")
- * @param {string} condition — the short condition string (e.g. "HTTP 500", "non-JSON response")
- * @param {unknown} detail — raw detail, logged only on the first failure of the streak
- * @param {boolean} silent — true when the browser already logged this failure (network level)
+ * @param {string} endpoint - the label used in the log lines (e.g. "GET /generations")
+ * @param {string} condition - the short condition string (e.g. "HTTP 500", "non-JSON response")
+ * @param {unknown} detail - raw detail, logged only on the first failure of the streak
+ * @param {boolean} silent - true when the browser already logged this failure (network level)
  */
 function recordRequestFailure(endpoint, condition, detail, silent) {
 	let count = failureStreaks.get(endpoint);
@@ -356,7 +356,7 @@ function recordRequestFailure(endpoint, condition, detail, silent) {
 }
 
 /**
- * @param {string} endpoint — the same label passed to recordRequestFailure
+ * @param {string} endpoint - the same label passed to recordRequestFailure
  */
 function recordRequestSuccess(endpoint) {
 	const count = failureStreaks.get(endpoint);

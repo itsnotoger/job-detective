@@ -115,7 +115,7 @@ async function loadApp(conversationsMode) {
 		}
 		return Promise.resolve(jsonResponse({}));
 	};
-	// biome-ignore lint/security/noGlobalEval: deliberate — classic-script fidelity
+	// biome-ignore lint/security/noGlobalEval: deliberate - classic-script fidelity
 	globalThis.eval(scriptsBlob);
 	window.discoverActiveGenerations = async () => {};
 	await new Promise((r) => setTimeout(r, 10));

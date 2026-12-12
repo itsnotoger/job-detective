@@ -3,7 +3,7 @@
 import { Window as HappyDomWindow } from "happy-dom";
 
 /**
- * error_guard_harness.js — the shared classic-script-faithful harness for the
+ * error_guard_harness.js - the shared classic-script-faithful harness for the
  * error-guard test family. UNSEEN-DOT semantics: the sidebar error status (raw
  * text as a tooltip) is shown only while the conversation has not yet been
  * VIEWED. The record lifecycle (record on failure → render-on-open → clear on
@@ -314,7 +314,7 @@ export async function setup() {
 				}),
 			);
 		}
-		// POST / — the chat endpoint: a null conversation_id is MINTED (the stub
+		// POST / - the chat endpoint: a null conversation_id is MINTED (the stub
 		// mirrors the backend); the U node arrives immediately in the stream and
 		// the ERROR line is withheld for releaseHeldError().
 		if (path === "/" && method === "POST") {
@@ -472,7 +472,7 @@ export async function setup() {
 	for (const resolved of resolvedSrcs) {
 		loadedTexts.push(await Deno.readTextFile(resolved));
 	}
-	// biome-ignore lint/security/noGlobalEval: deliberate — classic-script fidelity
+	// biome-ignore lint/security/noGlobalEval: deliberate - classic-script fidelity
 	globalThis.eval(loadedTexts.join(";\n"));
 
 	window.discoverActiveGenerations = async () => {};

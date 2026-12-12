@@ -72,7 +72,7 @@ interface JDApplicationCreateResponse {
 }
 
 /**
- * PUT /applications/:id response. Partial update: absent or null leaves the column unchanged (text/bool present even as "" sets); numeric is tri-state — a value sets, an explicit null clears to NULL. fields_updated counts the columns the request actually set (a clear counts).
+ * PUT /applications/:id response. Partial update: absent or null leaves the column unchanged (text/bool present even as "" sets); numeric is tri-state - a value sets, an explicit null clears to NULL. fields_updated counts the columns the request actually set (a clear counts).
  */
 interface JDApplicationUpdateResponse {
 	status: "updated";
@@ -81,7 +81,7 @@ interface JDApplicationUpdateResponse {
 }
 
 /**
- * DELETE /applications/:id response. links_removed counts the conversation_applications link rows removed (counted in the same transaction — it is the authoritative count); the durable calibration Q&A library is NOT touched.
+ * DELETE /applications/:id response. links_removed counts the conversation_applications link rows removed (counted in the same transaction - it is the authoritative count); the durable calibration Q&A library is NOT touched.
  */
 interface JDApplicationDeleteResponse {
 	status: "deleted";

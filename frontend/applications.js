@@ -1,7 +1,7 @@
 /// <reference path="./global.d.ts" />
 /**
- * Applications view: the jobs — list, create, detail with inline edit,
- * delete. Window globals (file:// constraint — no ES modules); per-view slot
+ * Applications view: the jobs - list, create, detail with inline edit,
+ * delete. Window globals (file:// constraint - no ES modules); per-view slot
  * pattern mirrors insights.js.
  */
 
@@ -596,7 +596,7 @@ async function handleAppsSave(e) {
 }
 
 /**
- * DELETE removes only the m2m link rows — linked conversations survive;
+ * DELETE removes only the m2m link rows - linked conversations survive;
  * the response's links_removed count is authoritative.
  */
 async function handleAppsDelete() {

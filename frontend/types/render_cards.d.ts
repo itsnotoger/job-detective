@@ -1,7 +1,7 @@
 /**
  * Render one node as a NEUTRAL FULL-CONTENT fallback box (the ladder's
- * ultimate fallback). Chrome attach is best-effort — attempted in a
- * try/catch, errors console.warn'd, never swallowed — so a node whose full
+ * ultimate fallback). Chrome attach is best-effort - attempted in a
+ * try/catch, errors console.warn'd, never swallowed - so a node whose full
  * run chain doesn't resolve still renders with its branching point. The
  * delete button is a role-agnostic node-delete (deleteNode), kept decoupled
  * from the chrome so it always works even when the chrome fails to attach:
@@ -10,7 +10,7 @@
  */
 declare function appendNeutralBox(node: Message, onPath: boolean): void;
 /**
- * Render a run's non-U members as ONE assistant card — the run-aware
+ * Render a run's non-U members as ONE assistant card - the run-aware
  * counterpart of `appendTurn`'s card body. `appendTurn` is the source of
  * truth for that card body; keep the two in sync. At a C/R terminal the
  * card suppresses Edit/Fork: a run in progress has nothing to edit or fork
