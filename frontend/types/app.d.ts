@@ -1,16 +1,16 @@
-/** app.d.ts — app shell + backend config (app.js, config.js). */
+/** app.d.ts - app shell + backend config (app.js, config.js). */
 
 declare function api(path: string): string;
 declare function createNewConversation(): void;
 /**
  * Reset the conversation view to a fresh empty state. Does NOT switch views
- * or refresh the sidebar — the caller owns those.
+ * or refresh the sidebar - the caller owns those.
  */
 declare function resetConversationState(): void;
 /**
  * Recompute the Send button's enabled state: enabled iff a model is
  * available AND the open conversation is not in-flight.
- * @param enabled — model availability.
+ * @param enabled - model availability.
  */
 declare function setConnectivity(
 	status: "checking" | "ok" | "err",
@@ -39,6 +39,13 @@ declare function switchView(
 		| "insights"
 		| "data-explorer",
 ): void;
+
+// Ambient global declaration for the config object. Without it, TypeScript
+// infers the property type from the first assignment it sees (see
+// test/jdfetch_timeout_test.js), producing a non-optional type that
+// intersects with Window's `JDConfig | undefined` and drops `undefined`,
+// which breaks later `window.__JD_CONFIG__ = undefined` assignments.
+declare var __JD_CONFIG__: JDConfig | undefined;
 
 declare interface Window {
 	api(path: string): string;
