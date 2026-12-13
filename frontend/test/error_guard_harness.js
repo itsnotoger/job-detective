@@ -27,6 +27,8 @@ import { Window as HappyDomWindow } from "happy-dom";
  *   nextSendConvId: string | null,
  *   nextSendStatus: number | null,
  *   nextSendBody: string | null,
+ *   nextViewFailStatus: number | null,
+ *   nextViewFailBody: string | null,
  *   heldContinue: ReadableStreamDefaultController<Uint8Array> | null,
  *   heldBranch: ReadableStreamDefaultController<Uint8Array> | null,
  *   nextSendHang: boolean,
@@ -119,6 +121,8 @@ export async function setup() {
 		nextSendConvId: null,
 		nextSendStatus: null,
 		nextSendBody: null,
+		nextViewFailStatus: null,
+		nextViewFailBody: null,
 		heldContinue: null,
 		heldBranch: null,
 		nextSendHang: false,
@@ -231,6 +235,50 @@ export async function setup() {
 							status: 200,
 							headers: { "Content-Type": "application/json" },
 						},
+					),
+				);
+			}
+			if (id.endsWith("/view") && method === "PUT") {
+				// Consume-once failure injection (nextViewFailStatus/Body):
+				// production 400s a view flush whose bvcv is missing
+				// branching-point entries. Default (no knob set) stays the
+				// production-accepting 200 below.
+				if (st.nextViewFailStatus !== null) {
+					const failStatus = st.nextViewFailStatus;
+					const failBody = st.nextViewFailBody ?? "";
+					st.nextViewFailStatus = null;
+					st.nextViewFailBody = null;
+					return Promise.resolve(
+						new Response(failBody, {
+							status: failStatus,
+							headers: { "Content-Type": "application/json" },
+						}),
+					);
+				}
+				// Production accepts the view flush with 200 and echoes the
+				// accepted bvcv (status/branch_viewed_child_variant/just_seen/
+				// unseen). Without this route the flush 404s, and under the
+				// "transients are records" policy every navigation would record
+				// a persist-failure transient.
+				/** @type {{ branch_viewed_child_variant?: JDBvcv }} */
+				let sent = {};
+				if (typeof init?.body === "string") {
+					try {
+						sent = JSON.parse(init.body);
+					} catch {
+						sent = {};
+					}
+				}
+				return Promise.resolve(
+					new Response(
+						JSON.stringify({
+							status: "ok",
+							branch_viewed_child_variant:
+								sent.branch_viewed_child_variant ?? {},
+							just_seen: [],
+							unseen: false,
+						}),
+						{ status: 200, headers: { "Content-Type": "application/json" } },
 					),
 				);
 			}

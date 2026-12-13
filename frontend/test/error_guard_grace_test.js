@@ -139,7 +139,7 @@ Deno.test("U11 Q2 (grace expiry): a held transient fades out after CLEAR_GRACE_M
 		);
 	const X = matches0[0];
 
-	w.clearTransientSurfaces(CONVA);
+	w.clearRunFailure(CONVA);
 	if (!X.isConnected)
 		throw new Error(
 			"FAIL: a held transient must stay in the DOM within the grace window",
@@ -161,7 +161,7 @@ Deno.test("U11 Q2 (grace expiry): a held transient fades out after CLEAR_GRACE_M
 	if (!X.isConnected)
 		throw new Error("FAIL: the wiggle must target the held element");
 
-	w.clearTransientSurfaces(CONVA);
+	w.clearRunFailure(CONVA);
 	if (!X.isConnected)
 		throw new Error("FAIL: the re-hold must keep the element in the DOM");
 	w.armHoldExpiry(CONVA);
@@ -200,7 +200,7 @@ Deno.test("U11 Q3 (grace scoping): a different failure appends fresh; the held T
 		);
 	const X = matches0[0];
 
-	w.clearTransientSurfaces(CONVA);
+	w.clearRunFailure(CONVA);
 	w.armHoldExpiry(CONVA);
 	w.showTransientError(T2);
 	const t2s = [

@@ -29,11 +29,12 @@ import { Window as HappyDomWindow } from "happy-dom";
  * is symmetrized with the continue flow (which PUTs the view before its
  * final sync, conversation_continue.js:293, ending with just_seen=[]).
  *
- * B1 covers the completed-run success path. S2 and S3 symmetrize the two
- * error terminal paths (the RunStoppedError catch and the RunFailedError
- * new-chat adoption), which carried the same bare-GET asymmetry: they must
- * FAIL on the unfixed code (the border appears after the toggle) and PASS
- * with the PUT-first fix (persistViewIfViewed, conversation.js).
+ * B1 covers the completed-run success path. S2 and S3 cover the two error
+ * terminal paths (the RunStoppedError catch and the RunFailedError new-chat
+ * adoption): they must FAIL on the unfixed code (the border appears after
+ * the toggle) and PASS with the sync-first fix (conversation.js's catch
+ * paths run syncConversation before persistViewIfViewed, so the PUT carries
+ * the healed bvcv map and the backend accepts it, ending just_seen=[]).
  *
  * Scenarios assume intra-file declaration order (Deno runs the tests of a
  * file sequentially): B1's chat mints u2/a2 in c1, S2's mints u3/a3 in
@@ -65,7 +66,11 @@ document.body.innerHTML = bodyMatch[1];
 // - GET detail computes just_seen = selected path rows with revision >
 //   lastSeen, THEN marks all path rows seen (conversations.rs:129-151),
 //   and forces unseen=false on the response's path messages.
-// - PUT /view marks everything seen and returns the newly-marked ids.
+// - PUT /view validates the payload's branch_viewed_child_variant the way
+//   the backend's dense-bvcv validator does (bvcv.rs): every
+//   branching-point node with >=1 child (a user row here) must have an
+//   entry, else HTTP 400 writes NOTHING. On acceptance it marks everything
+//   seen and returns the newly-marked ids.
 // - POST / (chat) mints the U node + A node, streams them as NDJSON
 //   {type:"message"} lines, and ends with the typeless completion line.
 
@@ -295,15 +300,7 @@ globalThis.fetch = (input, init) => {
 
 	const viewMatch = path.match(/^\/conversations\/([^/]+)\/view$/);
 	if (viewMatch) {
-		// PUT /view: mark every row of the conversation seen; just_seen =
-		// the newly-marked ids.
 		const convId = viewMatch[1];
-		const convRows = table.filter((r) => r.convId === convId);
-		const newlySeen = convRows
-			.filter((r) => r.revision > r.lastSeen)
-			.map((r) => r.id);
-		for (const r of convRows) r.lastSeen = r.revision;
-		convWatermark = revisionCounter;
 		/** @type {{ branch_viewed_child_variant?: Record<string, number> }} */
 		let sent = {};
 		if (typeof init?.body === "string") {
@@ -313,6 +310,38 @@ globalThis.fetch = (input, init) => {
 				sent = {};
 			}
 		}
+		// The backend's dense-bvcv validator (bvcv.rs) requires an entry for
+		// every branching-point node with >=1 child (a user row here); a
+		// missing entry is a 400 that writes nothing. A stale map (e.g. the
+		// chat flow's JD.state.bvcv before the new run's U node exists in
+		// it) is rejected exactly like production.
+		const convRows = table.filter((r) => r.convId === convId);
+		const payload = sent.branch_viewed_child_variant ?? {};
+		const missing = convRows
+			.filter((r) => r.role === "user")
+			.filter((r) => table.some((child) => child.parent === r.id))
+			.filter((r) => payload[r.id] === undefined)
+			.map((r) => r.id)
+			.sort();
+		if (missing.length > 0) {
+			const message = `branch_viewed_child_variant is missing entries for branching-point node(s) in conversation ${convId}: ${missing.join(", ")}`;
+			return Promise.resolve(
+				new Response(
+					JSON.stringify({
+						error: message,
+						details: `Validation error: ${message}`,
+					}),
+					{ status: 400, headers: { "Content-Type": "application/json" } },
+				),
+			);
+		}
+		// PUT /view accepted: mark every row of the conversation seen;
+		// just_seen = the newly-marked ids.
+		const newlySeen = convRows
+			.filter((r) => r.revision > r.lastSeen)
+			.map((r) => r.id);
+		for (const r of convRows) r.lastSeen = r.revision;
+		convWatermark = revisionCounter;
 		return Promise.resolve(
 			new Response(
 				JSON.stringify({

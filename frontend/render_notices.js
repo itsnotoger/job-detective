@@ -351,12 +351,33 @@ function showRunFailure(conversationId, text) {
 }
 
 /**
+ * Transient errors are persistent records: the text is recorded against the
+ * open conversation (latest wins per convId) and rendered as a record surface
+ * that survives re-renders. With no conversation open it stays a transient
+ * stray surface.
+ *
  * @param {string} text
  * @param {JDErrorBubbleAction} [action] the 400 in-bubble action slot
  */
 function showTransientError(text, action) {
+	const openId = window.openConversationId();
+	if (openId !== null) {
+		JD.state.conversationErrors[openId] = { text, viewed: true };
+		window.renderConversationList();
+		appendStrayRegistered(
+			openId,
+			text,
+			{
+				color: "var(--jd-red)",
+				extraClass: "conversation-error-bubble",
+				action,
+			},
+			"record",
+		);
+		return;
+	}
 	appendStrayRegistered(
-		window.openConversationId(),
+		"",
 		text,
 		{ color: "var(--jd-red)", extraClass: "conversation-error-bubble", action },
 		"transient-error",

@@ -318,6 +318,7 @@ pub struct ContinueResponse {
     pub reply: Option<String>,
     pub new_messages: Vec<ApiConversationMessage>,
     pub selected_path_variants: Vec<(String, i64)>,
+    pub branch_viewed_child_variant: HashMap<String, i64>,
 }
 
 #[derive(Deserialize)]
