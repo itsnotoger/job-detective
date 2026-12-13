@@ -3,7 +3,8 @@
 import { CONVA, current } from "./error_guard_harness.js";
 
 // Shared helpers for the error-guard test family. Not a test file (no `_test`
-// suffix): imported by the four concern test files (grace/unified/late/record).
+// suffix): imported by the concern test files (grace/unified/late/record/
+// send-success) and stop_generation_test.
 // Operates on the most recent setup()'s harness state via the `current` live
 // binding from error_guard_harness.js.
 
@@ -158,6 +159,37 @@ export function releaseHeldStopped(seq) {
 }
 
 /**
+ * Completes the held send stream with the production SUCCESS terminal: a
+ * typeless final line (no `type` field), which readRunResponse resolves as
+ * the chat response, driving sendMessage's success tail. The line carries the
+ * fields sendMessage reads off the final line: conversation_id,
+ * user_message_id (the streamed U node's id), branch_viewed_child_variant,
+ * model_id.
+ */
+export function releaseHeldComplete() {
+	const s = requireSt();
+	if (!s.heldError) throw new Error("test: no held terminal line to release");
+	const uWire = s.lastSendUWire;
+	if (!uWire) {
+		throw new Error("test: no U node wire to build the success terminal from");
+	}
+	const { id, controller } = s.heldError;
+	s.heldError = null;
+	const encoder = new TextEncoder();
+	controller.enqueue(
+		encoder.encode(
+			`${JSON.stringify({
+				conversation_id: id,
+				user_message_id: uWire.id,
+				branch_viewed_child_variant: {},
+				model_id: "m1",
+			})}\n`,
+		),
+	);
+	controller.close();
+}
+
+/**
  * @returns {Promise<void>}
  */
 export function settle() {
@@ -188,6 +220,27 @@ export function releaseHeldContinue(detail) {
 }
 
 /**
+ * Releases the held continue stream with a stopped terminal line
+ * (`{"type":"stopped","seq":N}`), which readRunResponse raises as a
+ * RunStoppedError - the same terminal shape releaseHeldStopped feeds the send
+ * stream, addressed at the continue stream instead.
+ *
+ * @param {number} seq
+ */
+export function releaseHeldContinueStopped(seq) {
+	const s = requireSt();
+	if (!s.heldContinue)
+		throw new Error("test: no held continue stream to release");
+	const controller = s.heldContinue;
+	s.heldContinue = null;
+	const encoder = new TextEncoder();
+	controller.enqueue(
+		encoder.encode(`${JSON.stringify({ type: "stopped", seq })}\n`),
+	);
+	controller.close();
+}
+
+/**
  * @param {string} detail
  */
 export function releaseHeldBranch(detail) {
@@ -206,6 +259,21 @@ export function releaseHeldBranch(detail) {
 			})}\n`,
 		),
 	);
+	controller.close();
+}
+
+/**
+ * Completes the held branch stream with a typeless final line, which
+ * readRunResponse resolves (final !== null) so branchMessage's success tail
+ * runs. The tail discards the resolved value, so the line carries nothing.
+ */
+export function releaseHeldBranchComplete() {
+	const s = requireSt();
+	if (!s.heldBranch) throw new Error("test: no held branch stream to release");
+	const controller = s.heldBranch;
+	s.heldBranch = null;
+	const encoder = new TextEncoder();
+	controller.enqueue(encoder.encode("{}\n"));
 	controller.close();
 }
 
@@ -239,6 +307,8 @@ export function resetSurfaces() {
 	s.nextSendConvId = null;
 	s.nextSendStatus = null;
 	s.nextSendBody = null;
+	s.nextViewFailStatus = null;
+	s.nextViewFailBody = null;
 	s.nextSendHang = false;
 	s.nextSendThrowMsg = null;
 	s.nextSendThrowDelayMs = 0;

@@ -310,9 +310,10 @@ function adoptConversationIntoViewport(
 
 /**
  * PUTs the viewed branch state before a terminal sync, so the backend's
- * just_seen response comes back empty for the run that just ended (the
- * continue flow's PUT-first precedent, conversation_continue.js). No-op
- * when the conversation is not the one currently viewed.
+ * just_seen response comes back empty for the run that just ended. The
+ * terminal catch paths sync (GET) first to heal JD.state.bvcv, so the
+ * payload this PUTs is never the stale pre-run map. No-op when the
+ * conversation is not the one currently viewed.
  * @param {string} conversationId
  */
 async function persistViewIfViewed(conversationId) {
@@ -482,12 +483,24 @@ async function sendMessage(text, onDispatch) {
 		await persistViewIfViewed(data.conversation_id);
 		await syncConversation(data.conversation_id);
 
+		// The sync above renders the authoritative tree, and clearMessages
+		// wipes any persist-failure bubble a failing PUT /view appended
+		// moments earlier. The record stays viewed:true (no sidebar status),
+		// so re-emit the bubble while this conversation is still open.
+		if (convIdInput.value === adoptedId) rerenderRunFailure(adoptedId);
+
 		return true;
 	} catch (err) {
 		if (err instanceof RunStoppedError) {
 			if (convIdInput.value === adoptedId) {
-				await persistViewIfViewed(adoptedId);
+				// Sync before persisting: the GET adopts the authoritative
+				// dense bvcv map and marks the run's rows seen, so the
+				// following PUT carries a complete map (200, just_seen=[]).
+				// Persist-first would send the stale JD.state.bvcv, missing
+				// the run's U node, and the backend 400s it, leaving the
+				// run's rows unseen.
 				await syncConversation(adoptedId);
+				await persistViewIfViewed(adoptedId);
 				showHint(
 					"Generation stopped — the run ended at a resumable leaf (Continue resumes it).",
 				);
@@ -507,8 +520,23 @@ async function sendMessage(text, onDispatch) {
 			JD.state.pendingConversationKind = undefined;
 			removeInProgressEllipsis();
 			window.fetchConversations();
-			await persistViewIfViewed(errorConvId);
+			// Sync before persisting, same rationale as the RunStoppedError
+			// catch above: the GET heals JD.state.bvcv so the PUT validates.
 			await syncConversation(errorConvId);
+			await persistViewIfViewed(errorConvId);
+		} else if (
+			err instanceof RunFailedError &&
+			convIdInput.value === adoptedId &&
+			errorConvId
+		) {
+			// Failed generation on the viewed existing conversation: the
+			// run's committed units can turn a childless U node into a
+			// branching point, so the local JD.state.bvcv may be missing
+			// entries. Sync before persisting, same rationale as the
+			// RunStoppedError catch above: the GET heals JD.state.bvcv so
+			// the PUT validates.
+			await syncConversation(errorConvId);
+			await persistViewIfViewed(errorConvId);
 		}
 		showRunFailure(errorConvId, runFailureText(err));
 		console.error("sendMessage failed:", err);

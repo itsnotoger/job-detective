@@ -167,6 +167,11 @@ async function branchMessage(messageId) {
 		}
 
 		await syncConversation(convId);
+		// The sync above renders the authoritative tree, and clearMessages
+		// wipes any persist-failure bubble a failing PUT /view appended
+		// moments earlier. The record stays viewed:true (no sidebar status),
+		// so re-emit the bubble while this conversation is still open.
+		if (convIdInput.value === convId) rerenderRunFailure(convId);
 	} catch (err) {
 		// Abnormal end: the backend rolls back the provisional node (deleted;
 		// the branch point's stored bvcv re-packed to the SOURCE sibling), so a

@@ -111,10 +111,11 @@ interface JDContinueRequest {
 }
 
 /**
- * The continue completion line. NOTE: unlike chat/branch it carries NO
- * `branch_viewed_child_variant` - the authoritative bvcv comes from the
- * subsequent `GET /conversations/:id` (syncConversation). `completed` is true
- * only at a terminal A.
+ * The continue completion line. `branch_viewed_child_variant` is the post-op
+ * dense map (like chat/branch): the generation can create branching points the
+ * pre-op request map had no entries for (a childless continued U becomes one),
+ * so the frontend must adopt it wholesale before its tail persist. `completed`
+ * is true only at a terminal A.
  */
 interface JDContinueResponse {
 	conversation_id: string;
@@ -124,4 +125,6 @@ interface JDContinueResponse {
 	reply?: string;
 	new_messages: Array<JDWireMessage>;
 	selected_path_variants: Array<[string, number]>;
+	/** Post-op bvcv map. */
+	branch_viewed_child_variant: JDBvcv;
 }

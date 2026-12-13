@@ -91,6 +91,14 @@ pub async fn continue_run(
                         return;
                     }
                 };
+                let branch_viewed_child_variant =
+                    match crate::handlers::bvcv::stored_dense_bvcv(&state, &conversation_id).await {
+                        Ok(m) => m,
+                        Err(e) => {
+                            relay.send_error(e.to_string());
+                            return;
+                        }
+                    };
                 let response = ContinueResponse {
                     conversation_id,
                     run_id: result.run_id,
@@ -99,6 +107,7 @@ pub async fn continue_run(
                     reply: Some(result.final_text),
                     new_messages: result.nodes,
                     selected_path_variants,
+                    branch_viewed_child_variant,
                 };
                 match serde_json::to_value(&response) {
                     Ok(value) => relay.send_final(value),
@@ -120,6 +129,14 @@ pub async fn continue_run(
                         return;
                     }
                 };
+                let branch_viewed_child_variant =
+                    match crate::handlers::bvcv::stored_dense_bvcv(&state, &conversation_id).await {
+                        Ok(m) => m,
+                        Err(e) => {
+                            relay.send_error(e.to_string());
+                            return;
+                        }
+                    };
                 let response = ContinueResponse {
                     conversation_id,
                     run_id,
@@ -128,6 +145,7 @@ pub async fn continue_run(
                     reply: None,
                     new_messages: nodes,
                     selected_path_variants,
+                    branch_viewed_child_variant,
                 };
                 match serde_json::to_value(&response) {
                     Ok(value) => relay.send_final(value),

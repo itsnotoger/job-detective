@@ -26,6 +26,14 @@ import {
 
 const st = await setup();
 
+// The harness 404s unseeded GETs by design (facet C). Under the "transients
+// are records" policy a failed sync is itself a transient record (latest-wins
+// per convId), which would overwrite the record lifecycle these tests
+// exercise. Seed empty detail overrides so the syncs succeed, mirroring
+// production.
+st.midRunDetails[CONVA] = [];
+st.midRunDetails[CONVB] = [];
+
 Deno.test("U11 A (not-open): an error for a non-open conversation is recorded (viewed=false) and shown on the sidebar, not bubbled", () => {
 	setOpenConversation(CONVB);
 	w.showRunFailure(CONVA, CONV_A_ERROR);

@@ -90,7 +90,7 @@ Deno.test("U11 L (clear triggers): an authoritative op start clears ALL transien
 	expectRecordWith(CONVA, "provider exploded: convA-boom", true);
 });
 
-Deno.test("U11 L2 (deleteMessage clears transients, keeps the record): a non-generation op-start clears the transients but KEEPS the run-failure record", async () => {
+Deno.test("U11 L2 (deleteMessage keeps records): transients are persistent records now - a non-generation op-start KEEPS the transient bubble, and the delete failure's record overwrites the run-failure record (latest wins)", async () => {
 	resetSurfaces();
 	setOpenConversation(CONVA);
 
@@ -127,20 +127,18 @@ Deno.test("U11 L2 (deleteMessage clears transients, keeps the record): a non-gen
 	await window.deleteMessage("u1");
 	await wait(500);
 
-	if (bubbleContains(transient))
+	if (!bubbleContains(transient))
 		throw new Error(
-			"FAIL: deleteMessage op start must clear the transient-error surface",
+			"FAIL: deleteMessage must KEEP the transient bubble - transients are persistent records now",
 		);
 	if (bubbleContains(hint))
 		throw new Error("FAIL: deleteMessage op start must clear the hint surface");
-	expectRecord(CONVA, runFail, true);
+	expectRecordWith(CONVA, "Failed to delete message", true);
 	if (!bubbleContains(runFail))
-		throw new Error(
-			"FAIL: deleteMessage must KEEP the run-failure record + bubble",
-		);
+		throw new Error("FAIL: deleteMessage must KEEP the run-failure bubble");
 });
 
-Deno.test("U11 M (the repro end-to-end): the 7-step validation repro — transients cleared at op start, the record persists across navigation, step 7 symmetric", async () => {
+Deno.test("U11 M (the repro end-to-end): the 7-step validation repro - transients are records now, the record persists across navigation, step 7 symmetric", async () => {
 	resetSurfaces();
 	setOpenConversation(CONVA);
 	/** @type {Message} */
@@ -185,7 +183,7 @@ Deno.test("U11 M (the repro end-to-end): the 7-step validation repro — transie
 		throw new Error(
 			"FAIL: step2 — the 400 must carry the in-bubble validation action",
 		);
-	expectNoRecord(CONVA);
+	expectRecordWith(CONVA, "childless U", true);
 
 	const p3 = window.continueRun("u1");
 	await settle();
@@ -218,10 +216,32 @@ Deno.test("U11 M (the repro end-to-end): the 7-step validation repro — transie
 			"FAIL: step4 — the held 400 bubble must expire after settle + grace",
 		);
 
+	// Seeded ids 404 by design (harness): a failed sync is itself a transient
+	// error and records latest-wins, which would mask the persistence under
+	// test. Seed the detail override so the return sync succeeds. The wire row
+	// id must be "u1": a successful sync wipes and rebuilds messageById, and
+	// step7's continueRun("u1") needs u1 back in it.
+	/** @type {JDWireMessage} */
+	const mWire = {
+		id: "u1",
+		conversation_id: CONVA,
+		role: "user",
+		content: [{ type: "text", text: "hi" }],
+		created_at: "2026-11-01T00:00:00Z",
+		parent_message_id: null,
+		variant: 1,
+		branch_viewed_child_variant: 1,
+		run_id: null,
+		stop_reason: null,
+		provisional: false,
+		unseen: false,
+	};
+	st.midRunDetails[CONVA] = [mWire];
 	await window.showConversation(CONVB, "");
 	await settle();
 	await window.showConversation(CONVA, "");
 	await settle();
+	delete st.midRunDetails[CONVA];
 	if (!bubbleContains("provider exploded: M-continue-boom"))
 		throw new Error(
 			"FAIL: step5 — the recorded bubble must re-render on re-open",
@@ -558,25 +578,70 @@ Deno.test("U11 N-network (honest label): a network-throwing send's record carrie
 	}
 });
 
-Deno.test("U11 P1 (persistence by meaning): only a run-failure creates a record — transient + hint do not", () => {
+Deno.test("U11 P1 (persistence by meaning): every transient error creates a record (latest wins per convId); a hint does not", () => {
 	resetSurfaces();
 	setOpenConversation(CONVA);
 	w.showTransientError("P1 transient");
+	expectRecord(CONVA, "P1 transient", true);
 	w.showHint("P1 hint");
-	if (Object.keys(JD.state.conversationErrors).length !== 0) {
-		throw new Error(
-			`FAIL: transient + hint must NOT create a record (got ${JSON.stringify(JD.state.conversationErrors)})`,
-		);
-	}
+	expectRecord(CONVA, "P1 transient", true);
+	w.showTransientError("P1 second transient");
+	expectRecord(CONVA, "P1 second transient", true);
+	w.showRunFailure(CONVA, "P1 run failure");
+	expectRecord(CONVA, "P1 run failure", true);
 	if (hasErrorStatus(CONVA)) {
 		throw new Error(
-			"FAIL: a transient + hint must NOT show the sidebar error status",
+			"FAIL: a record for the open conversation is viewed immediately - the sidebar must stay clean",
 		);
 	}
-	w.showRunFailure(CONVA, "P1 run failure");
-	if (JD.state.conversationErrors[CONVA] === undefined) {
-		throw new Error("FAIL: a run-failure MUST create a record");
-	}
+});
+
+Deno.test("U11 T1 (transient becomes a record): a transient error records against the open conversation - latest wins per convId, and the record survives a re-render (navigate away + back)", async () => {
+	resetSurfaces();
+	setOpenConversation(CONVA);
+
+	w.showTransientError("T1 first");
+	expectRecord(CONVA, "T1 first", true);
+	if (!bubbleContains("T1 first"))
+		throw new Error(
+			"precondition: the transient bubble must render while open",
+		);
+
+	w.showTransientError("T1 second");
+	expectRecord(CONVA, "T1 second", true);
+
+	// Seeded ids 404 by design (harness): a failed sync is itself a transient
+	// error and records latest-wins, which would mask the persistence under
+	// test. Seed the detail override so the return sync succeeds.
+	/** @type {JDWireMessage} */
+	const t1Wire = {
+		id: "u_t1",
+		conversation_id: CONVA,
+		role: "user",
+		content: [{ type: "text", text: "hi" }],
+		created_at: "2026-11-01T00:00:00Z",
+		parent_message_id: null,
+		variant: 1,
+		branch_viewed_child_variant: 1,
+		run_id: null,
+		stop_reason: null,
+		provisional: false,
+		unseen: false,
+	};
+	st.midRunDetails[CONVA] = [t1Wire];
+	await window.showConversation(CONVB, "");
+	await settle();
+	await window.showConversation(CONVA, "");
+	await settle();
+	delete st.midRunDetails[CONVA];
+	if (!bubbleContains("T1 second"))
+		throw new Error(
+			"FAIL: the transient record must survive navigate-away + re-open (re-render)",
+		);
+	if (bubbleContains("T1 first"))
+		throw new Error(
+			"FAIL: latest wins - the overwritten transient record must not re-render",
+		);
 });
 
 Deno.test("U11 P2 (API contract): the old U11 names are removed from the public API", () => {

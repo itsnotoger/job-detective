@@ -191,6 +191,11 @@ async function onGenerationTerminal(conversationId, stream) {
 		// Persist the current navigation BEFORE the sync: syncConversation wholesale-replaces bvcv from the stored view, which may point at another branch - persisting first prevents the stored view yanking the viewport back.
 		await window.persistViewNow(conversationId);
 		await syncConversation(conversationId);
+		// The sync above renders the authoritative tree, and clearMessages
+		// wipes any persist-failure bubble a failing PUT /view appended
+		// moments earlier. The record stays viewed:true (no sidebar status),
+		// so re-emit the bubble while this conversation is still open.
+		if (isOpenConv(conversationId)) rerenderRunFailure(conversationId);
 	}
 	delete JD.state.activeGenerations[conversationId];
 	delete JD.state.activeGenerationRun[conversationId];
