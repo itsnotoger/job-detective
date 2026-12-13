@@ -133,6 +133,9 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
 - Use latest best practices, like `git switch` and `git restore` over `git checkout` or `git reset`
 - Long forms: Always use --long form parameters
   - commit: use --file instead of -F
+- Pre-commit requirements:
+  - run CommentQuizzer on every file where comments were added, covering the line range for the added comments
+- Commit before closing out a plan
 - Follow Conventional Commits: `type(subject): message`, sticking to the following enums 
   - type: `feat|fix|docs|refactor|chore`
   - subject: `frontend|backend|db|test|testkit|claude|setup`, omit if multiple subjects

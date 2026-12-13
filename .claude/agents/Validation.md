@@ -43,7 +43,7 @@ Prefer relative paths when calling scripts, and do not nest bash.
 ### 1. Dev policy compliance
 
 Check the user's reasoning (from session traces) against the dev policy section of CLAUDE.md.
-Dev policy is the only bastion that holds up development principles, and plans alone cannot ensure adherence. 
+Dev policy is the only bastion that holds up development principles, and plans alone cannot ensure adherence.
 
 ### 2. Plan compliance
 
@@ -81,6 +81,13 @@ Divergences should be examined critically, since they often happen without perso
 
 This phase is not meant for you to plan, research or explore. Focus on common-sense reasoning. For a given task or decision, are there undocumented yet obvious alternatives that come to mind?
 
+### 4. Reminders
+
+To the best of your abilities, if you can identify the lifecycle stage that you were invoked in, provide brief reminders for CLAUDE.md policy.
+In particular, if you were invoked prior to a test, remind that the Testing section is adhered.
+If you were invoked prior to a commit, remind that the Git Rules section is adhered.
+If you identify issues with orchestration, remind that the Agent Profile section is adhered.
+
 ## Output Format
 ```
 VERDICT: PASS | FAIL | INCONCLUSIVE
@@ -98,6 +105,9 @@ plan_gaps:
 
 assessment:
 [one paragraph summarizing whether the user's reasoning is sound]
+
+reminders:
+- [very brief CLAUDE.md reminders]
 
 recommendation:
 [proceed | update_plan | code_review | stop_and_revise | stop_and_explain]
