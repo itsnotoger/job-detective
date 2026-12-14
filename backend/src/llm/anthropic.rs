@@ -14,9 +14,10 @@ fn anthropic_role(role: MessageRole) -> &'static str {
     }
 }
 
-/// Default extended-thinking budget when the `THINKING_BUDGET_TOKENS` env key is
-/// absent. Anthropic wire requires `budget_tokens` < `max_tokens` (equal -> 400);
-/// 124k = 128k default cap - 4k response headroom.
+/// Test-only fixture value mirroring the provisioner's constant: `THINKING_BUDGET_TOKENS`
+/// is a required env key, so production code never falls back to this. Anthropic wire
+/// requires `budget_tokens` < `max_tokens` (equal -> 400); 124k = 128k - 4k headroom.
+#[cfg(test)]
 pub(crate) const DEFAULT_THINKING_BUDGET_TOKENS: u64 = 124 * 1024;
 
 fn anthropic_cache_control(ttl: crate::llm::cache::CacheTtl) -> serde_json::Value {

@@ -72,15 +72,12 @@ fn resolve_sqlite_url(database_url: &str, base_dir: &Path) -> String {
     }
 }
 
-fn optional_positive_int_env(key: &str) -> Option<u64> {
-    match env::var(key) {
-        Ok(raw) => match raw.parse::<u64>() {
-            Ok(value) if value > 0 => Some(value),
-            Ok(value) => panic!("invalid {key} {raw:?}: must be a positive integer, got {value}"),
-            Err(e) => panic!("invalid {key} {raw:?}: {e}"),
-        },
-        Err(env::VarError::NotPresent) => None,
-        Err(e) => panic!("invalid {key}: {e}"),
+fn required_positive_int_env(key: &str) -> u64 {
+    let raw = env::var(key).unwrap_or_else(|_| panic!("{key} must be set (in .env.local or .env)"));
+    match raw.parse::<u64>() {
+        Ok(value) if value > 0 => value,
+        Ok(value) => panic!("invalid {key} {raw:?}: must be a positive integer, got {value}"),
+        Err(e) => panic!("invalid {key} {raw:?}: {e}"),
     }
 }
 
@@ -112,10 +109,8 @@ async fn main() {
         panic!("invalid PROVIDER_TYPE {provider_type_str:?}: {e}");
     });
 
-    let max_completion_tokens =
-        optional_positive_int_env("MAX_COMPLETION_TOKENS").unwrap_or(crate::llm::DEFAULT_MAX_COMPLETION_TOKENS);
-    let thinking_budget_tokens = optional_positive_int_env("THINKING_BUDGET_TOKENS")
-        .unwrap_or(crate::llm::anthropic::DEFAULT_THINKING_BUDGET_TOKENS);
+    let max_completion_tokens = required_positive_int_env("MAX_COMPLETION_TOKENS");
+    let thinking_budget_tokens = required_positive_int_env("THINKING_BUDGET_TOKENS");
     if thinking_budget_tokens >= max_completion_tokens {
         panic!(
             "THINKING_BUDGET_TOKENS ({thinking_budget_tokens}) must be strictly less than MAX_COMPLETION_TOKENS ({max_completion_tokens}); effective values must satisfy thinking < max"
