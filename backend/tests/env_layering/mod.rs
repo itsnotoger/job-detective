@@ -192,6 +192,73 @@ fn missing_backend_port_fails_startup_naming_the_key() {
 }
 
 #[test]
+fn missing_max_completion_tokens_fails_startup_naming_the_key() {
+    let _env_lock = ENV_FILES_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = EnvFilesGuard::neutralize();
+    let probe_port = free_port();
+
+    let mut child_guard = ChildGuard(Some(spawn_child(
+        &[
+            ("DATABASE_URL", "sqlite::memory:"),
+            ("API_KEY", "test"),
+            ("BASE_URL", "http://127.0.0.1:9"),
+            ("LLM_TIMEOUT_SECS", "5"),
+            ("PROVIDER_TYPE", "mock"),
+            ("BACKEND_PORT", &probe_port.to_string()),
+        ],
+        &["MAX_COMPLETION_TOKENS", "THINKING_BUDGET_TOKENS"],
+    )));
+
+    let result = wait_for_child(child_guard.0.as_mut().expect("child spawned"), Some(probe_port));
+    match result {
+        Ok(Some(stderr)) => {
+            assert!(
+                stderr.contains("MAX_COMPLETION_TOKENS"),
+                "startup failure must name MAX_COMPLETION_TOKENS; stderr: {stderr}"
+            );
+        }
+        Ok(None) => panic!("the backend child exited without stderr output; expected a MAX_COMPLETION_TOKENS failure"),
+        Err(_provider) => {
+            panic!("backend started despite unset MAX_COMPLETION_TOKENS; the key is required and a code default must not exist");
+        }
+    }
+}
+
+#[test]
+fn missing_thinking_budget_tokens_fails_startup_naming_the_key() {
+    let _env_lock = ENV_FILES_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = EnvFilesGuard::neutralize();
+    let probe_port = free_port();
+
+    let mut child_guard = ChildGuard(Some(spawn_child(
+        &[
+            ("DATABASE_URL", "sqlite::memory:"),
+            ("API_KEY", "test"),
+            ("BASE_URL", "http://127.0.0.1:9"),
+            ("LLM_TIMEOUT_SECS", "5"),
+            ("PROVIDER_TYPE", "mock"),
+            ("BACKEND_PORT", &probe_port.to_string()),
+            ("MAX_COMPLETION_TOKENS", "4096"),
+        ],
+        &["THINKING_BUDGET_TOKENS"],
+    )));
+
+    let result = wait_for_child(child_guard.0.as_mut().expect("child spawned"), Some(probe_port));
+    match result {
+        Ok(Some(stderr)) => {
+            assert!(
+                stderr.contains("THINKING_BUDGET_TOKENS"),
+                "startup failure must name THINKING_BUDGET_TOKENS; stderr: {stderr}"
+            );
+        }
+        Ok(None) => panic!("the backend child exited without stderr output; expected a THINKING_BUDGET_TOKENS failure"),
+        Err(_provider) => {
+            panic!("backend started despite unset THINKING_BUDGET_TOKENS; the key is required and a code default must not exist");
+        }
+    }
+}
+
+#[test]
 fn non_positive_max_completion_tokens_fails_startup_naming_the_key() {
     let _env_lock = ENV_FILES_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _guard = EnvFilesGuard::neutralize();

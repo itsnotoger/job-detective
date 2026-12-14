@@ -220,6 +220,7 @@ pub(crate) fn role_str(role: MessageRole) -> &'static str {
     }
 }
 
-/// Fallback when `MAX_COMPLETION_TOKENS` is absent: the Anthropic wire requires
-/// an explicit cap (no server default); the OpenAI wire makes it optional.
+/// Test-only fixture value mirroring the provisioner's constant: `MAX_COMPLETION_TOKENS`
+/// is a required env key, so production code never falls back to this.
+#[cfg(test)]
 pub(crate) const DEFAULT_MAX_COMPLETION_TOKENS: u64 = 128 * 1024;
