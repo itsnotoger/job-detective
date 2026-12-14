@@ -337,8 +337,11 @@ fn precedence_process_env_beats_env_local_beats_env() {
     std::fs::rename(guard.env_bak.clone(), guard.env.clone()).expect("restore .env for the precedence phase");
 
     let local_port = free_port();
-    std::fs::write(manifest_path(".env.local"), format!("PROVIDER_TYPE=mock\nBACKEND_PORT={local_port}\n"))
-        .expect("write the test .env.local");
+    std::fs::write(
+        manifest_path(".env.local"),
+        format!("API_KEY=test\nBASE_URL=http://127.0.0.1:9\nPROVIDER_TYPE=mock\nBACKEND_PORT={local_port}\n"),
+    )
+    .expect("write the test .env.local with the secrets the .env contract keeps commented");
 
     let env_contents = read_env_file(".env");
     let env_port =
