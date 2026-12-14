@@ -290,34 +290,17 @@ async function continueRun(nodeId, preAnswers) {
 			)
 		);
 		if (convIdInput.value === convId) {
-			// Adopt the post-op dense map before the tail persist: the
-			// generation can create branching points the pre-op request map
-			// had no entries for (a childless continued U becomes one), so
-			// the stale map would 400 the PUT /view.
 			JD.state.bvcv = data.branch_viewed_child_variant;
 			await window.persistViewNow(convId);
 		}
 		await syncConversation(data.conversation_id);
-		// The sync above renders the authoritative tree, and clearMessages
-		// wipes any persist-failure bubble a failing PUT /view appended
-		// moments earlier. The record stays viewed:true (no sidebar status),
-		// so re-emit the bubble while this conversation is still open.
 		if (convIdInput.value === convId) rerenderRunFailure(convId);
 		return true;
 	} catch (err) {
 		if (err instanceof RunStoppedError) {
 			if (convIdInput.value === convId) {
-				// Sync before persisting: the GET adopts the authoritative
-				// dense bvcv map and marks the run's rows seen, so the
-				// following PUT carries a complete map. Persist-first would
-				// send the stale JD.state.bvcv, missing the run's nodes,
-				// and the backend 400s it.
 				await syncConversation(convId);
 				await window.persistViewNow(convId);
-				// The sync above renders the authoritative tree, and clearMessages
-				// wipes any persist-failure bubble a failing PUT /view appended
-				// moments earlier. The record stays viewed:true (no sidebar status),
-				// so re-emit the bubble while this conversation is still open.
 				rerenderRunFailure(convId);
 				showHint(
 					"Generation stopped — the run ended at a resumable leaf (Continue resumes it).",
@@ -326,12 +309,6 @@ async function continueRun(nodeId, preAnswers) {
 			return false;
 		}
 		if (convIdInput.value === convId) {
-			// Sync before persisting: the GET adopts the authoritative
-			// dense bvcv map and marks the run's rows seen, so the
-			// following PUT carries a complete map. A failed generation
-			// can commit units that turn a childless U node into a
-			// branching point; without this heal the stale local map
-			// 400s the next edit op.
 			await syncConversation(convId);
 			await window.persistViewNow(convId);
 		}

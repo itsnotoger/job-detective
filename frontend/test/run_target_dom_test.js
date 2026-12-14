@@ -13,8 +13,6 @@ if (!document.body)
 	throw new Error("harness: happy-dom's document has no body");
 document.body.innerHTML = `<div id="messages"></div><input id="current-conversation-id" />`;
 
-// config.js reads window.__JD_CONFIG__ at load (index.html loads a
-// provisioner-generated .jd-config.js first); synthesize the same shape.
 globalThis.__JD_CONFIG__ = { port: 3004, requestTimeout: 600 };
 
 /** @type {string[]} */
@@ -59,7 +57,6 @@ function msg(id, role, variant, parentId) {
 }
 
 /**
- * Reset the tree state for one scenario.
  * @param {Record<string, Message>} byId
  */
 function seed(byId) {

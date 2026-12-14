@@ -216,11 +216,6 @@ Deno.test("U11 M (the repro end-to-end): the 7-step validation repro - transient
 			"FAIL: step4 — the held 400 bubble must expire after settle + grace",
 		);
 
-	// Seeded ids 404 by design (harness): a failed sync is itself a transient
-	// error and records latest-wins, which would mask the persistence under
-	// test. Seed the detail override so the return sync succeeds. The wire row
-	// id must be "u1": a successful sync wipes and rebuilds messageById, and
-	// step7's continueRun("u1") needs u1 back in it.
 	/** @type {JDWireMessage} */
 	const mWire = {
 		id: "u1",
@@ -610,9 +605,6 @@ Deno.test("U11 T1 (transient becomes a record): a transient error records agains
 	w.showTransientError("T1 second");
 	expectRecord(CONVA, "T1 second", true);
 
-	// Seeded ids 404 by design (harness): a failed sync is itself a transient
-	// error and records latest-wins, which would mask the persistence under
-	// test. Seed the detail override so the return sync succeeds.
 	/** @type {JDWireMessage} */
 	const t1Wire = {
 		id: "u_t1",

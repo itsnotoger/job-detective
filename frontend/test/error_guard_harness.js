@@ -6,18 +6,13 @@ import { Window as HappyDomWindow } from "happy-dom";
  * error_guard_harness.js - the shared classic-script-faithful harness for the
  * error-guard test family. UNSEEN-DOT semantics: the sidebar error status (raw
  * text as a tooltip) is shown only while the conversation has not yet been
- * VIEWED. The record lifecycle (record on failure → render-on-open → clear on
- * the next edit op in that conversation) lives in the app code: state.js,
- * render_notices.js, conversation.js.
- *
- * Setup is re-invokable (DD3): an imported ES module caches its top-level side
- * effects per worker, so a later test file would inherit the mutated DOM;
- * setup() rebuilds window/document/fetch/st on every call.
+ * VIEWED. Record lifecycle owners: state.js (conversationErrors container),
+ * render_notices.js (record management), sidebar.js (status render);
+ * clearRunFailure is called from conversation.js, branching.js, and
+ * conversation_continue.js.
  */
 
 /**
- * The per-setup mutable state the fetch stub and the helpers share. A fresh
- * instance is created by every setup() call (DD3: fresh state per consumer).
  * @typedef {{
  *   conversations: Array<JDConversationListItem>,
  *   mintCounter: number,
@@ -52,9 +47,6 @@ export const CONV_A_ERROR = "Generation error: convA-boom";
 export const CONV_B_ERROR = "Generation error: convB-boom";
 
 /**
- * The state object the current setup() produced (null before setup()). A live
- * binding: error_guard_helpers.js reads it at call time, so the helpers always
- * operate on the st of the most recent setup() in this worker.
  * @type {ErrorGuardState | null}
  */
 let current = /** @type {ErrorGuardState | null} */ (null);
@@ -87,10 +79,7 @@ function makeConversations() {
 	];
 }
 
-/**
- * @returns {Promise<ErrorGuardState>} the fresh state object (the same object
- *   the fetch stub and the helpers operate on; tests mutate it via st.X).
- */
+/** @returns {Promise<ErrorGuardState>} */
 export async function setup() {
 	const win = new HappyDomWindow();
 	globalThis.window = /** @type {Window & typeof globalThis} */ (globalThis);
@@ -154,8 +143,8 @@ export async function setup() {
 					: input.url;
 		const path = new URL(url).pathname;
 		const method = init?.method ?? "GET";
-		// Seeded ids 404 here by design: syncConversation shows a sync error, and
-		// the render-on-open block must still run (facet C).
+		// Seed-map contract: conversation-detail GETs 200 for ids seeded
+		// into st.midRunDetails; unseeded ids 404 by design.
 		if (path.startsWith("/conversations/")) {
 			const id = path.slice("/conversations/".length);
 			if (id.endsWith("/continue") && method === "POST") {
@@ -223,8 +212,6 @@ export async function setup() {
 				);
 			}
 			if (id.endsWith("/stop") && method === "POST") {
-				// The backend's stop endpoint (POST /conversations/:id/stop)
-				// returns 200 {"status":"stopped"} when a generation is active.
 				return Promise.resolve(
 					new Response(
 						JSON.stringify({
@@ -239,10 +226,8 @@ export async function setup() {
 				);
 			}
 			if (id.endsWith("/view") && method === "PUT") {
-				// Consume-once failure injection (nextViewFailStatus/Body):
-				// production 400s a view flush whose bvcv is missing
-				// branching-point entries. Default (no knob set) stays the
-				// production-accepting 200 below.
+				// Consume-once injection of production's dense-bvcv 400 on
+				// view flush (backend handlers/bvcv.rs).
 				if (st.nextViewFailStatus !== null) {
 					const failStatus = st.nextViewFailStatus;
 					const failBody = st.nextViewFailBody ?? "";
@@ -255,11 +240,9 @@ export async function setup() {
 						}),
 					);
 				}
-				// Production accepts the view flush with 200 and echoes the
-				// accepted bvcv (status/branch_viewed_child_variant/just_seen/
-				// unseen). Without this route the flush 404s, and under the
-				// "transients are records" policy every navigation would record
-				// a persist-failure transient.
+				// Without this route the flush 404s; under the
+				// transients-are-records policy (render_notices.js:348) every
+				// navigation would record a transient.
 				/** @type {{ branch_viewed_child_variant?: JDBvcv }} */
 				let sent = {};
 				if (typeof init?.body === "string") {
@@ -311,9 +294,8 @@ export async function setup() {
 					}),
 				);
 			}
-			// Mid-run detail override: production carries the U node (run_id null)
-			// in the detail mid-run; serve it so return navigation re-renders like
-			// production.
+			// Serve the U node (run_id null) mid-run so return navigation
+			// re-renders like production.
 			if (id in st.midRunDetails) {
 				const rows = st.midRunDetails[id];
 				/** @type {JDConversationDetail} */
@@ -362,12 +344,11 @@ export async function setup() {
 				}),
 			);
 		}
-		// POST / - the chat endpoint: a null conversation_id is MINTED (the stub
-		// mirrors the backend); the U node arrives immediately in the stream and
-		// the ERROR line is withheld for releaseHeldError().
+		// POST / - the chat endpoint: the ERROR line is withheld for
+		// releaseHeldError().
 		if (path === "/" && method === "POST") {
-			// A hanging send: a stalled provider stream that trips jdFetch's
-			// streaming idle timer.
+			// Knob emulates a stalled provider stream tripping jdFetch's
+			// streaming idle timer (utils.js).
 			if (st.nextSendHang) {
 				st.nextSendHang = false;
 				const stream = new ReadableStream({
@@ -424,8 +405,6 @@ export async function setup() {
 				});
 			}
 			const encoder = new TextEncoder();
-			// parent_id from the request body: the U node lands on the active
-			// branch, as in production.
 			let sentParentId = null;
 			if (typeof init?.body === "string") {
 				try {
@@ -434,8 +413,8 @@ export async function setup() {
 					sentParentId = null;
 				}
 			}
-			// Unique per-send row id: a collision would re-parent a node onto
-			// itself.
+			// Unique per-send row id: tree.js keys nodes by message id, so a
+			// collision would break id-keyed lookups.
 			/** @type {JDWireMessage} the U node (the full persisted row). */
 			const uNode = {
 				id: `u_${minted}_${++st.uNodeSeq}`,

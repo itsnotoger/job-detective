@@ -13,8 +13,6 @@ if (!document.body)
 	throw new Error("harness: happy-dom's document has no body");
 document.body.innerHTML = `<div id="messages"></div><input id="current-conversation-id" />`;
 
-// config.js reads window.__JD_CONFIG__ at load (index.html loads a
-// provisioner-generated .jd-config.js first); synthesize the same shape.
 globalThis.__JD_CONFIG__ = { port: 3004, requestTimeout: 600 };
 
 /** @type {string[]} */
@@ -37,12 +35,8 @@ for (const file of [
 // biome-ignore lint/security/noGlobalEval: classic-script harness
 globalThis.eval(loadedTexts.join(";\n"));
 
-// attachMessageChrome reads the open conversation at attach time
-// (render_core.js); the stubs keep busy=false.
 window.openConversationId = () => null;
 window.isConversationGenerating = () => false;
-// forkConversation touches these app-level globals (branching.js); this
-// partial harness does not load their files.
 window.setSendEnabled = () => {};
 window.refetchConversationsIfClosed = () => {};
 
@@ -66,9 +60,8 @@ function uMsg(id) {
 
 /**
  * @param {string} id
- * @param {string} parentId - the U head's id (the N hangs on the U)
- * @param {string | null} runId - first-class user-run N: `r_${U.id}`; a
- *   legacy chat-flow N carries NULL
+ * @param {string} parentId
+ * @param {string | null} runId
  * @returns {Message}
  */
 function nMsg(id, parentId, runId) {
@@ -87,9 +80,8 @@ function nMsg(id, parentId, runId) {
 
 /**
  * @param {string} id
- * @param {string} runId - the run's head-reference token `r_${U.id}`
- * @param {string} parentId - the N's id: a run member's parent is the run's
- *   head-reference token holder, not the U
+ * @param {string} runId
+ * @param {string} parentId
  * @returns {Message}
  */
 function aMsg(id, runId, parentId) {
@@ -107,7 +99,6 @@ function aMsg(id, runId, parentId) {
 }
 
 /**
- * Reset the surface and seed the tree state for one scenario.
  * @param {Record<string, Message>} byId
  */
 function seed(byId) {
@@ -126,11 +117,8 @@ Deno.test("user-run chrome: [U, N] shows Continue on the head U card (DD-1, DD-3
 		`#messages .message.user[data-msg-id="u1"]`,
 	);
 	if (!uCard) throw new Error("the user-run head card must render");
-	// DD-3: the first-class N resolves a continuation point on its own, so
-	// the composition shows Continue on the head U.
 	if (!uCard.querySelector(".continue-action"))
 		throw new Error("[U, N]: the head U chrome must carry Continue");
-	// DD-7: Branch stays hidden on U heads; the mocked set is present.
 	if (uCard.querySelector(".branch-action"))
 		throw new Error("the head U chrome must NOT carry Branch");
 	if (!uCard.querySelector(".edit-action"))
@@ -139,7 +127,6 @@ Deno.test("user-run chrome: [U, N] shows Continue on the head U card (DD-1, DD-3
 		throw new Error("the head U chrome must carry Fork");
 	if (!uCard.querySelector(".delete-action"))
 		throw new Error("the head U chrome must carry Delete");
-	// Normal mode: the notice block stays hidden.
 	if (document.querySelector(".message.notice.user-run-notice"))
 		throw new Error("normal mode must NOT render the notice block");
 });
@@ -155,13 +142,10 @@ Deno.test("user-run chrome: [U, N, A] hides Continue on the head U card (DD-3)",
 		`#messages .message.user[data-msg-id="u1"]`,
 	);
 	if (!uCard) throw new Error("the user-run head card must render");
-	// Both gates resolve null (the U head has a run-head child; the N is a
-	// run member with children), so the composition hides Continue.
 	if (uCard.querySelector(".continue-action"))
 		throw new Error(
 			"[U, N, A]: the head U chrome must NOT carry Continue (the run is under way)",
 		);
-	// The rest of the chrome is unaffected by the Continue gate.
 	if (!uCard.querySelector(".edit-action"))
 		throw new Error("the head U chrome must carry Edit");
 	if (!uCard.querySelector(".fork-action"))
@@ -196,7 +180,6 @@ Deno.test("user-run chrome: dev mode renders the notice block with a Delete-only
 		throw new Error(
 			`the notice bar's only button must be Delete, got "${first.className}"`,
 		);
-	// DD-6: the head U chrome is present in dev mode too.
 	const uCard = document.querySelector(
 		`#messages .message.user[data-msg-id="u1"]`,
 	);
@@ -224,8 +207,6 @@ Deno.test("user-run chrome: the connector is drawn in dev mode and absent in nor
 		throw new Error("the connector overlay must carry the elbow path");
 	if (!svg.querySelector("polygon"))
 		throw new Error("the connector overlay must carry the arrowhead");
-	// Normal mode draws no connector (the notice block is hidden, so there
-	// is nothing to bridge to).
 	JD.state.developerMode = false;
 	seed({ u1, n1 });
 	appendUserRun(u1, n1, true);
@@ -260,11 +241,6 @@ Deno.test("user-run chrome: the connector visibility rides the head card's revea
 		throw new Error(
 			"messages.css: the connector reveal must declare visibility: visible",
 		);
-	// Plan 0105: the connector fades at the shelf's tempo - the same duration
-	// token and easing the .msg-actions shelf transitions on. Opacity fades the
-	// drawn path in place; a transform on the SVG would shift the measured
-	// endpoints off the notice, so the shelf's transform leg is deliberately
-	// not mirrored, only its tempo.
 	if (!/opacity:\s*0\s*;/.test(base[1]))
 		throw new Error(
 			"messages.css: .user-run-connector must declare opacity: 0 (the parked fade start)",
@@ -296,8 +272,6 @@ Deno.test("fork targeting: the head-U chrome Fork targets the whole run - the wi
 	const u1 = uMsg("u1");
 	const n1 = nMsg("n1", "u1", "r_u1");
 	seed({ u1, n1 });
-	// The bvcv is dense over U nodes: the U head's viewed child is
-	// variant 0 (the notice n1).
 	JD.state.bvcv = { u1: 0 };
 
 	/** @type {string | null} */
@@ -312,9 +286,6 @@ Deno.test("fork targeting: the head-U chrome Fork targets the whole run - the wi
 		const path = new URL(url).pathname;
 		if (path.endsWith("/fork") && init?.method === "POST") {
 			forkBody = typeof init.body === "string" ? init.body : null;
-			// A non-ok response keeps the op on its failure path, so the
-			// success-path globals (showConversation, fetchConversations)
-			// are not needed in this partial harness.
 			return Promise.resolve(
 				new Response(JSON.stringify({ error: "fork stub" }), {
 					status: 400,
@@ -339,8 +310,6 @@ Deno.test("fork targeting: the head-U chrome Fork targets the whole run - the wi
 	);
 	if (!forkBtn) throw new Error("the head U chrome must carry Fork");
 	forkBtn.click();
-	// Let the op's promise chain settle (the fetch stub resolves in a
-	// microtask; jdFetch disarms its timeout timer once the race lands).
 	await new Promise((resolve) => setTimeout(resolve, 0));
 
 	if (forkBody === null) {

@@ -28,8 +28,6 @@
 	min-width: 18rem;
 	justify-self: end;
 	margin-inline-start: 10%;
-	/* Squared bottom corners (DD-10, plan 0105): the chrome shelf
-	   (radius 0 0 6px 6px) butts flush against the card's bottom edge. */
 	border-end-end-radius: 0;
 	border-end-start-radius: 0;
 }
@@ -41,8 +39,7 @@
 	border-end-start-radius: 2px;
 	/* Borderless on purpose: a card frame would be a third color layer
 	   between the gray-25 pane and the gray-50 card fill, muddying the
-	   hierarchy; the on-path accent (.assistant.on-path, below) carries
-	   the emphasis instead. */
+	   hierarchy; the on-path accent carries the emphasis instead. */
 }
 
 .message-text {
@@ -234,8 +231,7 @@ button:disabled {
 
 /* Deliberate omission: the REST transition above omits pointer-events: none,
    so the shelf stays hoverable during the retract - a re-entry re-triggers
-   .message:hover, reversing the in-flight transition (anti-flicker). An
-   absence code cannot document this; it is intentional. */
+   .message:hover, reversing the in-flight transition (anti-flicker). */
 .message:hover .msg-actions,
 .msg-actions:focus-within {
 	visibility: visible;
@@ -246,7 +242,8 @@ button:disabled {
 }
 
 /* Under width: fit-content the browser ignores the end inset in LTR (the
-   start inset wins), so the opposite-inset `auto` overrides are required. */
+   start inset wins), so each rule zeroes its opposite inset: the .assistant
+   rule pins inset-inline-end, the .user rule pins inset-inline-start. */
 /* biome-ignore lint/style/noDescendingSpecificity: disjoint properties (reveal above, positioning here) */
 .assistant .msg-actions {
 	inset-inline-start: var(--jd-sp-sm);
@@ -257,8 +254,7 @@ button:disabled {
 .user .msg-actions {
 	justify-content: flex-end;
 	inset-inline-start: auto;
-	/* Literal per the mockup/DD-10 (plan 0105): no spacing token equals
-	   1.25rem; the inset keeps the shelf off the card's right edge. */
+	/* No --jd-sp token equals 1.25rem. */
 	inset-inline-end: 1.25rem;
 }
 
@@ -267,10 +263,13 @@ button:disabled {
 	margin-inline: auto;
 }
 
-/* DD-10 (plan 0105): the measured-geometry bridge from a user-run head's
-   chrome shelf to the centered notice. The overlay is a child of the head
-   card; the path extends below the card box, so it must not clip. Colors
-   ride the amber notice tokens; the geometry is set from JS. */
+/* Measured-geometry bridge from a user-run head's chrome shelf to the
+   centered notice: the overlay is a child of the head card and the path
+   extends below the card box, so it must not clip; geometry is set from
+   JS. Opacity fades the path in place rather than transforming the SVG,
+   since a transform would shift the measured endpoints off the notice;
+   the hide-side hysteresis plus the delayed visibility leg keep the
+   fade-out in sync with the shelf's retract. */
 .user-run-connector {
 	position: absolute;
 	inset: 0;
@@ -284,13 +283,6 @@ button:disabled {
 		visibility 0s linear calc(var(--jd-anim-hysteresis) + var(--jd-anim-fast));
 }
 
-/* The connector rides the shelf's reveal lifecycle: hidden until the head
-   card is hovered or the shelf holds focus. It mirrors the shelf's
-   transition structure at the same tempo: opacity fades the drawn path in
-   place (a transform on the SVG would shift the measured endpoints off the
-   notice), and the hide-side hysteresis plus the delayed visibility leg
-   match the shelf's, so the fade-out stays visible and in sync with the
-   retract instead of vanishing when visibility snaps. */
 .user-run-head:hover .user-run-connector,
 .user-run-head:focus-within .user-run-connector {
 	visibility: visible;

@@ -30,10 +30,9 @@ function setConversationId(id) {
  * Adopt the branch's backend-allocated node. No view flush before adoption:
  * the backend 400s a dense bvcv referencing missing children
  * (backend/src/handlers/bvcv.rs validate_dense_bvcv).
- * @param {Message} node - the provisional node (from the status line or the
- *   first relayed row, already mapped via messageFromWireRow)
+ * @param {Message} node
  * @param {string} branchPointId
- * @param {string} convId - the conversation captured at the op's start
+ * @param {string} convId
  */
 function adoptBranchNode(node, branchPointId, convId) {
 	JD.state.messageById[node.id] = node;
@@ -122,7 +121,7 @@ async function branchMessage(messageId) {
 		if (!response.ok) {
 			armHoldExpiry(convId);
 			const errMsg = await extractErrorMessage(response);
-			// 400 = generation rejection: the bubble carries the "Show validation" action slot (one surface, one lifecycle).
+			// 400 = generation rejection: the validation UI is the remedy (one surface, one lifecycle).
 			const action =
 				response.status === 400
 					? {
@@ -167,17 +166,11 @@ async function branchMessage(messageId) {
 		}
 
 		await syncConversation(convId);
-		// The sync above renders the authoritative tree, and clearMessages
-		// wipes any persist-failure bubble a failing PUT /view appended
-		// moments earlier. The record stays viewed:true (no sidebar status),
-		// so re-emit the bubble while this conversation is still open.
 		if (convIdInput.value === convId) rerenderRunFailure(convId);
 	} catch (err) {
-		// Abnormal end: the backend rolls back the provisional node (deleted;
-		// the branch point's stored bvcv re-packed to the SOURCE sibling), so a
-		// view PUT of the adopted map 400s (child-exists). Asymmetry rule:
-		// persist the view only when navigation is NOT the adopted variant (that
-		// PUT validates); when it is, skip - the sync's GET corrects bvcv.
+		// Abnormal end: rollback re-packs the branch point's stored bvcv to the
+		// SOURCE sibling, so an adopted-map view PUT 400s (child-exists). Persist
+		// the view only when NOT on the adopted variant; the sync's GET corrects.
 		const reconcileView = async () => {
 			const stillOnAdopted =
 				adoptedVariant !== null &&
@@ -212,12 +205,6 @@ async function branchMessage(messageId) {
 }
 
 /**
- * Fork the conversation at the run containing messageId. The run is the unit
- * of action: the wire forking point goes through resolveRunTarget (tree.js),
- * the canonical action-target-to-run-target remap - a user-role target forks
- * the whole [U, N] run by forking at its viewed notice child, and a childless
- * U passes through so the backend's "the run has not started" rejection
- * remains the error surface.
  * @param {string} messageId
  */
 async function forkConversation(messageId) {
@@ -240,11 +227,6 @@ async function forkConversation(messageId) {
 	clearTransientSurfaces(convId);
 
 	try {
-		// The run is the unit of action: a user-role target remaps to its run
-		// target (the viewed notice child), so the backend clones selected_path
-		// up to and including the notice, keeping U as an ancestor. Childless U
-		// passes through so the backend's "the run has not started" rejection is
-		// the error surface.
 		const forkPointId = resolveRunTarget(messageId);
 
 		const response = await jdFetch(api(`/conversations/${convId}/fork`), {
@@ -383,9 +365,8 @@ function flushViewOnPagehide() {
 }
 
 /**
- * Navigate by user run. Branch-point/variant mechanics: tree.js + CLAUDE.md glossary (Run/Variant).
- * @param {string} messageId - the card's final-leaf id to navigate from
- * @param {number} direction - -1 for previous, 1 for next
+ * @param {string} messageId
+ * @param {number} direction
  */
 function navigateBranch(messageId, direction) {
 	const convIdInput = /** @type {HTMLInputElement | null} */ (

@@ -411,9 +411,9 @@ Deno.test("U11 D2 (repeated 400): one error bubble with one in-bubble action —
 	setOpenConversation(CONVA);
 	const needle = "D2 childless U";
 
-	/** @type {HTMLElement | null} op1's bubble - the identity reference. */
+	/** @type {HTMLElement | null} */
 	let bubble1 = null;
-	/** @type {number} shake-once re-triggers observed on op1's bubble. */
+	/** @type {number} */
 	let shakeAdds = 0;
 
 	/**

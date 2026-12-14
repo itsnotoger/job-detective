@@ -38,7 +38,6 @@ impl ApiConversationMessage {
     }
 }
 
-/// LLM failure = zero rows; tool failure = `is_error` tool_result and the run continues.
 pub struct ChainNode {
     pub id: String,
     pub role: String,
@@ -295,7 +294,7 @@ pub struct ToolResultPayload {
 #[derive(Deserialize)]
 pub struct ContinueRequest {
     pub run_id: Option<String>,
-    /// The offered set must include the run's continuation tool (otherwise an error); unknown names are a validation error.
+    /// Unknown names are a validation error. The offered set must also include the run's continuation tool, or its pause becomes unanswerable (answers-validation error, or an is_error result at execution).
     #[serde(default)]
     pub tools: Option<Vec<String>>,
     #[serde(default)]

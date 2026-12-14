@@ -1,15 +1,8 @@
-/** app.d.ts - app shell + backend config (app.js, config.js). */
-
 declare function api(path: string): string;
 declare function createNewConversation(): void;
-/**
- * Reset the conversation view to a fresh empty state. Does NOT switch views
- * or refresh the sidebar - the caller owns those.
- */
+/** Does not switch views or refresh the sidebar - callers own navigation. */
 declare function resetConversationState(): void;
 /**
- * Recompute the Send button's enabled state: enabled iff a model is
- * available AND the open conversation is not in-flight.
  * @param enabled - model availability.
  */
 declare function setConnectivity(
@@ -18,16 +11,13 @@ declare function setConnectivity(
 ): void;
 declare function setSendEnabled(enabled: boolean): void;
 /**
- * One-time health ping of GET / (plan 0159). Never throws: every failure
- * mode resolves { ok: false, detail } with the raw error text.
+ * Never throws: every failure mode resolves { ok: false, detail } with the
+ * raw error text. Polled by the connection gate while the backend is down.
  */
 declare function checkConnectivity(): Promise<JDConnectivityResult>;
 /**
- * The single write channel for the composer field: set the value. The
- * field's box resizes itself natively (chat.css field-sizing: content
- * with pinned line metrics), so a programmatic edit grows and shrinks the
- * field exactly like a user keystroke (the U-node clear, the Insights
- * prefill) with no JS height call.
+ * The single write channel for the composer field: native field-sizing
+ * (chat.css) owns the box; never add JS height code.
  * @param value the exact value to set.
  */
 declare function setMessageInputValue(value: string): void;
@@ -40,11 +30,10 @@ declare function switchView(
 		| "data-explorer",
 ): void;
 
-// Ambient global declaration for the config object. Without it, TypeScript
-// infers the property type from the first assignment it sees (see
-// test/jdfetch_timeout_test.js), producing a non-optional type that
-// intersects with Window's `JDConfig | undefined` and drops `undefined`,
-// which breaks later `window.__JD_CONFIG__ = undefined` assignments.
+// Without this declaration, TypeScript infers a non-optional property type
+// from the first assignment (test/jdfetch_timeout_test.js), which breaks
+// later `window.__JD_CONFIG__ = undefined` assignments
+// (test/connection_gate_dom_test.js).
 declare var __JD_CONFIG__: JDConfig | undefined;
 
 declare interface Window {
@@ -53,7 +42,7 @@ declare interface Window {
 	REQUEST_TIMEOUT_SECS: number;
 	__JD_CONFIG__: JDConfig | undefined;
 	/**
-	 * Plan 0159 State A flag: true when .jd-config.js is missing or
+	 * State A flag: true when .jd-config.js is missing or
 	 * incomplete, i.e. setup never ran. Set by config.js at script-eval
 	 * time; app.js mounts the static connection gate on it.
 	 */
