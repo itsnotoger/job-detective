@@ -22,9 +22,12 @@ async fn rename_updates_the_title_without_bumping_updated_at_or_revision() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    let value: serde_json::Value =
-        post_run(&client, &format!("{base_url}/"), &json!({ "message": "rename seed", "model_id": "mock-chat-v1" }))
-            .await;
+    let value: serde_json::Value = post_run(
+        &client,
+        &format!("{base_url}/"),
+        &json!({ "message": "rename seed", "model_id": "mock-chat-v1", "generate_reasoning": true }),
+    )
+    .await;
     let conv_id = value["conversation_id"].as_str().expect("response carries conversation_id").to_string();
     let mut guard = ConvGuard::new();
     guard.track(&conv_id);

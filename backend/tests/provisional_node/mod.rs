@@ -29,6 +29,7 @@ async fn start_mid_flight_branch(client: &Client, conv_id: &str, base_url: &str)
             "conversation_id": conv_id,
             "message": mock::hang(),
             "model_id": "mock-chat-v1",
+            "generate_reasoning": true,
         }),
     )
     .await;
@@ -39,6 +40,7 @@ async fn start_mid_flight_branch(client: &Client, conv_id: &str, base_url: &str)
 
     let branch_body = serde_json::json!({
         "run_id": format!("r_{head_id}"),
+        "generate_reasoning": true,
         "branch_viewed_child_variant": chat_final["branch_viewed_child_variant"],
     });
     let mut resp = client
@@ -86,6 +88,7 @@ async fn start_mid_flight_stale_branch(client: &Client, conv_id: &str, base_url:
             "conversation_id": conv_id,
             "message": "hello",
             "model_id": "mock-chat-v1",
+            "generate_reasoning": true,
         }),
     )
     .await;
@@ -118,6 +121,7 @@ async fn start_mid_flight_stale_branch(client: &Client, conv_id: &str, base_url:
 
     let branch_body = serde_json::json!({
         "run_id": format!("r_{head_id}"),
+        "generate_reasoning": true,
         "branch_viewed_child_variant": chat_final["branch_viewed_child_variant"],
     });
     let mut resp = client

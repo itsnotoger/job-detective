@@ -92,6 +92,8 @@ pub struct LlmCallParams<'a> {
     pub messages: &'a [Message],
     pub tools: &'a [ToolSpec],
     pub generate_reasoning: bool,
+    pub max_completion_tokens: u64,
+    pub thinking_budget_tokens: u64,
     /// Prompt-cache marker TTL setting (`off` = no cache fields anywhere — the
     /// body is byte-identical to the pre-marker wire).
     pub cache_ttl: CacheTtl,
@@ -114,6 +116,8 @@ pub async fn call_llm(client: &Client, params: LlmCallParams<'_>) -> Result<LlmA
         messages,
         tools,
         generate_reasoning,
+        max_completion_tokens,
+        thinking_budget_tokens,
         cache_ttl,
         branch_points,
         started_relay,
@@ -123,7 +127,15 @@ pub async fn call_llm(client: &Client, params: LlmCallParams<'_>) -> Result<LlmA
         if let Some(relay) = started_relay {
             relay.send_started();
         }
-        return mock::mock_call(model, messages, tools, generate_reasoning).await;
+        return mock::mock_call(
+            model,
+            messages,
+            tools,
+            generate_reasoning,
+            max_completion_tokens,
+            thinking_budget_tokens,
+        )
+        .await;
     }
 
     let base =
@@ -133,12 +145,25 @@ pub async fn call_llm(client: &Client, params: LlmCallParams<'_>) -> Result<LlmA
         .map_err(|e| AppError::InternalError(anyhow::anyhow!("Invalid API URL: {}", e)))?;
 
     let body = match provider_type {
-        ProviderType::AnthropicCompatible => {
-            anthropic::anthropic_body(model, messages, tools, generate_reasoning, cache_ttl, branch_points)
-        }
-        ProviderType::OpenAiCompatible => {
-            openai::openai_body(model, messages, tools, generate_reasoning, cache_ttl, branch_points)?
-        }
+        ProviderType::AnthropicCompatible => anthropic::anthropic_body(
+            model,
+            messages,
+            tools,
+            generate_reasoning,
+            max_completion_tokens,
+            thinking_budget_tokens,
+            cache_ttl,
+            branch_points,
+        ),
+        ProviderType::OpenAiCompatible => openai::openai_body(
+            model,
+            messages,
+            tools,
+            generate_reasoning,
+            max_completion_tokens,
+            cache_ttl,
+            branch_points,
+        )?,
         ProviderType::Mock => json!({}),
     };
 
@@ -195,7 +220,6 @@ pub(crate) fn role_str(role: MessageRole) -> &'static str {
     }
 }
 
-/// Output budget per request (128k). Required by the real Anthropic API (no
-/// server default); optional in the OpenAI dialect, sent anyway for a uniform
-/// cap.
-pub(crate) const MAX_TOKENS: u32 = 128 * 1024;
+/// Fallback when `MAX_COMPLETION_TOKENS` is absent: the Anthropic wire requires
+/// an explicit cap (no server default); the OpenAI wire makes it optional.
+pub(crate) const DEFAULT_MAX_COMPLETION_TOKENS: u64 = 128 * 1024;

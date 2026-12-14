@@ -220,7 +220,9 @@ pub async fn handle_chat(
     let relay = GenRelay::new(gen, conversation_id.clone());
     let guard = GenerationGuard::new(state.generations.clone(), conversation_id.clone());
 
-    let generate_reasoning = payload.generate_reasoning.unwrap_or(true);
+    let generate_reasoning = payload
+        .generate_reasoning
+        .ok_or_else(|| AppError::ValidationError("generate_reasoning is required".to_string()))?;
     let cache_ttl = CacheTtl::parse(payload.cache_ttl.as_deref())?;
     // Branch points come from the UNFILTERED history: the run-segment end
     // computation (first assistant/tool_use after a U) needs every node role,

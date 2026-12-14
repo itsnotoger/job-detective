@@ -246,7 +246,9 @@ pub async fn branch_message(
         state.db.clone(),
         provisional_node_id.clone(),
     );
-    let generate_reasoning = payload.generate_reasoning.unwrap_or(true);
+    let generate_reasoning = payload
+        .generate_reasoning
+        .ok_or_else(|| AppError::ValidationError("generate_reasoning is required".to_string()))?;
     let cache_ttl = CacheTtl::parse(payload.cache_ttl.as_deref())?;
     let path_roles: Vec<(String, String)> =
         history.iter().filter_map(|h| h.id.as_ref().map(|id| (id.clone(), h.role.clone()))).collect();

@@ -187,7 +187,7 @@ async fn kind_insight_creation() {
     let value: serde_json::Value = post_run(
         &client,
         &format!("{base_url}/"),
-        &json!({ "message": "insight seed", "model_id": "mock-chat-v1", "kind": "insight" }),
+        &json!({ "message": "insight seed", "model_id": "mock-chat-v1", "kind": "insight", "generate_reasoning": true }),
     )
     .await;
     let conv_id = value["conversation_id"].as_str().expect("response carries conversation_id").to_string();
@@ -214,9 +214,12 @@ async fn kind_default_chat() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    let value: serde_json::Value =
-        post_run(&client, &format!("{base_url}/"), &json!({ "message": "default seed", "model_id": "mock-chat-v1" }))
-            .await;
+    let value: serde_json::Value = post_run(
+        &client,
+        &format!("{base_url}/"),
+        &json!({ "message": "default seed", "model_id": "mock-chat-v1", "generate_reasoning": true }),
+    )
+    .await;
     let conv_id = value["conversation_id"].as_str().expect("response carries conversation_id").to_string();
 
     let (list_status, list_value) = get_parsed(&client, &format!("{base_url}/conversations")).await;
@@ -244,7 +247,7 @@ async fn kind_invalid_400() {
     let (status, body) = post_json_status(
         &client,
         &format!("{base_url}/"),
-        &json!({ "message": "bad seed", "model_id": "mock-chat-v1", "kind": "bogus" }),
+        &json!({ "message": "bad seed", "model_id": "mock-chat-v1", "kind": "bogus", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::BAD_REQUEST);

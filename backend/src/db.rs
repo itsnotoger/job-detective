@@ -72,6 +72,8 @@ pub struct AppState {
     pub api_key: String,
     pub api_url: String,
     pub provider_type: ProviderType,
+    pub max_completion_tokens: u64,
+    pub thinking_budget_tokens: u64,
     pub client: reqwest::Client,
     pub system_prompt: String,
     pub derive_prompt: String,

@@ -16,7 +16,7 @@ async fn root_chat(client: &Client, base_url: &str) -> (String, String, String) 
     let value: serde_json::Value = post_run(
         client,
         &format!("{base_url}/"),
-        &json!({ "message": "error surface probe", "model_id": "mock-chat-v1" }),
+        &json!({ "message": "error surface probe", "model_id": "mock-chat-v1", "generate_reasoning": true }),
     )
     .await;
     let field = |name: &str| {
@@ -79,6 +79,7 @@ async fn branch_missing_target_is_404() {
         &format!("{base_url}/conversations/{conv_id}/branch"),
         &json!({
             "run_id": format!("r_{head_id}"),
+            "generate_reasoning": true,
             "branch_viewed_child_variant": bvcv,
         }),
     )
@@ -112,6 +113,7 @@ async fn branch_cross_conversation_is_404() {
         &format!("{base_url}/conversations/{conv_a}/branch"),
         &json!({
             "run_id": format!("r_{assistant_b}"),
+            "generate_reasoning": true,
             "branch_viewed_child_variant": bvcv_a,
         }),
     )
@@ -140,6 +142,7 @@ async fn chat_missing_conversation_is_400() {
             "conversation_id": conversation_id,
             "message": "error surface probe",
             "model_id": "mock-chat-v1",
+            "generate_reasoning": true,
         }),
     )
     .await;

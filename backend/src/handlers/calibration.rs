@@ -121,7 +121,9 @@ pub async fn derive_background(
         crate::error::AppError::ValidationError("background is required for background derivation".to_string())
     })?;
 
-    let generate_reasoning = payload.generate_reasoning.unwrap_or(true);
+    let generate_reasoning = payload
+        .generate_reasoning
+        .ok_or_else(|| crate::error::AppError::ValidationError("generate_reasoning is required".to_string()))?;
     let cache_ttl = CacheTtl::parse(payload.cache_ttl.as_deref())?;
 
     let key = effective_key(&q);
@@ -185,6 +187,8 @@ pub async fn derive_background(
             messages: &messages,
             tools: &[],
             generate_reasoning,
+            max_completion_tokens: state.max_completion_tokens,
+            thinking_budget_tokens: state.thinking_budget_tokens,
             // Re-derives share the prior derive's prompt prefix, so the user's cache_ttl applies here (the inclusion pass forces Off).
             // branch_points stays empty: the derive system prompt diverges at position 0, so no conversation cache marker covers it.
             cache_ttl,
@@ -259,6 +263,8 @@ mod tests {
             api_key: "test".to_string(),
             api_url: "http://localhost:1234".to_string(),
             provider_type: crate::db::ProviderType::Mock,
+            max_completion_tokens: crate::llm::DEFAULT_MAX_COMPLETION_TOKENS,
+            thinking_budget_tokens: crate::llm::anthropic::DEFAULT_THINKING_BUDGET_TOKENS,
             client: reqwest::Client::new(),
             system_prompt: String::new(),
             derive_prompt: "{user_background} {questions}".to_string(),
@@ -273,7 +279,7 @@ mod tests {
             model_id: Some("mock".to_string()),
             background: Some("test background".to_string()),
             created_by: None,
-            generate_reasoning: None,
+            generate_reasoning: Some(true),
             cache_ttl: cache_ttl.map(str::to_string),
         }
     }

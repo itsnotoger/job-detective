@@ -50,6 +50,7 @@ async fn test_create_with_model_id_echoes() {
         &json!({
             "message": ROOT_USER_MSG,
             "model_id": STORED_MODEL,
+            "generate_reasoning": true,
         }),
     )
     .await;
@@ -71,6 +72,7 @@ async fn test_create_without_model_id_rejected() {
         &base_url,
         &json!({
             "message": ROOT_USER_MSG,
+            "generate_reasoning": true,
         }),
     )
     .await;
@@ -94,6 +96,7 @@ async fn test_existing_conversation_ignores_request_model_id() {
         &json!({
             "message": ROOT_USER_MSG,
             "model_id": STORED_MODEL,
+            "generate_reasoning": true,
         }),
     )
     .await;
@@ -111,6 +114,7 @@ async fn test_existing_conversation_ignores_request_model_id() {
             "message": FOLLOWUP_MSG,
             "model_id": FOREIGN_MODEL,
             "parent_id": root_assistant,
+            "generate_reasoning": true,
             "branch_viewed_child_variant": { root_user_key: 1 },
         }),
     )

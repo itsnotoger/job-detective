@@ -4,7 +4,7 @@ use crate::content::ContentBlock;
 use crate::error::AppError;
 use crate::tools::ToolSpec;
 
-use super::{role_str, LlmAssistantTurn, Message, MessageRole, MAX_TOKENS};
+use super::{role_str, LlmAssistantTurn, Message, MessageRole};
 
 /// Per-breakpoint cache object; the top-level `prompt_cache_options.ttl` is
 /// 30m-only and deliberately omitted.
@@ -27,6 +27,7 @@ pub(crate) fn openai_body(
     messages: &[Message],
     tools: &[ToolSpec],
     generate_reasoning: bool,
+    max_completion_tokens: u64,
     cache_ttl: crate::llm::cache::CacheTtl,
     branch_points: &[crate::llm::cache::BranchPoint],
 ) -> Result<serde_json::Value, AppError> {
@@ -93,7 +94,7 @@ pub(crate) fn openai_body(
     let reasoning_effort = if generate_reasoning { serde_json::Value::Null } else { json!("none") };
     let mut body = json!({
         "model": model,
-        "max_tokens": MAX_TOKENS,
+        "max_tokens": max_completion_tokens,
         "messages": api_messages,
         // temperature omitted: let the provider apply its own
         // model-tailored default — a hardcoded constant would be silent magic.
@@ -248,6 +249,7 @@ pub(crate) fn parse_openai_response(json: &serde_json::Value) -> Result<LlmAssis
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::llm::DEFAULT_MAX_COMPLETION_TOKENS;
 
     #[test]
     fn openai_tool_result_drops_is_error() {
@@ -325,7 +327,8 @@ mod tests {
             tmsg(MessageRole::User, Some("u2"), vec![txt("second")]),
         ];
         let bp = vec![BranchPoint { node_ids: vec!["u1".to_string()], variant_count: 2, depth: 1 }];
-        let body = openai_body("m", &msgs, &two_tools(), true, CacheTtl::Off, &bp).unwrap();
+        let body =
+            openai_body("m", &msgs, &two_tools(), true, DEFAULT_MAX_COMPLETION_TOKENS, CacheTtl::Off, &bp).unwrap();
         let expected = json!({
             "model": "m",
             "max_tokens": 128 * 1024,
@@ -354,7 +357,8 @@ mod tests {
             tmsg(MessageRole::Assistant, Some("a1"), vec![txt("reply")]),
             tmsg(MessageRole::User, Some("u2"), vec![txt("second")]),
         ];
-        let body = openai_body("m", &msgs, &two_tools(), false, CacheTtl::Short, &[]).unwrap();
+        let body =
+            openai_body("m", &msgs, &two_tools(), false, DEFAULT_MAX_COMPLETION_TOKENS, CacheTtl::Short, &[]).unwrap();
         let wire = body["messages"].as_array().unwrap();
         assert_eq!(
             wire[0],
@@ -388,7 +392,7 @@ mod tests {
             tmsg(MessageRole::System, None, vec![txt("SYS")]),
             tmsg(MessageRole::User, Some("u1"), vec![txt("first")]),
         ];
-        let body = openai_body("m", &msgs, &[], false, CacheTtl::Long, &[]).unwrap();
+        let body = openai_body("m", &msgs, &[], false, DEFAULT_MAX_COMPLETION_TOKENS, CacheTtl::Long, &[]).unwrap();
         let wire = body["messages"].as_array().unwrap();
         assert_eq!(wire[0]["content"][0]["prompt_cache_breakpoint"], json!({ "mode": "explicit", "ttl": "12h" }));
         assert_eq!(wire[1]["content"][0]["prompt_cache_breakpoint"], json!({ "mode": "explicit", "ttl": "12h" }));
@@ -407,7 +411,7 @@ mod tests {
             tmsg(MessageRole::User, Some("u1"), vec![txt("first")]),
             tmsg(MessageRole::Assistant, Some("a1"), vec![txt("reply")]),
         ];
-        let body = openai_body("m", &msgs, &[], false, CacheTtl::Short, &[]).unwrap();
+        let body = openai_body("m", &msgs, &[], false, DEFAULT_MAX_COMPLETION_TOKENS, CacheTtl::Short, &[]).unwrap();
         let wire = body["messages"].as_array().unwrap();
         assert!(wire[2]["content"].as_array().is_none(), "an assistant message can't carry a breakpoint");
         assert_eq!(
@@ -441,7 +445,8 @@ mod tests {
                 }],
             ),
         ];
-        let body = openai_body("m", &msgs, &two_tools(), false, CacheTtl::Short, &[]).unwrap();
+        let body =
+            openai_body("m", &msgs, &two_tools(), false, DEFAULT_MAX_COMPLETION_TOKENS, CacheTtl::Short, &[]).unwrap();
         let wire = body["messages"].as_array().unwrap();
         assert_eq!(wire.len(), 4, "wire: system, user, assistant(tool_calls), tool");
         assert_eq!(
@@ -463,7 +468,7 @@ mod tests {
             tmsg(MessageRole::Assistant, Some("a1"), vec![txt("reply")]),
             tmsg(MessageRole::User, Some("u2"), vec![txt("second")]),
         ];
-        let body = openai_body("m", &msgs, &[], false, CacheTtl::Short, &[]).unwrap();
+        let body = openai_body("m", &msgs, &[], false, DEFAULT_MAX_COMPLETION_TOKENS, CacheTtl::Short, &[]).unwrap();
         assert_eq!(count_openai_markers(&body), 1, "no system message → no slot 1; the tail only");
         let wire = body["messages"].as_array().unwrap();
         assert_eq!(wire[2]["content"][0]["prompt_cache_breakpoint"], json!({ "mode": "explicit", "ttl": "30m" }));
@@ -478,7 +483,8 @@ mod tests {
             tmsg(MessageRole::User, Some("u2"), vec![txt("second")]),
         ];
         let bp = vec![BranchPoint { node_ids: vec!["u1".to_string()], variant_count: 2, depth: 1 }];
-        let body = openai_body("m", &msgs, &two_tools(), false, CacheTtl::Short, &bp).unwrap();
+        let body =
+            openai_body("m", &msgs, &two_tools(), false, DEFAULT_MAX_COMPLETION_TOKENS, CacheTtl::Short, &bp).unwrap();
         assert_eq!(count_openai_markers(&body), 3, "system + branch(u1) + tail(u2)");
         let wire = body["messages"].as_array().unwrap();
         assert_eq!(
@@ -503,7 +509,7 @@ mod tests {
             tmsg(MessageRole::User, Some("u2"), vec![txt("second")]),
         ];
         let bp = vec![BranchPoint { node_ids: vec!["u1".to_string(), "n1".to_string()], variant_count: 2, depth: 1 }];
-        let body = openai_body("m", &msgs, &[], false, CacheTtl::Short, &bp).unwrap();
+        let body = openai_body("m", &msgs, &[], false, DEFAULT_MAX_COMPLETION_TOKENS, CacheTtl::Short, &bp).unwrap();
         let wire = body["messages"].as_array().unwrap();
         assert_eq!(
             wire[2]["content"][0]["prompt_cache_breakpoint"],
@@ -519,7 +525,7 @@ mod tests {
             tmsg(MessageRole::System, None, vec![txt("SYS")]),
             tmsg(MessageRole::User, Some("u1"), vec![txt("a "), txt("b")]),
         ];
-        let body = openai_body("m", &msgs, &[], false, CacheTtl::Short, &[]).unwrap();
+        let body = openai_body("m", &msgs, &[], false, DEFAULT_MAX_COMPLETION_TOKENS, CacheTtl::Short, &[]).unwrap();
         let wire = body["messages"].as_array().unwrap();
         assert_eq!(
             wire[1]["content"],

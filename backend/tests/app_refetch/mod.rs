@@ -48,6 +48,7 @@ async fn turn1_refetch(client: &Client, base_url: &str, app_id: &str) -> (String
             "message": format!("{} show me this application", mock::app_refetch(&[app_id])),
             "tools": ["get_application"],
             "model_id": "mock-chat-v1",
+            "generate_reasoning": true,
         }),
     )
     .await;
@@ -175,6 +176,7 @@ async fn setup_branch_base(client: &Client, base_url: &str) -> BranchBase {
         "parent_id": a1_id,
         "tools": ["get_application"],
         "model_id": "mock-chat-v1",
+        "generate_reasoning": true,
     });
     turn2_body["branch_viewed_child_variant"] = turn1["branch_viewed_child_variant"].clone();
     let turn2: Value = post_run(client, &format!("{base_url}/"), &turn2_body).await;
@@ -208,6 +210,7 @@ async fn establish_noticed_branch(client: &Client, base_url: &str, base: BranchB
     let mut branch_body = json!({
         "run_id": format!("r_{}", base.head2_id),
         "tools": ["get_application"],
+        "generate_reasoning": true,
     });
     branch_body["branch_viewed_child_variant"] = base.turn2_bvcv.clone();
     let branch: Value =

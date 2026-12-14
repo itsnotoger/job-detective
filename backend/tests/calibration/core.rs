@@ -115,7 +115,7 @@ async fn calibration_derive_does_not_write_background() {
     let (status, drv) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
-        &json!({ "model_id": "mock-chat-v1", "background": "Calibration Derive test background", "created_by": "test" }),
+        &json!({ "model_id": "mock-chat-v1", "background": "Calibration Derive test background", "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -156,7 +156,7 @@ async fn calibration_missing_model_id_400s() {
     let (status, drv) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive"),
-        &json!({ "background": "present but model_id is not" }),
+        &json!({ "background": "present but model_id is not", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::BAD_REQUEST);

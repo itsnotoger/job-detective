@@ -35,6 +35,7 @@ async fn single_truncation_auto_continues_to_terminal_a() {
         "message": mock::trunc(1),
         "model_id": "mock-chat-v1",
         "tools": [],
+        "generate_reasoning": true,
     });
 
     let lines = post_run_stream(client, &format!("{base_url}/"), &body).await;
@@ -131,6 +132,7 @@ async fn truncation_exhausting_the_cap_stops_at_truncated_leaf() {
         "message": mock::trunc(4),
         "model_id": "mock-chat-v1",
         "tools": [],
+        "generate_reasoning": true,
     });
 
     let lines = post_run_stream(client, &format!("{base_url}/"), &body).await;
@@ -199,6 +201,7 @@ async fn continue_resumes_capped_truncated_leaf_to_terminal_a() {
         "message": mock::trunc(4),
         "model_id": "mock-chat-v1",
         "tools": [],
+        "generate_reasoning": true,
     });
     let lines = post_run_stream(client, &format!("{base_url}/"), &body).await;
     assert_eq!(lines.len(), 13, "the capped chat run yields 13 lines (9 message/final + 4 status): {lines:?}");
@@ -214,6 +217,7 @@ async fn continue_resumes_capped_truncated_leaf_to_terminal_a() {
     let continue_body = serde_json::json!({
         "run_id": run_id,
         "tools": [],
+        "generate_reasoning": true,
         "branch_viewed_child_variant": bvcv,
     });
     let resp = post_continue::<serde_json::Value>(
@@ -262,6 +266,7 @@ async fn continue_resumes_capped_length_truncated_leaf_to_terminal_a() {
         "message": mock::trunc_len(4),
         "model_id": "mock-chat-v1",
         "tools": [],
+        "generate_reasoning": true,
     });
     let lines = post_run_stream(client, &format!("{base_url}/"), &body).await;
     assert_eq!(lines.len(), 13, "the capped chat run yields 13 lines (9 message/final + 4 status): {lines:?}");
@@ -312,6 +317,7 @@ async fn continue_resumes_capped_length_truncated_leaf_to_terminal_a() {
     let continue_body = serde_json::json!({
         "run_id": run_id,
         "tools": [],
+        "generate_reasoning": true,
         "branch_viewed_child_variant": bvcv,
     });
     let resp = post_continue::<serde_json::Value>(
@@ -360,6 +366,7 @@ async fn clean_run_stop_reason_invariants() {
         "message": mock::native_tool(None),
         "model_id": "mock-chat-v1",
         "tools": ["query_sql"],
+        "generate_reasoning": true,
     });
 
     let lines = post_run_stream(client, &format!("{base_url}/"), &body).await;

@@ -38,6 +38,7 @@ async fn interrupted_run_keeps_intermediates() {
         "message": format!("{} {}", mock::hang(), mock::native_tool(None)),
         "model_id": "mock-chat-v1",
         "tools": ["query_sql"],
+        "generate_reasoning": true,
     });
 
     let resp = client
@@ -102,6 +103,7 @@ async fn completing_run_final_line_is_full_response() {
         "message": mock::native_tool(None),
         "model_id": "mock-chat-v1",
         "tools": ["query_sql"],
+        "generate_reasoning": true,
     });
 
     let lines = post_run_stream(client, &format!("{base_url}/"), &body).await;
@@ -226,6 +228,7 @@ async fn tool_side_effects_and_result_commit_atomically() {
             "message": mock::app_create(),
             "model_id": "mock-chat-v1",
             "tools": ["create_application"],
+            "generate_reasoning": true,
         });
         let lines = post_run_stream(&client, &format!("{base_url}/"), &body).await;
         assert!(
@@ -262,6 +265,7 @@ async fn tool_side_effects_and_result_commit_atomically() {
             "message": format!("{} {}", mock::hang(), mock::app_create()),
             "model_id": "mock-chat-v1",
             "tools": ["create_application"],
+            "generate_reasoning": true,
         });
         let resp = client
             .post(format!("{base_url}/"))

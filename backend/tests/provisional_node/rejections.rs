@@ -98,6 +98,7 @@ async fn continue_rejects_a_provisional_head_run() {
     bvcv.insert(mf.u_id.clone(), serde_json::Value::from(mf.variant));
     let continue_body = serde_json::json!({
         "run_id": mf.run_id,
+        "generate_reasoning": true,
         "branch_viewed_child_variant": bvcv,
     });
     let resp = client

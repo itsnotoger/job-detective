@@ -21,6 +21,7 @@ async fn unrecognized_mock_marker_terminates_with_error_not_quiet_echo() {
             "conversation_id": conv_id,
             "message": typo,
             "model_id": "mock-chat-v1",
+            "generate_reasoning": true,
         }),
     )
     .await;

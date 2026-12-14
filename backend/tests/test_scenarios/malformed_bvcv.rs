@@ -57,6 +57,7 @@ async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
         &json!({
             "message": ROOT_USER_MSG,
             "model_id": "mock-chat-v1",
+            "generate_reasoning": true,
         }),
     )
     .await;
@@ -72,6 +73,7 @@ async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
         &format!("{base_url}/conversations/{conv_id}/branch"),
         &json!({
             "run_id": format!("r_{root_assistant}"),
+            "generate_reasoning": true,
             "branch_viewed_child_variant": { root_user_key: 1 },
         }),
     )
@@ -499,6 +501,7 @@ async fn test_unknown_key_chat() {
             "message": CHAT_MESSAGE,
             "model_id": "mock-chat-v1",
             "parent_id": tree.branch_assistant,
+            "generate_reasoning": true,
             "branch_viewed_child_variant": payload,
         }),
     )
@@ -537,6 +540,7 @@ async fn test_dangling_variant_chat() {
             "message": CHAT_MESSAGE,
             "model_id": "mock-chat-v1",
             "parent_id": tree.branch_assistant,
+            "generate_reasoning": true,
             "branch_viewed_child_variant": dangling_variant_payload(&tree.baseline, &tree.root_user, 3),
         }),
     )
@@ -573,6 +577,7 @@ async fn test_unknown_key_branch() {
         &format!("{}/conversations/{}/branch", base_url, tree.conv_id),
         &json!({
             "run_id": format!("r_{}", tree.branch_assistant),
+            "generate_reasoning": true,
             "branch_viewed_child_variant": payload,
         }),
     )
@@ -608,6 +613,7 @@ async fn test_dangling_variant_branch() {
         &format!("{}/conversations/{}/branch", base_url, tree.conv_id),
         &json!({
             "run_id": format!("r_{}", tree.branch_assistant),
+            "generate_reasoning": true,
             "branch_viewed_child_variant": dangling_variant_payload(&tree.baseline, &tree.root_user, 3),
         }),
     )

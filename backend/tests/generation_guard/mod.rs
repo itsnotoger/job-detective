@@ -41,6 +41,7 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
             "conversation_id": conv_id,
             "message": format!("{} first question", mock::hang()),
             "model_id": "mock-chat-v1",
+            "generate_reasoning": true,
         }),
     )
     .await;
@@ -56,6 +57,7 @@ async fn edit_delete_409_while_generation_active_then_ok_after() {
                 "conversation_id": conv_id,
                 "message": "second question",
                 "model_id": "mock-chat-v1",
+                "generate_reasoning": true,
                 "branch_viewed_child_variant": bvcv1,
             })
             .to_string(),

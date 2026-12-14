@@ -139,6 +139,8 @@ mod tests {
             api_key: "test".to_string(),
             api_url: "http://localhost:1234".to_string(),
             provider_type: ProviderType::Mock,
+            max_completion_tokens: crate::llm::DEFAULT_MAX_COMPLETION_TOKENS,
+            thinking_budget_tokens: crate::llm::anthropic::DEFAULT_THINKING_BUDGET_TOKENS,
             client: reqwest::Client::new(),
             system_prompt: String::new(),
             derive_prompt: String::new(),
@@ -189,6 +191,8 @@ mod tests {
             api_key: "test".to_string(),
             api_url: "http://localhost:1234".to_string(),
             provider_type: ProviderType::Mock,
+            max_completion_tokens: crate::llm::DEFAULT_MAX_COMPLETION_TOKENS,
+            thinking_budget_tokens: crate::llm::anthropic::DEFAULT_THINKING_BUDGET_TOKENS,
             client: reqwest::Client::new(),
             system_prompt: "BASE PROMPT".to_string(),
             derive_prompt: String::new(),
@@ -262,6 +266,8 @@ mod tests {
             api_key: "test".to_string(),
             api_url: "http://localhost:1234".to_string(),
             provider_type: ProviderType::Mock,
+            max_completion_tokens: crate::llm::DEFAULT_MAX_COMPLETION_TOKENS,
+            thinking_budget_tokens: crate::llm::anthropic::DEFAULT_THINKING_BUDGET_TOKENS,
             client: reqwest::Client::new(),
             system_prompt: String::new(),
             derive_prompt: String::new(),
@@ -308,7 +314,16 @@ mod tests {
             },
             notice,
         ];
-        let body = anthropic_body("mock-model", &msgs, &[], false, crate::llm::cache::CacheTtl::Off, &[]);
+        let body = anthropic_body(
+            "mock-model",
+            &msgs,
+            &[],
+            false,
+            crate::llm::DEFAULT_MAX_COMPLETION_TOKENS,
+            crate::llm::anthropic::DEFAULT_THINKING_BUDGET_TOKENS,
+            crate::llm::cache::CacheTtl::Off,
+            &[],
+        );
         let wire = body["messages"].as_array().expect("messages array");
         assert_eq!(wire.len(), 2, "the notice stays a single wire message");
         assert_eq!(

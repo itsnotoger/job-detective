@@ -11,6 +11,7 @@ async fn send_hang_chat(client: &Client, base_url: &str, conv_id: &str) -> Respo
         "conversation_id": conv_id,
         "message": mock::hang(),
         "model_id": "mock-chat-v1",
+        "generate_reasoning": true,
     });
     let resp = client
         .post(format!("{base_url}/"))
@@ -246,6 +247,7 @@ async fn second_branch_while_generation_active_is_409() {
             "conversation_id": conv_id,
             "message": mock::hang(),
             "model_id": "mock-chat-v1",
+            "generate_reasoning": true,
         }),
     )
     .await;
@@ -256,6 +258,7 @@ async fn second_branch_while_generation_active_is_409() {
 
     let branch_body = serde_json::json!({
         "run_id": run_id,
+        "generate_reasoning": true,
         "branch_viewed_child_variant": final_line["branch_viewed_child_variant"],
     });
     let mut first_branch = client
@@ -345,6 +348,7 @@ async fn status_started_line_is_seqd_between_u_and_head() {
             "conversation_id": conv_id,
             "message": "hello",
             "model_id": "mock-chat-v1",
+            "generate_reasoning": true,
         }),
     )
     .await;
@@ -386,6 +390,7 @@ async fn status_line_recurs_once_per_round_before_its_content() {
             "message": mock::native_tool(None),
             "model_id": "mock-chat-v1",
             "tools": ["query_sql"],
+            "generate_reasoning": true,
         }),
     )
     .await;
@@ -437,6 +442,7 @@ async fn continue_path_emits_status_before_continued_head() {
         "run_id": format!("r_{head_id}"),
         "tools": ["ask_calibration"],
         "answers": [{ "tool_use_id": "mock_tu_1", "content": ANSWER }],
+        "generate_reasoning": true,
         "branch_viewed_child_variant": bvcv_map(&u_id),
     });
     let lines = crate::testkit::post_run_stream(
@@ -560,6 +566,7 @@ async fn provider_error_still_terminates_with_error_after_started() {
             "conversation_id": conv_id,
             "message": mock::error(),
             "model_id": "mock-chat-v1",
+            "generate_reasoning": true,
         }),
     )
     .await;
@@ -607,6 +614,7 @@ async fn provider_error_on_new_chat_error_line_carries_minted_id() {
             "conversation_id": null,
             "message": mock::error(),
             "model_id": "mock-chat-v1",
+            "generate_reasoning": true,
         }),
     )
     .await;
@@ -649,6 +657,7 @@ async fn status_line_creates_no_db_row() {
             "conversation_id": conv_id,
             "message": "hello",
             "model_id": "mock-chat-v1",
+            "generate_reasoning": true,
         }),
     )
     .await;

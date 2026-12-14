@@ -21,6 +21,7 @@ async fn branch_status_line_carries_the_provisional_node_and_promotes_on_complet
 
     let branch_body = serde_json::json!({
         "run_id": run_id,
+        "generate_reasoning": true,
         "branch_viewed_child_variant": bvcv,
     });
     let branch_lines =
@@ -188,6 +189,7 @@ async fn branch_provisional_node_rolls_back_on_stop() {
             "conversation_id": conv_id,
             "message": mock::hang(),
             "model_id": "mock-chat-v1",
+            "generate_reasoning": true,
         }),
     )
     .await;
@@ -203,6 +205,7 @@ async fn branch_provisional_node_rolls_back_on_stop() {
 
     let branch_body = serde_json::json!({
         "run_id": run_id,
+        "generate_reasoning": true,
         "branch_viewed_child_variant": chat_final["branch_viewed_child_variant"],
     });
     let mut branch = client
@@ -288,6 +291,7 @@ async fn rollback_repacks_to_the_source_not_the_max_survivor() {
             "conversation_id": conv_id,
             "message": mock::hang(),
             "model_id": "mock-chat-v1",
+            "generate_reasoning": true,
         }),
     )
     .await;
@@ -302,6 +306,7 @@ async fn rollback_repacks_to_the_source_not_the_max_survivor() {
 
     let branch1_body = serde_json::json!({
         "run_id": run_id,
+        "generate_reasoning": true,
         "branch_viewed_child_variant": chat_final["branch_viewed_child_variant"],
     });
     let branch1_lines =
@@ -325,6 +330,7 @@ async fn rollback_repacks_to_the_source_not_the_max_survivor() {
 
     let branch2_body = serde_json::json!({
         "run_id": run_id,
+        "generate_reasoning": true,
         "branch_viewed_child_variant": serde_json::json!({ u_id.clone(): 1 }),
     });
     let mut branch2 = client

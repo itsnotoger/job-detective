@@ -124,7 +124,9 @@ pub async fn put_user_background(
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
 
-    let generate_reasoning = req.generate_reasoning.unwrap_or(true);
+    let generate_reasoning = req
+        .generate_reasoning
+        .ok_or_else(|| AppError::ValidationError("generate_reasoning is required".to_string()))?;
 
     let (rows, verdicts) = if req.validate.unwrap_or(true) {
         let model_id = req.model_id.clone().ok_or_else(|| {
@@ -304,6 +306,8 @@ async fn run_inclusion_pass(
             messages: &messages,
             tools: &[],
             generate_reasoning,
+            max_completion_tokens: state.max_completion_tokens,
+            thinking_budget_tokens: state.thinking_budget_tokens,
             // The inclusion pass is a single-shot, non-branching judge call: no cache markers.
             cache_ttl: CacheTtl::Off,
             branch_points: &[],
