@@ -95,15 +95,15 @@ async fn main() {
         .unwrap_or_else(|| tracing_subscriber::filter::EnvFilter::new("warn"));
     tracing_subscriber::fmt::Subscriber::builder().with_env_filter(filter).init();
 
-    let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set in .env");
+    let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set (in .env.local or .env)");
     let database_url = resolve_sqlite_url(&database_url, manifest_dir);
 
-    let api_key = env::var("API_KEY").expect("Set API_KEY in .env");
+    let api_key = env::var("API_KEY").expect("API_KEY must be set (in .env.local or .env)");
 
-    let api_url: String = env::var("BASE_URL").expect("Set BASE_URL in .env");
+    let api_url: String = env::var("BASE_URL").expect("BASE_URL must be set (in .env.local or .env)");
 
     let llm_timeout_secs: u64 = env::var("LLM_TIMEOUT_SECS")
-        .expect("LLM_TIMEOUT_SECS must be set in .env")
+        .expect("LLM_TIMEOUT_SECS must be set (in .env.local or .env)")
         .parse()
         .expect("LLM_TIMEOUT_SECS must be a positive integer (seconds)");
 
