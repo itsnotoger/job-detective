@@ -2,22 +2,12 @@
 /// <reference path="../global.d.ts" />
 import { CONVA, current } from "./error_guard_harness.js";
 
-// Shared helpers for the error-guard test family. Not a test file (no `_test`
-// suffix): imported by the concern test files (grace/unified/late/record/
-// send-success) and stop_generation_test.
-// Operates on the most recent setup()'s harness state via the `current` live
-// binding from error_guard_harness.js.
-
 function requireSt() {
 	const s = current;
 	if (!s) throw new Error("harness: setup() has not been called");
 	return s;
 }
 
-// Untyped accessor for the meaning-class API (showTransientError/showHint/
-// showRunFailure/...): keeps the red phase typecheck-clean; the names are
-// declared in types/notices.d.ts. globalThis rather than window, so importing
-// this module before any setup() has run is safe (window may not exist yet).
 export const w = /** @type {any} */ (globalThis);
 
 /**
@@ -158,14 +148,6 @@ export function releaseHeldStopped(seq) {
 	controller.close();
 }
 
-/**
- * Completes the held send stream with the production SUCCESS terminal: a
- * typeless final line (no `type` field), which readRunResponse resolves as
- * the chat response, driving sendMessage's success tail. The line carries the
- * fields sendMessage reads off the final line: conversation_id,
- * user_message_id (the streamed U node's id), branch_viewed_child_variant,
- * model_id.
- */
 export function releaseHeldComplete() {
 	const s = requireSt();
 	if (!s.heldError) throw new Error("test: no held terminal line to release");
@@ -220,11 +202,6 @@ export function releaseHeldContinue(detail) {
 }
 
 /**
- * Releases the held continue stream with a stopped terminal line
- * (`{"type":"stopped","seq":N}`), which readRunResponse raises as a
- * RunStoppedError - the same terminal shape releaseHeldStopped feeds the send
- * stream, addressed at the continue stream instead.
- *
  * @param {number} seq
  */
 export function releaseHeldContinueStopped(seq) {
@@ -262,11 +239,6 @@ export function releaseHeldBranch(detail) {
 	controller.close();
 }
 
-/**
- * Completes the held branch stream with a typeless final line, which
- * readRunResponse resolves (final !== null) so branchMessage's success tail
- * runs. The tail discards the resolved value, so the line carries nothing.
- */
 export function releaseHeldBranchComplete() {
 	const s = requireSt();
 	if (!s.heldBranch) throw new Error("test: no held branch stream to release");
@@ -291,10 +263,9 @@ export function resetSurfaces() {
 		delete JD.state.conversationErrors[k];
 	}
 	window.renderConversationList();
-	// Clearing these prevents a facet that threw mid-op from leaking
-	// inflightOps[CONVA], which would make the next facet's ops early-return
-	// at the inflight guards (conversation.js / branching.js:85) before any
-	// fetch.
+	// Clearing these prevents a test file that threw mid-op from leaking
+	// inflightOps[CONVA]; the next file's ops would then early-return at the
+	// inflight guards (conversation.js / branching.js) before any fetch.
 	for (const k of Object.keys(JD.state.inflightOps)) {
 		delete JD.state.inflightOps[k];
 	}

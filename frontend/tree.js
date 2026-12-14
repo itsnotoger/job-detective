@@ -98,7 +98,7 @@ function partitionRuns(pathNodes) {
 }
 
 /**
- * @param {Array<Message>} runNodes - the run's nodes in path order.
+ * @param {Array<Message>} runNodes
  * @returns {boolean}
  */
 function isKeepableRun(runNodes) {
@@ -372,17 +372,9 @@ function isBranchingPoint(node) {
 }
 
 /**
- * Canonical remap from an action target to its run target (plan 0105 DD-1:
- * the run is the unit of action). Run-granular actions that address the wire
- * must act on the whole run, so a user-role target resolves to its viewed
- * notice child; every other case is identity:
- * - user-role target with children: the viewed notice child (BVCV resolution
- *   mirroring the extendToLeaf descent; a missing bvcv entry or a no-match
- *   variant is a contract violation and throws - no fallbacks)
- * - childless user target: the U id passes through unchanged, so the
- *   backend's "the run has not started" rejection remains the error surface
- * - any other target (an assistant run's chrome keys on A, which is already
- *   the run's end; an unknown id passes through): identity
+ * Canonical remap from an action target to its run target: the run is the unit
+ * of action, so a user-role target resolves to its viewed notice child; every
+ * other case is identity.
  * @param {string} messageId - the action-target message id
  * @returns {string} the id run-granular actions should act on
  */

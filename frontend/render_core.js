@@ -114,11 +114,9 @@ function plainTextBlocks(blocks) {
 }
 
 /**
- * @param {JDContentBlock} block - a tool_use or tool_result block.
- * @param {string} nodeId - owning node id (for the error message).
- * @param {string | undefined} toolName - the producing tool's name (resolved
- * from the matching tool_use's id); undefined when unresolvable (the neutral
- * fallback box).
+ * @param {JDContentBlock} block
+ * @param {string} nodeId
+ * @param {string | undefined} toolName
  * @returns {HTMLDetailsElement}
  */
 // biome-ignore lint/correctness/noUnusedVariables: cross-file call - render_turn.js / render_cards.js
@@ -163,8 +161,8 @@ function buildActivityEntry(block, nodeId, toolName) {
 
 /**
  * Build the collapsible reasoning entry - the same entry shape as the tool
- * entries, for the model's reasoning. The signature is null on this path
- * and deliberately not rendered.
+ * entries, for the model's reasoning. The signature is null on this
+ * render path and deliberately not rendered.
  * @param {JDContentBlock} block - a reasoning block.
  * @returns {HTMLDetailsElement}
  */
@@ -190,16 +188,10 @@ function buildReasoningEntry(block) {
 }
 
 /**
- * Attach the per-message chrome (variant badge + stale indicator for
- * assistant cards; the unified Edit/Branch/Fork/Delete action set) to a
- * message card element.
- * @param {HTMLElement} messageEl - the card element to attach to.
- * @param {JDRole} role - the card's role; a C/R run terminal passes its
- *   actual non-assistant role (`showBranch` opts back in).
- * @param {string} messageId - the final-leaf node id the chrome's actions
- *   navigate by.
+ * @param {HTMLElement} messageEl
+ * @param {JDRole} role
+ * @param {string} messageId
  * @param {{hideEdit?: boolean, hideFork?: boolean, hideDelete?: boolean, hideContinue?: boolean, showContinue?: boolean, showSiblings?: boolean, showBranch?: boolean}} [options]
- *   - action-visibility overrides; see the destructured defaults.
  */
 // biome-ignore lint/correctness/noUnusedVariables: cross-file call - render_turn.js / render_cards.js
 function attachMessageChrome(messageEl, role, messageId, options = {}) {
@@ -212,16 +204,9 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		showSiblings = false,
 		showBranch = role === "assistant",
 	} = options;
-	// A provisional node's run_id is self-referencing (it names the node
-	// itself), so the regular leaf → run_id → head chain resolves it like any
-	// other leaf - no provisional shortcut. Chrome rules: see
-	// JDMessage.provisional (types/core.d.ts).
+	// Provisional run_id is self-referencing (backend branching.rs:221 formats r_{node_id}), so
+	// the leaf → run → head chain resolves it like any leaf; chrome rules: see JDMessage.provisional.
 	const provisional = JD.state.messageById[messageId]?.provisional === true;
-	// `busy`: a generation or a local write op is in flight for the open
-	// conversation - the backend 409s writes during a generation, and there
-	// is one local writer at a time. Fork and navigation stay allowed.
-	// refreshCardActionChrome re-applies this on state changes without a
-	// re-render.
 	const openConvId = window.openConversationId();
 	const busy =
 		openConvId !== null &&
@@ -246,7 +231,6 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 		}
 		const { anchor: runAnchor, topmost } = resolveRunAnchor(head);
 		anchor = runAnchor;
-		// Branch point / dense-variant carrier: see branchPointOf / variantCarrierOf (tree.js).
 		branchPoint = branchPointOf(runAnchor, topmost);
 		variantNode = variantCarrierOf(head, branchPoint);
 		const siblings = JD.state.childrenByParent.get(branchPoint.id);
@@ -364,13 +348,6 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 			actions.appendChild(branchBtn);
 		}
 
-		// hideContinue suppresses Continue when the inline ask_calibration
-		// form takes the continuation point instead (render_cards.js).
-		// showContinue force-shows Continue even when continueLeafForNode is
-		// null for this node: the user-run head composes the gate over the U
-		// head and its notice child (DD-3, plan 0105); the composition of
-		// those two continueLeafForNode calls stays the single source, it
-		// just lives in appendUserRun, and the builder receives the verdict.
 		if (!provisional && !hideContinue) {
 			const continueInfo = continueLeafForNode(messageId);
 			if (showContinue || continueInfo !== null) {
@@ -387,9 +364,6 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 			}
 		}
 
-		// Fork is suppressed on a C/R run terminal (a run in progress has no
-		// stable path to clone) and on a provisional node (backend 400 -
-		// forking.rs).
 		if (!provisional && !hideFork) {
 			const forkBtn = document.createElement("button");
 			forkBtn.className = "msg-action-btn fork-action";
@@ -399,8 +373,6 @@ function attachMessageChrome(messageEl, role, messageId, options = {}) {
 			actions.appendChild(forkBtn);
 		}
 
-		// Delete is the one mutating action kept on a provisional node - the
-		// escape hatch (see JDMessage.provisional).
 		if (!hideDelete) {
 			const deleteBtn = document.createElement("button");
 			deleteBtn.className = "msg-action-btn delete-action";

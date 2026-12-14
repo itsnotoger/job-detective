@@ -1,18 +1,6 @@
 //! Shared dense `branch_viewed_child_variant` (bvcv) validator.
 //!
-//! One contract: **dense in, dense out**. Every edit op (chat, branch,
-//! edit, delete, fork) receives the COMPLETE pre-op map: every
-//! **branching-point node** with ≥1 child → the viewed child's variant
-//! (including `=1` entries). The backend never derives: no `unwrap_or(1)`,
-//! no forward-derive walk, no default. See [`is_branching_point`] for the
-//! branching-point discriminator.
-//!
-//! **Invariant (dense in / dense out).** After every edit op: response key
-//! set == {n : n has children, post-op}; stored map == response map;
-//! testkit internal map (wholesale-replaced from the response) == stored.
-//! After client-only navigation: stored *values* lag (the last edit's state)
-//! but the *key set* stays complete — size assertions valid at all times;
-//! value equality after edit ops.
+//! The cross-process dense-in/dense-out contract is stated in frontend/branching.js.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -35,11 +23,8 @@ pub struct BvcvRow {
     pub branch_viewed_child_variant: i64,
 }
 
-/// A **branching-point node**: a U node (`role = 'user'`), or a user-run-member
-/// N (`role = 'synthetic'` that is a DIRECT child of a U node and carries
-/// `run_id = 'r_' || <that U>.id`). No other node can false-match:
-/// chat-flow run-boundary notices carry `NULL` run_id, and pass-through /
-/// truncation notices carry their own run's id — never `'r_' || <parent>.id`.
+/// Soundness: the only synthetic rows that can match are user-run-member N;
+/// run-boundary notices carry NULL run_id, truncation/pass-through notices carry their own run's id.
 fn is_branching_point(row: &BvcvRow, parent: Option<&BvcvRow>) -> bool {
     match row.role.as_str() {
         "user" => true,
@@ -51,13 +36,6 @@ fn is_branching_point(row: &BvcvRow, parent: Option<&BvcvRow>) -> bool {
     }
 }
 
-/// The path check `validate_dense_bvcv` applies on top of the structural
-/// checks (unknown keys, missing keys, dangling variants): `TargetViewed(id)`
-/// requires the operation's target to lie on the viewed path (400 otherwise);
-/// `SelectedPath` walks root→down following the payload and returns it in
-/// `ValidatedBvcv.selected_path`; `None` applies no path check — the
-/// operation may target a node NOT on the viewed path (delete: a sibling-set
-/// delete may target nodes outside the viewed path).
 pub enum PathCheck<'a> {
     TargetViewed(&'a str),
     SelectedPath,
@@ -186,10 +164,6 @@ pub async fn validate_dense_bvcv(
 
     let selected_path = match path_check {
         PathCheck::TargetViewed(target_id) => {
-            // Live for chat: a parent_id naming a nonexistent node passes
-            // chat's `is_leaf` gate (COUNT=0 children), so this arm is
-            // chat's live 400; branch fetches its target pre-validation, so
-            // the arm is dead there.
             let mut current = rows.iter().find(|r| r.id == target_id).ok_or_else(|| BvcvValidationFailure::Check {
                 offending_node_id: Some(target_id.to_string()),
                 message: format!(
@@ -269,10 +243,6 @@ pub async fn validate_dense_bvcv(
     Ok(ValidatedBvcv { rows, selected_path })
 }
 
-/// The branch response must carry the post-op stored map, NOT the run-start
-/// request payload: the frontend debounces mid-run view flushes
-/// (PUT /conversations/:id/view), which can re-point branch points after a
-/// run has started.
 pub async fn stored_dense_bvcv(state: &Arc<AppState>, conv_id: &str) -> AppResult<BvcvMap> {
     let rows = sqlx::query_as!(
         BvcvRow,

@@ -3,47 +3,14 @@
 import { Window as HappyDomWindow } from "happy-dom";
 
 /**
- * continue_dense_bvcv_test.js - the continue tail PUT /view 400 (plan 0105).
- *
- * User repro: after a continue generation, the tail PUT /conversations/:id/view
- * 400s with "Validation error: branch_viewed_child_variant is missing entries
- * for branching-point node(s)...", surfacing as the red "Failed to persist
- * branch navigation (HTTP 400)" footer - while the continue generation itself
- * succeeds (the assistant reply renders).
- *
- * Mechanism (dense in / dense out, bvcv.rs): the continue POST validates the
- * frontend's bvcv map against the PRE-generation tree. A childless U leaf needs
- * no entry, so the pre-op map is dense and passes (the backend's form_b relies
- * on exactly this). The generation then commits an A child under that U, making
- * it a branching point WITH children - the map the frontend holds is now
- * missing that entry. The tail PUT /view (conversation_continue.js's
- * persistViewNow) sends the stale map and the backend 400s it. The chat flow
- * avoids this by adopting the response map (conversation.js sendMessage); the
- * continue flow never did, because the continue response carried no
- * branch_viewed_child_variant at all.
- *
- * The fix (both sides): the backend's ContinueResponse carries the post-op
- * dense map (stored_dense_bvcv, same as the branch/chat responses); continueRun
- * adopts it wholesale before the tail persistViewNow. The emulated backend
- * below produces the FIXED wire shape (the continue terminal line carries the
- * post-op map), so T1 fails on the unfixed frontend (the tail PUT sends the
- * stale empty map -> 400 -> error record) and passes once continueRun adopts
- * the response map.
- *
- * T2 covers the stopped terminal path: a run stopped after a committed unit
- * leaves a committed A child, so the stale pre-continue map is missing that
- * entry too. The chat flow's stopped catch syncs before persisting (the GET
- * heals the map); the continue flow's stopped catch persisted first. T2 fails
- * on the unfixed code (error record + wrong tail payload) and passes once the
- * continue stopped catch matches the chat flow's sync-first ordering.
- *
- * Scenarios assume intra-file declaration order (Deno runs the tests of a
- * file sequentially): T1's continue mints a2 under u1 in c1, and T2 seeds u3
- * parented on that a2 (the production lineage: the continued U is the child
- * of the previous leaf).
+ * Pinned regression: a childless U leaf -> continue commits an A child under
+ * it -> the tail PUT /view sends the frontend's stale pre-continue map, which
+ * now misses the new branching-point entry, so the backend 400s it while the
+ * assistant reply still renders. Pre-fix the continue response carried no
+ * branch_viewed_child_variant at all, so the continue flow never adopted a
+ * post-op map; the fix adopts the response map and syncs before persisting on
+ * the stopped path. T1 (complete mode) and T2 (stopped mode) pin both sides.
  */
-
-// --- The self-contained classic-script-faithful harness -----------------------
 
 const win = new HappyDomWindow();
 globalThis.window = /** @type {Window & typeof globalThis} */ (globalThis);
@@ -59,30 +26,15 @@ if (!document.body)
 	throw new Error("harness: happy-dom's document has no body");
 document.body.innerHTML = bodyMatch[1];
 
-// --- The stateful backend emulation ------------------------------------------
-//
-// Mirrors the backend's dense-bvcv validator so the test exercises the real
-// frontend logic against honest wire behavior, not a hardcoded response:
-// - PUT /view validates the payload's branch_viewed_child_variant the way
-//   bvcv.rs does (every branching-point node with >=1 child - a user row here
-//   - must have an entry), else HTTP 400 writes NOTHING. On acceptance it
-//   marks everything seen and returns the echoed map.
-// - POST /conversations/:id/continue validates the request's map the same way
-//   (form_b's PathCheck against the PRE-generation tree), then commits the
-//   run's head A node under the conversation's current leaf and streams the
-//   terminal lines for the scenario's mode. The complete-mode final line
-//   carries the post-op dense map (the fixed ContinueResponse shape).
-
 const CONVERSATION_ID = "c1";
 
 /** @typedef {{ id: string, role: string, content: Array<Record<string, unknown>>, parent: string | null, variant: number, run_id: string | null, stop_reason: string | null, revision: number, lastSeen: number, convId: string }} StubRow */
 
-/** @type {StubRow[]} insertion order; per conversation this is the linear selected path */
+/** @type {StubRow[]} */
 const table = [];
 let revisionCounter = 0;
 
 /**
- * Fresh rows are unseen: revision bumps, lastSeen starts at 0 (migration 0028's default).
  * @param {Omit<StubRow, "revision" | "lastSeen">} row
  */
 function insertRow(row) {
@@ -112,8 +64,6 @@ function toWireRow(row) {
 }
 
 /**
- * The dense bvcv the backend would return: every U node with children maps
- * to its viewed child's variant.
  * @param {string} convId
  */
 function bvcvMap(convId) {
@@ -127,9 +77,8 @@ function bvcvMap(convId) {
 	return map;
 }
 
-// Seed: the production bug's pre-generation state - a childless U leaf. The
-// frontend's pre-op map is dense and empty, so the continue POST passes
-// validation; the generation's A child is what breaks the tail PUT.
+// Seed the childless U leaf that triggers the regression: with no children it
+// needs no bvcv entry, so the continue POST passes validation.
 insertRow({
 	id: "u1",
 	role: "user",
@@ -141,22 +90,13 @@ insertRow({
 	convId: CONVERSATION_ID,
 });
 
-// --- Scenario knobs ---------------------------------------------------------
-
 /**
- * The wire shape the emulated continue endpoint produces for the next
- * continue. "complete" ends with the typeless final line (the fixed
- * ContinueResponse shape, carrying the post-op dense map); "stopped" ends
- * with the stopped line, after which the committed A row honestly exists
- * (the backend commits post-unit).
  * @type {"complete" | "stopped"}
  */
 let continueStreamMode = "complete";
 
-/** The A rows the continue endpoint mints: T1 owns a2, T2 owns a3. */
 let continueACounter = 1;
 
-/** Every PUT /view payload the frontend sent, in order. */
 const viewPutPayloads = /** @type {Array<Record<string, number>>} */ ([]);
 
 /**
@@ -201,11 +141,7 @@ globalThis.fetch = (input, init) => {
 
 	const contMatch = path.match(/^\/conversations\/([^/]+)\/continue$/);
 	if (contMatch && method === "POST") {
-		// The continue endpoint: validate the request's map against the
-		// PRE-generation tree (form_b), then commit the run's head A node
-		// under the conversation's current leaf and stream the terminal
-		// lines. In this linear table the viewed leaf is the last row, which
-		// is what form_b's selected-path walk lands on.
+		// Mirrors backend form_b (continuation.rs).
 		const convId = contMatch[1];
 		/** @type {Record<string, number>} */
 		let sentBvcv = {};
@@ -259,7 +195,6 @@ globalThis.fetch = (input, init) => {
 				selected_path_variants: convRows
 					.map((r) => [r.id, r.variant])
 					.concat([[aRow.id, aRow.variant]]),
-				// The fixed ContinueResponse shape: the post-op dense map.
 				branch_viewed_child_variant: bvcvMap(convId),
 				seq: 2,
 			};
@@ -310,8 +245,6 @@ globalThis.fetch = (input, init) => {
 				),
 			);
 		}
-		// PUT /view accepted: mark every row of the conversation seen;
-		// just_seen = the newly-marked ids.
 		const convRows = table.filter((r) => r.convId === convId);
 		const newlySeen = convRows
 			.filter((r) => r.revision > r.lastSeen)
@@ -338,8 +271,6 @@ globalThis.fetch = (input, init) => {
 		/^\/conversations\/([^/]+)\/applications$/,
 	);
 	if (detailMatch) {
-		// GET detail: compute just_seen BEFORE marking (the backend's
-		// order), then mark all path rows seen and force unseen=false.
 		const convId = detailMatch[1];
 		const convRows = table.filter((r) => r.convId === convId);
 		const justSeen = convRows
@@ -394,8 +325,6 @@ globalThis.fetch = (input, init) => {
 	);
 };
 
-// --- Load the app -----------------------------------------------------------
-
 const indexUrl = new URL("../index.html", import.meta.url);
 const localSrcs = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/gi)]
 	.map((m) => m[1])
@@ -413,16 +342,12 @@ for (const resolved of resolvedSrcs) {
 // biome-ignore lint/security/noGlobalEval: deliberate - classic-script fidelity
 globalThis.eval(loadedTexts.join(";\n"));
 
-// No-op the generations poll: a recurring 2s setTimeout that would hang the Deno test runner.
+// No-op the generations poll (2s setInterval) - a recurring timer keeps the Deno runner alive.
 window.discoverActiveGenerations = async () => {};
 
 await new Promise((r) => setTimeout(r, 10));
 
-// --- Helpers -----------------------------------------------------------------
-
 /**
- * Stable comparison for the bvcv maps: sort keys so the assertion does not
- * depend on JSON key insertion order.
  * @param {Record<string, number>} map
  * @returns {string}
  */
@@ -454,9 +379,7 @@ function assertPutPayload(label, expected, actual) {
  * @param {string} convId
  */
 function assertNoErrorRecord(label, convId) {
-	// Assert immediately after the op resolves: the record's deletion is
-	// timer-based, so a macrotask boundary between here and the assertion
-	// could race it away.
+	// Error-record deletion is timer-based (render_notices.js expireHeldSurface); assert immediately after the op resolves.
 	const rec = JD.state.conversationErrors[convId];
 	if (rec !== undefined) {
 		throw new Error(
@@ -465,23 +388,17 @@ function assertNoErrorRecord(label, convId) {
 	}
 }
 
-// --- The repro -------------------------------------------------------------------
-
 Deno.test("T1 continue from a childless U: the tail PUT /view carries the post-op dense map (no HTTP 400)", async () => {
 	for (const k of Object.keys(JD.state.conversationErrors)) {
 		delete JD.state.conversationErrors[k];
 	}
 
-	// Open the seeded conversation: the production bug's pre-generation
-	// state, a childless U leaf.
 	/** @type {HTMLInputElement} */ (
 		document.getElementById("current-conversation-id")
 	).value = CONVERSATION_ID;
 	const opened = await window.syncConversation(CONVERSATION_ID);
 	if (opened === false)
 		throw new Error("T1: opening the seeded conversation failed");
-	// Mechanism (A) precondition: the pre-op map is dense and EMPTY (the
-	// childless U needs no entry), so the continue POST passes validation.
 	if (stableStringify(JD.state.bvcv) !== stableStringify({}))
 		throw new Error(
 			`T1: the pre-op map should be dense and empty, got ${stableStringify(JD.state.bvcv)}`,
@@ -490,10 +407,6 @@ Deno.test("T1 continue from a childless U: the tail PUT /view carries the post-o
 	const ok = await window.continueRun("u1");
 	if (ok !== true) throw new Error("T1: the continue did not succeed");
 
-	// The production symptom: the tail PUT /view 400s because the frontend's
-	// map still lacks the entry for the U node the generation just gave a
-	// child. With the fix, continueRun adopted the response's post-op map
-	// before persisting, so the tail PUT carries {u1: 1}.
 	const lastPut = viewPutPayloads[viewPutPayloads.length - 1];
 	assertPutPayload("T1 after the continue", { u1: 1 }, lastPut ?? {});
 	assertNoErrorRecord("T1 after the continue", CONVERSATION_ID);
@@ -504,8 +417,6 @@ Deno.test("T2 stopped continue: the sync-first ordering heals the map before the
 		delete JD.state.conversationErrors[k];
 	}
 
-	// T2's continued U: parented on T1's continued-run A row (a2), the
-	// production lineage - the continued U is the child of the previous leaf.
 	insertRow({
 		id: "u3",
 		role: "user",
@@ -516,9 +427,6 @@ Deno.test("T2 stopped continue: the sync-first ordering heals the map before the
 		stop_reason: null,
 		convId: CONVERSATION_ID,
 	});
-	// continueRun resolves the node from JD.state.messageById, which the GET
-	// detail populates: sync so the frontend knows u3 exists (as it would
-	// after any navigation-triggered sync).
 	const synced = await window.syncConversation(CONVERSATION_ID);
 	if (synced === false)
 		throw new Error("T2: syncing the conversation with u3 failed");
@@ -528,11 +436,6 @@ Deno.test("T2 stopped continue: the sync-first ordering heals the map before the
 		const ok = await window.continueRun("u3");
 		if (ok !== false)
 			throw new Error("T2: the stopped continue unexpectedly succeeded");
-		// The stopped generation committed an A child under u3, making u3 a
-		// branching point with children. The sync-first ordering adopts the
-		// healed map (the GET's bvcvMap) before the tail PUT, so the PUT
-		// carries {u1: 1, u3: 1} and the backend accepts it. Persist-first
-		// (the unfixed ordering) sends the stale map, missing u3 -> 400.
 		const lastPut = viewPutPayloads[viewPutPayloads.length - 1];
 		assertPutPayload(
 			"T2 after the stopped continue",

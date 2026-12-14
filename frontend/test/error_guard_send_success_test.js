@@ -20,8 +20,6 @@ Deno.test("lever B (0105): send-success tail with failing PUT /view keeps the pe
 	resetSurfaces();
 	setOpenConversation(CONVA);
 
-	// Consume-once failure for the view flush: production 400s a PUT
-	// /view whose bvcv is missing branching-point entries.
 	st.nextViewFailStatus = 400;
 	st.nextViewFailBody = JSON.stringify({
 		error:
@@ -32,10 +30,6 @@ Deno.test("lever B (0105): send-success tail with failing PUT /view keeps the pe
 	const sendPromise = window.sendMessage("lever B probe");
 	await settle();
 
-	// Seed the mid-run detail so the tail's syncConversation GET succeeds
-	// and renders the path: renderTree's clearMessages is the wipe under
-	// test. An unseeded GET 404s and syncConversation early-returns
-	// before the wipe, which would mask the exposure.
 	const uWire = lastSendUWireRow();
 	if (uWire === null) {
 		throw new Error(
@@ -52,21 +46,12 @@ Deno.test("lever B (0105): send-success tail with failing PUT /view keeps the pe
 		);
 	}
 
-	// The record itself is written regardless of the bubble:
-	// showTransientError records against the open conversation,
-	// viewed:true.
 	expectRecordWith(
 		CONVA,
 		"Failed to persist branch navigation (HTTP 400)",
 		true,
 	);
 
-	// THE EXPOSURE (lever B): the tail's syncConversation renders the
-	// authoritative tree, and renderTree's clearMessages wipes the bubble
-	// the failing PUT /view appended. While the conversation stays open,
-	// the viewed:true record suppresses the sidebar status, so the bubble
-	// is the only signal - it must survive the success tail, not be
-	// silently dropped.
 	if (!bubbleContains("Failed to persist branch navigation (HTTP 400)")) {
 		throw new Error(
 			"FAIL: the persist-failure bubble is absent from the DOM after the send-success tail - the tail's syncConversation renderTree wipe destroyed it and nothing re-emitted the viewed:true record",
@@ -74,16 +59,7 @@ Deno.test("lever B (0105): send-success tail with failing PUT /view keeps the pe
 	}
 });
 
-/**
- * The U-node wire row served as the seeded mid-run detail. Production
- * carries the U node (run_id null) in the detail mid-run; seeding it makes
- * each tail's syncConversation GET succeed and render the path, so
- * renderTree's clearMessages runs - that wipe is the exposure under test.
- * An unseeded GET 404s and syncConversation early-returns before the wipe,
- * which would mask the exposure.
- *
- * @returns {JDWireMessage}
- */
+/** @returns {JDWireMessage} */
 function uWireRow() {
 	return {
 		id: "u1",
@@ -103,8 +79,6 @@ function uWireRow() {
 
 Deno.test("lever B (0105): continue-stopped tail with failing PUT /view keeps the persist-failure record visible in the open conversation", async () => {
 	resetSurfaces();
-	// Seed a user leaf so continueRun can address the run to continue (the
-	// late-test seeding pattern: a U node with run_id null is continuable).
 	for (const k of Object.keys(JD.state.messageById)) {
 		delete JD.state.messageById[k];
 	}
@@ -125,8 +99,6 @@ Deno.test("lever B (0105): continue-stopped tail with failing PUT /view keeps th
 	setOpenConversation(CONVA);
 	st.midRunDetails[CONVA] = [uWireRow()];
 
-	// Consume-once failure for the view flush: production 400s a PUT
-	// /view whose bvcv is missing branching-point entries.
 	st.nextViewFailStatus = 400;
 	st.nextViewFailBody = JSON.stringify({
 		error:
@@ -136,8 +108,6 @@ Deno.test("lever B (0105): continue-stopped tail with failing PUT /view keeps th
 	const continuePromise = window.continueRun("u1");
 	await settle();
 
-	// Release the stopped terminal: readRunResponse raises RunStoppedError,
-	// driving the catch's persist-first tail.
 	releaseHeldContinueStopped(2);
 	const ok = await continuePromise;
 	if (ok !== false) {
@@ -146,18 +116,12 @@ Deno.test("lever B (0105): continue-stopped tail with failing PUT /view keeps th
 		);
 	}
 
-	// The record itself is written regardless of the bubble:
-	// showTransientError records against the open conversation, viewed:true.
 	expectRecordWith(
 		CONVA,
 		"Failed to persist branch navigation (HTTP 400)",
 		true,
 	);
 
-	// THE EXPOSURE (lever B): the catch's syncConversation renders the
-	// authoritative tree, and renderTree's clearMessages wipes the bubble
-	// the failing PUT /view appended. The viewed:true record suppresses the
-	// sidebar status, so the bubble is the only signal - it must survive.
 	if (!bubbleContains("Failed to persist branch navigation (HTTP 400)")) {
 		throw new Error(
 			"FAIL: the persist-failure bubble is absent from the DOM after the continue-stopped tail - the catch's syncConversation renderTree wipe destroyed it and nothing re-emitted the viewed:true record",
@@ -167,8 +131,6 @@ Deno.test("lever B (0105): continue-stopped tail with failing PUT /view keeps th
 
 Deno.test("lever B (0105): branch-success tail with failing PUT /view keeps the persist-failure record visible in the open conversation", async () => {
 	resetSurfaces();
-	// Seed a user node + one assistant leaf (with a run) so branchMessage
-	// can address the run to branch from (the late-test seeding pattern).
 	for (const k of Object.keys(JD.state.messageById)) {
 		delete JD.state.messageById[k];
 	}
@@ -202,8 +164,6 @@ Deno.test("lever B (0105): branch-success tail with failing PUT /view keeps the 
 	setOpenConversation(CONVA);
 	st.midRunDetails[CONVA] = [uWireRow()];
 
-	// Consume-once failure for the view flush: production 400s a PUT
-	// /view whose bvcv is missing branching-point entries.
 	st.nextViewFailStatus = 400;
 	st.nextViewFailBody = JSON.stringify({
 		error:
@@ -213,23 +173,15 @@ Deno.test("lever B (0105): branch-success tail with failing PUT /view keeps the 
 	const branchPromise = window.branchMessage("a1");
 	await settle();
 
-	// Complete the branch stream with the typeless terminal: readRunResponse
-	// resolves it, driving branchMessage's success tail.
 	releaseHeldBranchComplete();
 	await branchPromise;
 
-	// The record itself is written regardless of the bubble:
-	// showTransientError records against the open conversation, viewed:true.
 	expectRecordWith(
 		CONVA,
 		"Failed to persist branch navigation (HTTP 400)",
 		true,
 	);
 
-	// THE EXPOSURE (lever B): the tail's syncConversation renders the
-	// authoritative tree, and renderTree's clearMessages wipes the bubble
-	// the failing PUT /view appended. The viewed:true record suppresses the
-	// sidebar status, so the bubble is the only signal - it must survive.
 	if (!bubbleContains("Failed to persist branch navigation (HTTP 400)")) {
 		throw new Error(
 			"FAIL: the persist-failure bubble is absent from the DOM after the branch-success tail - the tail's syncConversation renderTree wipe destroyed it and nothing re-emitted the viewed:true record",

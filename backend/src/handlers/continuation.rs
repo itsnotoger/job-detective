@@ -38,12 +38,6 @@ pub async fn continue_run(
     let generate_reasoning = payload.generate_reasoning.unwrap_or(true);
     let cache_ttl = CacheTtl::parse(payload.cache_ttl.as_deref())?;
 
-    // The anchor node: form_a -> the run head node id (run_id minus its 'r_'
-    // prefix; form_a already validated the prefix, so this strip is guaranteed
-    // to succeed and the None arm is a defensive invariant, not a fallback).
-    // form_b -> the leaf U id (the childless U / run_id-less notice the run
-    // resumes from). It rides the /generations poll (anchor_node) so the
-    // frontend ellipsis gate can re-derive the indicator by node identity.
     let anchor_node = match &resume.run_id {
         Some(run_id) => run_id
             .strip_prefix("r_")
@@ -52,7 +46,6 @@ pub async fn continue_run(
         None => resume.leaf_id.clone(),
     };
 
-    // The generation is registered before the spawn, so `rx` is the first (full-replay) broadcast receiver; `Conflict` if a generation is already active.
     let (gen, rx) = state.generations.insert(&conversation_id, &anchor_node).map_err(AppError::Conflict)?;
     let relay = GenRelay::new(gen, conversation_id.clone());
     let guard = GenerationGuard::new(state.generations.clone(), conversation_id.clone());
@@ -235,13 +228,11 @@ async fn form_a(
 
     match leaf.role.as_str() {
         "assistant" => {
-            // An explicit continue is a user action, not subject to the in-run auto-continue cap.
             let is_max_tokens = match leaf.stop_reason.as_deref() {
                 Some(raw) => matches!(StopReason::from_raw(raw)?, StopReason::MaxTokens),
                 None => false,
             };
             if is_max_tokens {
-                // The advance re-injects the truncation notice before the next LLM round.
                 Ok(ContinueResume {
                     run_id: Some(run_id.to_string()),
                     leaf_id: leaf_id.clone(),
@@ -295,7 +286,7 @@ async fn form_a(
 }
 
 async fn form_b(state: &Arc<AppState>, conversation_id: &str, payload: &ContinueRequest) -> AppResult<ContinueResume> {
-    // The dense bvcv contract (see bvcv.rs) guarantees a U leaf is childless: dense in, dense out.
+    // form_b's viewed leaf (selected_path.last()) is childless by construction: the dense payload forces the SelectedPath walk past every branching point (see bvcv.rs).
     let validated =
         validate_dense_bvcv(state, conversation_id, &payload.branch_viewed_child_variant, PathCheck::SelectedPath)
             .await?;
@@ -496,7 +487,6 @@ fn validate_and_build_answers(
     let is_pure_cont_pause = !cont_ids.is_empty() && noncont_count == 0;
 
     if is_pure_cont_pause {
-        // A partial batch leaves the rest pending (the run re-pauses).
         if payload.answers.is_empty() {
             return Err(AppError::ValidationError(format!(
                 "the leaf is a continuation pause awaiting answers (the pending continuation tool_use id(s): {}); provide `answers[].tool_use_id`",

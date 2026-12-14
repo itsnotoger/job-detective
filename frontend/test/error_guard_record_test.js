@@ -26,11 +26,7 @@ import {
 
 const st = await setup();
 
-// The harness 404s unseeded GETs by design (facet C). Under the "transients
-// are records" policy a failed sync is itself a transient record (latest-wins
-// per convId), which would overwrite the record lifecycle these tests
-// exercise. Seed empty detail overrides so the syncs succeed, mirroring
-// production.
+// Seed empty detail overrides so the harness's conversation-detail syncs succeed; a 404 would otherwise record a transient error (latest-wins per convId) over the record lifecycle under test.
 st.midRunDetails[CONVA] = [];
 st.midRunDetails[CONVB] = [];
 

@@ -3,37 +3,15 @@
 import { Window as HappyDomWindow } from "happy-dom";
 
 /**
- * failed_generation_bvcv_heal_test.js - a failed generation must heal the
- * local dense bvcv map in-session (plan 0105).
- *
- * Both gaps are the same hole. A failed generation still commits the run's
- * units (the backend commits post-unit): a U node, and often an A child
- * under a childless U. That U becomes a branching point that REQUIRES a
- * bvcv entry, but the failure catch paths never heal JD.state.bvcv, so the
- * next edit op sends the stale map and the backend 400s it. Reopening the
- * conversation self-heals this in production, which masks the gap; the
- * tests expose it in-session.
- *
- * GAP #1 (conversation.js sendMessage catch): the errorConvId !==
- * conversationId guard excludes the existing-conversation case, so a failed
- * generation on the VIEWED conversation gets no sync+persist recovery. T1:
- * chat fails on viewed c1; the local map must gain the entry for the U
- * node the failed run committed, and the next (successful) send must carry
- * it. Unfixed, the retry's POST / 400s.
- *
- * GAP #2 (conversation_continue.js continueRun generic catch): the same
- * hole for the continue flow - the generic catch only shows the failure.
- * T2: continue fails on viewed c2; same assertions as T1.
- *
- * The emulated backend validates the density of every map the frontend
- * sends (POST / chat, POST /conversations/:id/continue, PUT /view) the
- * way bvcv.rs does, so both gaps fail honestly against the unfixed frontend
- * and pass once the catch paths heal the map in-session (sync the GET,
- * then persist the healed map), matching the RunStoppedError catch
- * behavior.
+ * A failed generation still commits the run's units (the backend commits
+ * post-unit): a U node becomes a branching point that requires a bvcv
+ * entry, but the failure catch paths never heal JD.state.bvcv, so the next
+ * edit op sends the stale map and the backend 400s it. Reopening the
+ * conversation self-heals this in production, which masks the gap. T1 and
+ * T2 expose it in-session: after a failed generation the local map must
+ * gain the committed U node's entry, and the next successful edit op must
+ * carry it.
  */
-
-// --- The self-contained classic-script-faithful harness -----------------------
 
 const win = new HappyDomWindow();
 globalThis.window = /** @type {Window & typeof globalThis} */ (globalThis);
@@ -51,24 +29,17 @@ document.body.innerHTML = bodyMatch[1];
 
 // --- The stateful backend emulation ------------------------------------------
 //
-// Mirrors the backend's dense-bvcv validator so the test exercises the real
-// frontend logic against honest wire behavior, not a hardcoded response:
-// - POST / (chat) and POST /conversations/:id/continue validate the
-//   request's branch_viewed_child_variant the way bvcv.rs does (every
-//   branching-point node with >=1 child - a user row here - must have an
-//   entry), else HTTP 400 writes NOTHING. On acceptance they commit the
-//   run's units and stream the terminal lines for the scenario's mode.
-// - PUT /view validates the payload's map the same way; on acceptance it
-//   marks everything seen and returns the echoed map.
+// Wire contract: POST /, POST /conversations/:id/continue and PUT /view
+// validate the dense bvcv the way bvcv.rs does; a rejected map 400s and
+// writes NOTHING.
 
 /** @typedef {{ id: string, role: string, content: Array<Record<string, unknown>>, parent: string | null, variant: number, run_id: string | null, stop_reason: string | null, revision: number, lastSeen: number, convId: string }} StubRow */
 
-/** @type {StubRow[]} insertion order; per conversation this is the linear selected path */
+/** @type {StubRow[]} */
 const table = [];
 let revisionCounter = 0;
 
 /**
- * Fresh rows are unseen: revision bumps, lastSeen starts at 0 (migration 0028's default).
  * @param {Omit<StubRow, "revision" | "lastSeen">} row
  */
 function insertRow(row) {
@@ -98,8 +69,6 @@ function toWireRow(row) {
 }
 
 /**
- * The dense bvcv the backend would return: every U node with children maps
- * to its viewed child's variant.
  * @param {string} convId
  */
 function bvcvMap(convId) {
@@ -114,9 +83,7 @@ function bvcvMap(convId) {
 }
 
 /**
- * The backend's dense-bvcv validator (bvcv.rs) requires an entry for every
- * branching-point node with >=1 child (a user row here); a missing entry is a
- * 400 that writes nothing.
+ * The real validator lives in backend/src/handlers/bvcv.rs.
  * @param {string} convId
  * @param {Record<string, number>} payload
  * @returns {string[]} the missing entry ids, sorted
@@ -131,8 +98,6 @@ function missingBvcvEntries(convId, payload) {
 }
 
 /**
- * Stable comparison for the bvcv maps: sort keys so the assertion does not
- * depend on JSON key insertion order.
  * @param {Record<string, number>} map
  * @returns {string}
  */
@@ -146,27 +111,23 @@ function stableStringify(map) {
 	);
 }
 
-// --- Scenario knobs ---------------------------------------------------------
-
 /**
  * The wire shape the emulated chat endpoint produces for the next send.
  * "complete" ends with the typeless final line; "error" ends with an
- * error line, after which the committed rows honestly exist (the backend
- * commits post-unit).
+ * error line.
  * @type {"complete" | "error"}
  */
 let chatStreamMode = "complete";
 
-/** The same two modes for the emulated continue endpoint. @type {"complete" | "error"} */
+/** @type {"complete" | "error"} */
 let continueStreamMode = "complete";
 
-/** Shared minting counter for every row the emulated backend commits. */
 let mintedRowCounter = 0;
 
-/** @type {number} new-conversation id minting counter */
+/** @type {number} */
 let newConvCounter = 0;
 
-/** @type {number} the conversations.last_seen_revision watermark */
+/** @type {number} */
 let convWatermark = 0;
 
 /** @type {{ id: string, title: string, kind: string }[]} */
@@ -175,7 +136,6 @@ const conversationRegistry = [
 	{ id: "c2", title: "T2 conversation", kind: "chat" },
 ];
 
-/** Every PUT /view payload the frontend sent, in order. */
 const viewPutPayloads = /** @type {Array<Record<string, number>>} */ ([]);
 
 /**
@@ -195,10 +155,6 @@ globalThis.fetch = (input, init) => {
 
 	const contMatch = path.match(/^\/conversations\/([^/]+)\/continue$/);
 	if (contMatch && method === "POST") {
-		// The continue endpoint: validate the request's map against the
-		// PRE-generation tree, then commit the run's head A node under the
-		// conversation's current leaf and stream the terminal lines. In this
-		// linear table the viewed leaf is the last row.
 		const convId = contMatch[1];
 		/** @type {Record<string, number>} */
 		let sentBvcv = {};
@@ -284,9 +240,6 @@ globalThis.fetch = (input, init) => {
 	}
 
 	if (path === "/" && method === "POST") {
-		// The chat endpoint: validate the request's map against the
-		// PRE-generation tree, then commit the run's units (a U row, then
-		// the A row parented on it) and stream the terminal lines.
 		/**
 		 * @type {{ conversation_id?: string | null, parent_id?: string | null, message?: string, branch_viewed_child_variant?: Record<string, number> }}
 		 */
@@ -304,7 +257,6 @@ globalThis.fetch = (input, init) => {
 				? sent.conversation_id
 				: null;
 		if (convId === null) {
-			// A new chat: the backend mints the conversation id.
 			newConvCounter++;
 			convId = `c-new-${newConvCounter}`;
 			conversationRegistry.push({
@@ -431,8 +383,6 @@ globalThis.fetch = (input, init) => {
 				),
 			);
 		}
-		// PUT /view accepted: mark every row of the conversation seen;
-		// just_seen = the newly-marked ids.
 		const convRows = table.filter((r) => r.convId === convId);
 		const newlySeen = convRows
 			.filter((r) => r.revision > r.lastSeen)
@@ -459,8 +409,8 @@ globalThis.fetch = (input, init) => {
 		/^\/conversations\/([^/]+)\/applications$/,
 	);
 	if (detailMatch) {
-		// GET detail: compute just_seen BEFORE marking (the backend's
-		// order), then mark all path rows seen and force unseen=false.
+		// just_seen ordering invariant: compute just_seen BEFORE marking; the
+		// real atomic version lives in backend/src/handlers/conversations.rs.
 		const convId = detailMatch[1];
 		const convRows = table.filter((r) => r.convId === convId);
 		const justSeen = convRows
@@ -515,8 +465,6 @@ globalThis.fetch = (input, init) => {
 	);
 };
 
-// --- Load the app -----------------------------------------------------------
-
 const indexUrl = new URL("../index.html", import.meta.url);
 const localSrcs = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/gi)]
 	.map((m) => m[1])
@@ -534,21 +482,16 @@ for (const resolved of resolvedSrcs) {
 // biome-ignore lint/security/noGlobalEval: deliberate - classic-script fidelity
 globalThis.eval(loadedTexts.join(";\n"));
 
-// No-op the generations poll: a recurring 2s setTimeout that would hang the Deno test runner.
+// No-op the generations poll: production polls on a timer; left active it keeps the Deno runner alive.
 window.discoverActiveGenerations = async () => {};
 
 await new Promise((r) => setTimeout(r, 10));
-
-// --- The repro -------------------------------------------------------------------
 
 Deno.test("T1 failed chat on the viewed conversation heals the local bvcv map in-session", async () => {
 	for (const k of Object.keys(JD.state.conversationErrors)) {
 		delete JD.state.conversationErrors[k];
 	}
 
-	// Open the existing conversation: the gap's precondition is a viewed
-	// conversation whose failed generation commits units the local map
-	// never learns about.
 	/** @type {HTMLInputElement} */ (
 		document.getElementById("current-conversation-id")
 	).value = "c1";
@@ -564,9 +507,6 @@ Deno.test("T1 failed chat on the viewed conversation heals the local bvcv map in
 		const ok = await window.sendMessage("q-fail");
 		if (ok !== false)
 			throw new Error("T1: the failed chat unexpectedly succeeded");
-		// The failed generation committed U m1 and A m2 under it: m1 is now
-		// a branching point WITH children, so the dense local map requires
-		// an m1 entry. The catch path must heal the map in-session.
 		const missing = missingBvcvEntries("c1", JD.state.bvcv);
 		if (missing.length > 0)
 			throw new Error(
@@ -576,8 +516,6 @@ Deno.test("T1 failed chat on the viewed conversation heals the local bvcv map in
 		chatStreamMode = "complete";
 	}
 
-	// End-to-end proof: the healed map satisfies the next edit op. Unfixed,
-	// the retry's POST / sends the stale empty map and 400s.
 	const retry = await window.sendMessage("q-retry");
 	if (retry !== true)
 		throw new Error("T1: the retry send after the failed chat failed");
@@ -588,9 +526,6 @@ Deno.test("T2 failed continue on the viewed conversation heals the local bvcv ma
 		delete JD.state.conversationErrors[k];
 	}
 
-	// T2's scenario: a childless U leaf in a second conversation, the same
-	// shape the chat flow hits - the failed continue commits an A child
-	// under it, making it a branching point.
 	insertRow({
 		id: "u_seed",
 		role: "user",
@@ -616,9 +551,6 @@ Deno.test("T2 failed continue on the viewed conversation heals the local bvcv ma
 		const ok = await window.continueRun("u_seed");
 		if (ok !== false)
 			throw new Error("T2: the failed continue unexpectedly succeeded");
-		// The failed continue committed an A child under u_seed, making it
-		// a branching point WITH children. The generic catch must heal the
-		// map in-session.
 		const missing = missingBvcvEntries("c2", JD.state.bvcv);
 		if (missing.length > 0)
 			throw new Error(
@@ -628,8 +560,6 @@ Deno.test("T2 failed continue on the viewed conversation heals the local bvcv ma
 		continueStreamMode = "complete";
 	}
 
-	// End-to-end proof: the healed map satisfies the next edit op. Unfixed,
-	// the retry's POST / sends the stale empty map and 400s.
 	chatStreamMode = "complete";
 	const retry = await window.sendMessage("q-retry");
 	if (retry !== true)

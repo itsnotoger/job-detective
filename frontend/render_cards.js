@@ -66,8 +66,6 @@ function appendNeutralBox(node, onPath) {
 }
 
 /**
- * FORM DOM only - multi_input_bar.js owns the per-choice/per-Skip capture
- * and the ONE global submit.
  * @param {{id: string, question: string, choices: string[], preamble: string, tab_name: string}} info
  * @returns {HTMLElement}
  */
@@ -228,12 +226,6 @@ function appendRunCard(members, onPath) {
 			);
 		}
 	} else {
-		// A C/R terminal (a run in progress, resumable): chrome keeps the variant
-		// switcher (sibling navigation belongs at the end of a run regardless of the
-		// terminal's role - showSiblings re-enables it for non-assistant roles) and
-		// Branch as the start-over path (a new sibling variant re-runs the run,
-		// without finalizing or navigating; branchMessage's in-flight gate still
-		// protects an actively streaming run).
 		const askInfos = pendingAskCalibrations(terminal);
 		try {
 			attachMessageChrome(el, terminal.role, terminal.id, {
@@ -264,11 +256,10 @@ function appendRunCard(members, onPath) {
 }
 
 /**
- * Render a user run: the head U card carries the run's chrome (DD-1, plan
- * 0105) and the dev-gated notice block hangs under it. The head U's Continue
- * visibility is the DD-3 composition of continueLeafForNode over the U head
- * and over the notice child - computed here and handed to the builder via
- * showContinue; no fresh childrenByParent check.
+ * Render a user run: the head U card carries the run's chrome and the
+ * dev-gated notice block hangs under it. N can never anchor a run: it is
+ * dev-hidden, carries system content, and is wire-unstable (its run_id is
+ * `'r_' || U.id`, NULL for legacy data).
  * @param {Message} uNode
  * @param {Message} nNode - the user-run notice, the run's leaf (run_id
  *     `'r_' || U.id`, or NULL for legacy data).
@@ -287,15 +278,11 @@ function appendUserRun(uNode, nNode, onPath) {
 	uContent.className = "message-text";
 	uContent.innerText = plainTextBlocks(uNode.content);
 	uEl.appendChild(uContent);
-	// DD-3 composition: visible iff the U head OR its notice child resolves a
-	// continuation point. (Legacy N rows with run_id NULL make the U head gate
-	// fire on its own - accepted over-show per plan 0105.)
+	// Legacy run_id-NULL notice rows make the U-head gate fire on its own;
+	// over-show accepted - the backend rejects illegal continuation verbatim.
 	const continueVisible =
 		continueLeafForNode(uNode.id) !== null ||
 		continueLeafForNode(nNode.id) !== null;
-	// DD-1/DD-6/DD-7: the run's chrome anchors on the head U in every mode;
-	// Branch stays hidden (the builder's showBranch default is
-	// role === "assistant"); the mocked set is Edit/Fork/Delete/Continue.
 	attachMessageChrome(uEl, "user", uNode.id, {
 		showContinue: continueVisible,
 	});
@@ -313,8 +300,6 @@ function appendUserRun(uNode, nNode, onPath) {
 		}
 		const actions = document.createElement("div");
 		actions.className = "msg-actions";
-		// DD-5 (plan 0105): Delete-only - Continue lives on the head U's
-		// chrome (DD-1), not on the notice's manual bar.
 		const deleteBtn = document.createElement("button");
 		deleteBtn.className = "msg-action-btn delete-action";
 		deleteBtn.innerText = "Delete";
@@ -331,11 +316,6 @@ function appendUserRun(uNode, nNode, onPath) {
 }
 
 /**
- * Draw (or redraw) the measured-geometry connector bridging a user-run head's
- * chrome shelf to its centered notice (DD-10, plan 0105). The SVG overlay is
- * a child of the head card (inset: 0, overflow: visible), so every coordinate
- * is card-relative and scroll-invariant; the geometry is read fresh on each
- * call and the overlay's children are reused in place (no churn).
  * @param {HTMLElement} uEl - the user-run head card
  * @param {HTMLElement} nEl - the user-run notice block
  */
@@ -352,18 +332,14 @@ function drawUserRunConnector(uEl, nEl) {
 	const uRect = uEl.getBoundingClientRect();
 	const shelfRect = shelf.getBoundingClientRect();
 	const nRect = nEl.getBoundingClientRect();
-	// The hidden shelf is translated up by its own height
-	// (translate3d(0, -100%, 0)) until the card is hovered. Anchor the path
-	// at the shelf's REVEALED position (card bottom edge + half its height)
-	// so the drawing is hover-state independent; the card has no vertical
-	// borders, so its border-box height is the top:100% reference.
+	// The shelf hides via translate3d(0, -100%, 0) (messages.css); anchor at
+	// the REVEALED position (card bottom + half shelf height) so drawing is
+	// hover-state independent.
 	const by = uRect.height + shelfRect.height / 2;
 	const bx = shelfRect.left - uRect.left;
 	const nx = nRect.left - uRect.left + nRect.width / 2;
 	const ny = nRect.top - uRect.top;
 	svg.setAttribute("viewBox", `0 0 ${uRect.width} ${uRect.height}`);
-	// Elbow: shelf left-center -> horizontal -> vertical -> arrowhead landing
-	// on the notice's top-center. Colors ride the amber tokens via CSS.
 	let path = svg.querySelector("path");
 	if (!path) {
 		path = document.createElementNS("http://www.w3.org/2000/svg", "path");
@@ -382,10 +358,7 @@ function drawUserRunConnector(uEl, nEl) {
 }
 
 /**
- * Redraw every user-run connector after a window resize: card-relative
- * geometry only moves when widths reflow. ONE listener for the page lifetime
- * (no per-card listeners to leak); the notice-before-head adjacency is
- * established synchronously by appendUserRun.
+ * Relies on the notice-before-head adjacency established synchronously by appendUserRun.
  */
 function redrawUserRunConnectors() {
 	for (const notice of messagesDiv.querySelectorAll(
