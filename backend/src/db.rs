@@ -76,7 +76,6 @@ pub struct AppState {
     pub system_prompt: String,
     pub derive_prompt: String,
     pub inclusion_prompt: String,
-    pub default_model: Option<String>,
     pub generations: std::sync::Arc<crate::generation::GenerationRegistry>,
     pub tools: Vec<crate::tools::ToolBagSpec>,
 }

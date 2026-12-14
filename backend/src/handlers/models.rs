@@ -99,14 +99,6 @@ pub async fn get_models(
         return Ok(Json(models));
     }
 
-    let default_fallback = state.default_model.as_deref().map(|d| {
-        serde_json::json!({
-            "models": [
-                { "id": d, "name": d, "provider": provider_label(state.provider_type) }
-            ]
-        })
-    });
-
     let base = state.api_url.parse::<url::Url>().map_err(QueryError::InvalidApiUrl)?;
     let url = base.join(state.provider_type.models_path()).map_err(QueryError::InvalidApiUrl)?;
     let url_str = url.to_string();
@@ -116,25 +108,9 @@ pub async fn get_models(
         request = request.header(&name, &value);
     }
 
-    let resp = match request.send().await {
-        Ok(resp) => resp,
-        Err(e) => {
-            if let Some(value) = default_fallback.clone() {
-                return Ok(Json(value));
-            }
-            return Err(QueryError::Http(e).into());
-        }
-    };
+    let resp = request.send().await.map_err(QueryError::Http)?;
     let status = resp.status();
-    let body_bytes = match resp.bytes().await {
-        Ok(bytes) => bytes,
-        Err(e) => {
-            if let Some(value) = default_fallback.clone() {
-                return Ok(Json(value));
-            }
-            return Err(QueryError::Http(e).into());
-        }
-    };
+    let body_bytes = resp.bytes().await.map_err(QueryError::Http)?;
     let body_text = String::from_utf8_lossy(&body_bytes);
 
     if !status.is_success() {
@@ -145,9 +121,6 @@ pub async fn get_models(
             body = %body_text,
             "Provider models request failed with non-2xx status"
         );
-        if let Some(value) = default_fallback.clone() {
-            return Ok(Json(value));
-        }
         return Err(QueryError::UnexpectedFormat(format!(
             "Provider '{:?}' returned HTTP {} at {}: body: {}",
             state.provider_type,
@@ -162,9 +135,6 @@ pub async fn get_models(
         Ok(raw) => raw,
         Err(e) => {
             error!("Failed to parse models response JSON: {e}");
-            if let Some(value) = default_fallback.clone() {
-                return Ok(Json(value));
-            }
             return Err(QueryError::UnexpectedFormat(format!(
                 "Provider '{:?}' returned non-JSON body at {} (first 512 chars: {})",
                 state.provider_type,
@@ -189,9 +159,6 @@ pub async fn get_models(
                 body = %body_text,
                 "Provider models response failed to parse: {err:?}"
             );
-            if let Some(value) = default_fallback.clone() {
-                return Ok(Json(value));
-            }
             return Err(err.into());
         }
     };
@@ -276,5 +243,39 @@ mod tests {
     fn no_data_array_is_loud() {
         let raw: serde_json::Value = serde_json::from_str(r#"{"object":"list"}"#).unwrap();
         assert!(matches!(parse_models(&raw, "Local", "http://test/v1/models"), Err(QueryError::UnexpectedFormat(_))));
+    }
+
+    #[tokio::test]
+    async fn models_provider_failure_is_a_raw_error_not_a_synthetic_list() {
+        let in_memory = || sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:");
+        let state = std::sync::Arc::new(AppState {
+            db: in_memory().await.expect("open in-memory sqlite pool"),
+            db_ro: in_memory().await.expect("open in-memory sqlite pool"),
+            api_key: "test".to_string(),
+            api_url: "http://127.0.0.1:1".to_string(),
+            provider_type: crate::db::ProviderType::OpenAiCompatible,
+            client: reqwest::Client::new(),
+            system_prompt: String::new(),
+            derive_prompt: String::new(),
+            inclusion_prompt: String::new(),
+            generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
+            tools: Vec::new(),
+        });
+
+        let app = axum::Router::new().route("/models", axum::routing::get(get_models)).with_state(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind an ephemeral port");
+        let port = listener.local_addr().expect("read the ephemeral port").port();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("serve the test router");
+        });
+
+        let resp = reqwest::get(format!("http://127.0.0.1:{port}/models")).await.expect("request /models");
+        assert_eq!(resp.status(), reqwest::StatusCode::BAD_GATEWAY);
+        let body: serde_json::Value = resp.json().await.expect("parse the error body");
+        assert!(body.get("models").is_none(), "failure path must not fabricate a model list: {body}");
+        assert!(
+            body["details"].as_str().is_some_and(|d| d.contains("127.0.0.1:1")),
+            "error must carry raw provider details: {body}"
+        );
     }
 }
