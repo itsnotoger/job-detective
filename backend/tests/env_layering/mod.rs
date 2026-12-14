@@ -192,6 +192,143 @@ fn missing_backend_port_fails_startup_naming_the_key() {
 }
 
 #[test]
+fn non_positive_max_completion_tokens_fails_startup_naming_the_key() {
+    let _env_lock = ENV_FILES_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = EnvFilesGuard::neutralize();
+    let probe_port = free_port();
+
+    let mut child_guard = ChildGuard(Some(spawn_child(
+        &[
+            ("DATABASE_URL", "sqlite::memory:"),
+            ("API_KEY", "test"),
+            ("BASE_URL", "http://127.0.0.1:9"),
+            ("LLM_TIMEOUT_SECS", "5"),
+            ("PROVIDER_TYPE", "mock"),
+            ("BACKEND_PORT", &probe_port.to_string()),
+            ("MAX_COMPLETION_TOKENS", "0"),
+        ],
+        &["THINKING_BUDGET_TOKENS"],
+    )));
+
+    let result = wait_for_child(child_guard.0.as_mut().expect("child spawned"), Some(probe_port));
+    match result {
+        Ok(Some(stderr)) => {
+            assert!(
+                stderr.contains("MAX_COMPLETION_TOKENS"),
+                "startup failure must name MAX_COMPLETION_TOKENS; stderr: {stderr}"
+            );
+        }
+        Ok(None) => panic!("the backend child exited without stderr output; expected a MAX_COMPLETION_TOKENS failure"),
+        Err(_provider) => {
+            panic!("backend started despite MAX_COMPLETION_TOKENS=0; non-positive values must be rejected at startup");
+        }
+    }
+}
+
+#[test]
+fn non_integer_max_completion_tokens_fails_startup_naming_the_key() {
+    let _env_lock = ENV_FILES_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = EnvFilesGuard::neutralize();
+    let probe_port = free_port();
+
+    let mut child_guard = ChildGuard(Some(spawn_child(
+        &[
+            ("DATABASE_URL", "sqlite::memory:"),
+            ("API_KEY", "test"),
+            ("BASE_URL", "http://127.0.0.1:9"),
+            ("LLM_TIMEOUT_SECS", "5"),
+            ("PROVIDER_TYPE", "mock"),
+            ("BACKEND_PORT", &probe_port.to_string()),
+            ("MAX_COMPLETION_TOKENS", "not-a-number"),
+        ],
+        &["THINKING_BUDGET_TOKENS"],
+    )));
+
+    let result = wait_for_child(child_guard.0.as_mut().expect("child spawned"), Some(probe_port));
+    match result {
+        Ok(Some(stderr)) => {
+            assert!(
+                stderr.contains("MAX_COMPLETION_TOKENS"),
+                "startup failure must name MAX_COMPLETION_TOKENS; stderr: {stderr}"
+            );
+        }
+        Ok(None) => panic!("the backend child exited without stderr output; expected a MAX_COMPLETION_TOKENS failure"),
+        Err(_provider) => {
+            panic!("backend started despite a non-integer MAX_COMPLETION_TOKENS; parse failures must be rejected at startup");
+        }
+    }
+}
+
+#[test]
+fn thinking_budget_not_below_max_completion_fails_startup_naming_the_key() {
+    let _env_lock = ENV_FILES_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = EnvFilesGuard::neutralize();
+    let probe_port = free_port();
+
+    let mut child_guard = ChildGuard(Some(spawn_child(
+        &[
+            ("DATABASE_URL", "sqlite::memory:"),
+            ("API_KEY", "test"),
+            ("BASE_URL", "http://127.0.0.1:9"),
+            ("LLM_TIMEOUT_SECS", "5"),
+            ("PROVIDER_TYPE", "mock"),
+            ("BACKEND_PORT", &probe_port.to_string()),
+            ("MAX_COMPLETION_TOKENS", "1024"),
+            ("THINKING_BUDGET_TOKENS", "1024"),
+        ],
+        &[],
+    )));
+
+    let result = wait_for_child(child_guard.0.as_mut().expect("child spawned"), Some(probe_port));
+    match result {
+        Ok(Some(stderr)) => {
+            assert!(
+                stderr.contains("MAX_COMPLETION_TOKENS") && stderr.contains("THINKING_BUDGET_TOKENS"),
+                "startup failure must name both keys; stderr: {stderr}"
+            );
+        }
+        Ok(None) => panic!(
+            "the backend child exited without stderr output; expected a THINKING_BUDGET_TOKENS/MAX_COMPLETION_TOKENS failure"
+        ),
+        Err(_provider) => {
+            panic!("backend started despite THINKING_BUDGET_TOKENS >= MAX_COMPLETION_TOKENS; the ordering must be enforced at startup");
+        }
+    }
+}
+
+#[test]
+fn valid_token_settings_start_fine() {
+    let _env_lock = ENV_FILES_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = EnvFilesGuard::neutralize();
+    let probe_port = free_port();
+
+    let mut child_guard = ChildGuard(Some(spawn_child(
+        &[
+            ("DATABASE_URL", "sqlite::memory:"),
+            ("API_KEY", "test"),
+            ("BASE_URL", "http://127.0.0.1:9"),
+            ("LLM_TIMEOUT_SECS", "5"),
+            ("PROVIDER_TYPE", "mock"),
+            ("BACKEND_PORT", &probe_port.to_string()),
+            ("MAX_COMPLETION_TOKENS", "4096"),
+            ("THINKING_BUDGET_TOKENS", "2048"),
+        ],
+        &[],
+    )));
+
+    let result = wait_for_child(child_guard.0.as_mut().expect("child spawned"), Some(probe_port));
+    match result {
+        Err(provider) => {
+            assert_eq!(provider, "mock", "health must answer for a valid token settings setup; provider: {provider}");
+        }
+        Ok(Some(stderr)) => {
+            panic!("the backend child failed to start with valid token settings; stderr: {stderr}");
+        }
+        Ok(None) => unreachable!(),
+    }
+}
+
+#[test]
 fn precedence_process_env_beats_env_local_beats_env() {
     let _env_lock = ENV_FILES_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let guard = EnvFilesGuard::neutralize();

@@ -75,6 +75,7 @@ async fn run_get_question(
         "message": mock::get_question(q_id),
         "model_id": "mock-chat-v1",
         "tools": ["get_question"],
+        "generate_reasoning": true,
     });
     let lines = post_run_stream(client, &format!("{base_url}/"), &body).await;
     let final_line = lines

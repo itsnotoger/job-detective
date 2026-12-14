@@ -95,6 +95,7 @@ pub async fn record_answer(
         "message": mock::ask_calibration(Some(2)),
         "model_id": "mock-chat-v1",
         "tools": ["ask_calibration"],
+        "generate_reasoning": true,
     });
     let lines = post_run_stream(client, &format!("{base_url}/"), &body).await;
     let final_line = lines
@@ -111,6 +112,7 @@ pub async fn record_answer(
         "tools": ["ask_calibration"],
         "answers": [{ "tool_use_id": "mock_tu_1", "content": answer }],
         "branch_viewed_child_variant": bvcv_map(&u_id),
+        "generate_reasoning": true,
     });
     let resp = post_continue::<serde_json::Value>(
         client,
@@ -147,6 +149,7 @@ pub async fn run_query_questions(
         "message": marker,
         "model_id": "mock-chat-v1",
         "tools": ["query_questions"],
+        "generate_reasoning": true,
     });
     let lines = post_run_stream(client, &format!("{base_url}/"), &body).await;
     let final_line = lines

@@ -43,6 +43,7 @@ impl Forest {
                 "run_id": source_run_id,
                 "tools": tools.to_vec(),
                 "branch_viewed_child_variant": branch_bvcv,
+                "generate_reasoning": true,
             });
 
             let (status, final_line, raw_text) = super::http::post_run_value(
@@ -153,6 +154,7 @@ impl Forest {
             "parent_id": parent_id,
             "tools": chat_ctx.tools.clone(),
             "branch_viewed_child_variant": chat_bvcv,
+            "generate_reasoning": true,
         });
         let (status, final_line, raw_text) =
             super::http::post_run_value(&self.client, &format!("{}/", self.base_url), &body).await;
@@ -309,6 +311,7 @@ impl Forest {
             "parent_id": parent_id,
             "tools": tools.to_vec(),
             "branch_viewed_child_variant": chat_bvcv,
+            "generate_reasoning": true,
         });
         let body_str = serde_json::to_string(&body).expect("serialize expect-chat-rejected body");
 
@@ -361,6 +364,7 @@ impl Forest {
             "run_id": target_id,
             "tools": [],
             "branch_viewed_child_variant": branch_bvcv,
+            "generate_reasoning": true,
         });
         let body_str = serde_json::to_string(&body).expect("serialize expect-branch-rejected body");
 
@@ -413,6 +417,7 @@ impl Forest {
             "run_id": format!("r_{target_id}"),
             "tools": [],
             "branch_viewed_child_variant": branch_bvcv,
+            "generate_reasoning": true,
         });
         let body_str = serde_json::to_string(&body).expect("serialize expect-branch-rejected-run body");
 
@@ -497,6 +502,7 @@ impl Forest {
             "tools": tools.to_vec(),
             "answers": answers.iter().map(|a| json!({ "tool_use_id": a.tool_use_id, "content": a.content })).collect::<Vec<_>>(),
             "branch_viewed_child_variant": bvcv_payload,
+            "generate_reasoning": true,
         });
         if let Some(rid) = run_id.as_deref() {
             body["run_id"] = json!(rid);

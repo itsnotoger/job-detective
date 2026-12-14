@@ -39,6 +39,7 @@ async fn test_user_run_continue_and_branch() {
     let continue_body = serde_json::json!({
         "run_id": null,
         "tools": [],
+        "generate_reasoning": true,
         "branch_viewed_child_variant": bvcv_before_continue,
     });
     let (status, _) = post_json_status(&forest.client, &continue_url, &continue_body).await;
@@ -61,6 +62,7 @@ async fn test_user_run_continue_and_branch() {
     let branch_body = serde_json::json!({
         "run_id": user_run_id,
         "tools": [],
+        "generate_reasoning": true,
         "branch_viewed_child_variant": bvcv_after_continue,
     });
     let (status, _) = post_json_status(&forest.client, &branch_url, &branch_body).await;

@@ -50,6 +50,7 @@ async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
         &json!({
             "message": ROOT_USER_MSG,
             "model_id": "mock-chat-v1",
+            "generate_reasoning": true,
         }),
     )
     .await;
@@ -65,6 +66,7 @@ async fn setup(client: &Client, base_url: &str) -> (ConvGuard, BaseTree) {
         &format!("{base_url}/conversations/{conv_id}/branch"),
         &json!({
             "run_id": format!("r_{root_assistant}"),
+            "generate_reasoning": true,
             "branch_viewed_child_variant": { root_user_key: 1 },
         }),
     )

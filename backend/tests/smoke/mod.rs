@@ -380,7 +380,7 @@ async fn user_background_roundtrip() {
     let (status, body) = put_json_status(
         &client,
         &url,
-        &serde_json::json!({ "content": content, "validate": false, "created_by": "test" }),
+        &serde_json::json!({ "content": content, "validate": false, "created_by": "test", "generate_reasoning": true }),
     )
     .await;
 

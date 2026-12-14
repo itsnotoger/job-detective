@@ -250,6 +250,7 @@ async fn query_linked_only_returns_exactly_the_linked_apps() {
             "model_id": "mock-chat-v1",
             "parent_id": parent_id,
             "tools": ["query_applications"],
+            "generate_reasoning": true,
             "branch_viewed_child_variant": bvcv,
         }),
     )
@@ -409,6 +410,7 @@ async fn soft_unlink_then_retake_relinks() {
             "model_id": "mock-chat-v1",
             "parent_id": parent_id,
             "tools": ["get_application"],
+            "generate_reasoning": true,
             "branch_viewed_child_variant": bvcv,
         }),
     )
@@ -437,6 +439,7 @@ async fn link_at_birth_field_is_dead() {
             "message": "hi",
             "model_id": "mock-chat-v1",
             "tools": [],
+            "generate_reasoning": true,
             "application_id": app_id,
         }),
     )

@@ -22,7 +22,7 @@ async fn calibration_derive_draft_incorporates_recorded_answer() {
     let (status, drv) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
-        &json!({ "model_id": "mock-chat-v1", "background": "0048 inc4 happy path background", "created_by": "test" }),
+        &json!({ "model_id": "mock-chat-v1", "background": "0048 inc4 happy path background", "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -72,6 +72,7 @@ async fn background_reaches_provider_system_message() {
         &json!({
             "message": mock::echo_system(),
             "model_id": "mock-chat-v1",
+            "generate_reasoning": true,
         }),
     )
     .await;
@@ -118,7 +119,7 @@ async fn calibration_derive_uses_body_background() {
     let (status, drv) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
-        &json!({ "model_id": "mock-chat-v1", "background": BODY, "created_by": "test" }),
+        &json!({ "model_id": "mock-chat-v1", "background": BODY, "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -146,8 +147,12 @@ async fn calibration_derive_missing_background_400s() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    let (status, drv) =
-        post_parsed(&client, &format!("{base_url}/calibration/derive"), &json!({ "model_id": "mock-chat-v1" })).await;
+    let (status, drv) = post_parsed(
+        &client,
+        &format!("{base_url}/calibration/derive"),
+        &json!({ "model_id": "mock-chat-v1", "generate_reasoning": true }),
+    )
+    .await;
     asserts::status(status, StatusCode::BAD_REQUEST);
     let err = drv["error"].as_str().expect("the 400 carries an error string");
     assert!(err.contains("background"), "the 400 must name background: {err}");
@@ -169,7 +174,7 @@ async fn draft_lifecycle_derive_resolve() {
     let (status, putv) = put_json_status(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": CONTENT, "validate": false, "created_by": "test" }),
+        &json!({ "content": CONTENT, "validate": false, "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -185,7 +190,7 @@ async fn draft_lifecycle_derive_resolve() {
     let (status, drv) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
-        &json!({ "model_id": "mock-chat-v1", "background": CONTENT, "created_by": "test" }),
+        &json!({ "model_id": "mock-chat-v1", "background": CONTENT, "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -247,7 +252,7 @@ async fn derive_replaces_prior_draft() {
     let (status, drv) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
-        &json!({ "model_id": "mock-chat-v1-A", "background": BACKGROUND, "created_by": "test" }),
+        &json!({ "model_id": "mock-chat-v1-A", "background": BACKGROUND, "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -261,7 +266,7 @@ async fn derive_replaces_prior_draft() {
     let (status, drv) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
-        &json!({ "model_id": "mock-chat-v1-B", "background": BACKGROUND, "created_by": "test" }),
+        &json!({ "model_id": "mock-chat-v1-B", "background": BACKGROUND, "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::OK);

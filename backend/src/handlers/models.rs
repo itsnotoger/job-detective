@@ -254,6 +254,8 @@ mod tests {
             api_key: "test".to_string(),
             api_url: "http://127.0.0.1:1".to_string(),
             provider_type: crate::db::ProviderType::OpenAiCompatible,
+            max_completion_tokens: crate::llm::DEFAULT_MAX_COMPLETION_TOKENS,
+            thinking_budget_tokens: crate::llm::anthropic::DEFAULT_THINKING_BUDGET_TOKENS,
             client: reqwest::Client::new(),
             system_prompt: String::new(),
             derive_prompt: String::new(),

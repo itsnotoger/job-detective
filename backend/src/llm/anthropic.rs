@@ -4,7 +4,7 @@ use crate::content::ContentBlock;
 use crate::error::AppError;
 use crate::tools::ToolSpec;
 
-use super::{role_str, LlmAssistantTurn, Message, MessageRole, MAX_TOKENS};
+use super::{role_str, LlmAssistantTurn, Message, MessageRole};
 
 fn anthropic_role(role: MessageRole) -> &'static str {
     if matches!(role, MessageRole::Synthetic) {
@@ -14,8 +14,10 @@ fn anthropic_role(role: MessageRole) -> &'static str {
     }
 }
 
-/// Anthropic requires `budget_tokens` < `max_tokens` (equal → 400); 124k reserves 4k of the 128k output cap for response text.
-const THINKING_BUDGET_TOKENS: u64 = 124 * 1024;
+/// Default extended-thinking budget when the `THINKING_BUDGET_TOKENS` env key is
+/// absent. Anthropic wire requires `budget_tokens` < `max_tokens` (equal -> 400);
+/// 124k = 128k default cap - 4k response headroom.
+pub(crate) const DEFAULT_THINKING_BUDGET_TOKENS: u64 = 124 * 1024;
 
 fn anthropic_cache_control(ttl: crate::llm::cache::CacheTtl) -> serde_json::Value {
     use crate::llm::cache::{CacheTtl, ANTHROPIC_CACHE_TYPE, ANTHROPIC_TTL_LONG, ANTHROPIC_TTL_SHORT};
@@ -26,12 +28,14 @@ fn anthropic_cache_control(ttl: crate::llm::cache::CacheTtl) -> serde_json::Valu
     }
 }
 
-/// Build the Anthropic Messages-API request body.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn anthropic_body(
     model: &str,
     messages: &[Message],
     tools: &[ToolSpec],
     generate_reasoning: bool,
+    max_completion_tokens: u64,
+    thinking_budget_tokens: u64,
     cache_ttl: crate::llm::cache::CacheTtl,
     branch_points: &[crate::llm::cache::BranchPoint],
 ) -> serde_json::Value {
@@ -89,12 +93,12 @@ pub(crate) fn anthropic_body(
         .collect();
     let mut body = json!({
         "model": model,
-        "max_tokens": MAX_TOKENS,
+        "max_tokens": max_completion_tokens,
         "messages": api_messages
         // temperature omitted: Anthropic rejects temperature != 1 when extended thinking is enabled (400).
     });
     body["thinking"] = if generate_reasoning {
-        json!({ "type": "enabled", "budget_tokens": THINKING_BUDGET_TOKENS })
+        json!({ "type": "enabled", "budget_tokens": thinking_budget_tokens })
     } else {
         json!({ "type": "disabled" })
     };
@@ -179,6 +183,7 @@ pub(crate) fn parse_anthropic_response(json: &serde_json::Value) -> Result<LlmAs
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::llm::DEFAULT_MAX_COMPLETION_TOKENS;
 
     #[test]
     fn anthropic_tool_result_failed_emits_is_error_true() {
@@ -193,7 +198,16 @@ mod tests {
             }],
             source_id: None,
         };
-        let body = anthropic_body("mock-model", &[msg], &[], false, crate::llm::cache::CacheTtl::Off, &[]);
+        let body = anthropic_body(
+            "mock-model",
+            &[msg],
+            &[],
+            false,
+            DEFAULT_MAX_COMPLETION_TOKENS,
+            DEFAULT_THINKING_BUDGET_TOKENS,
+            crate::llm::cache::CacheTtl::Off,
+            &[],
+        );
         assert_eq!(
             body["messages"][0]["content"][0],
             json!({
@@ -221,7 +235,16 @@ mod tests {
             }],
             source_id: None,
         };
-        let body = anthropic_body("mock-model", &[msg], &[], false, crate::llm::cache::CacheTtl::Off, &[]);
+        let body = anthropic_body(
+            "mock-model",
+            &[msg],
+            &[],
+            false,
+            DEFAULT_MAX_COMPLETION_TOKENS,
+            DEFAULT_THINKING_BUDGET_TOKENS,
+            crate::llm::cache::CacheTtl::Off,
+            &[],
+        );
         assert_eq!(
             body["messages"][0]["content"][0],
             json!({
@@ -285,7 +308,16 @@ mod tests {
             tmsg(MessageRole::User, Some("u2"), vec![txt("second")]),
         ];
         let bp = vec![BranchPoint { node_ids: vec!["u1".to_string()], variant_count: 2, depth: 1 }];
-        let body = anthropic_body("m", &msgs, &two_tools(), true, CacheTtl::Off, &bp);
+        let body = anthropic_body(
+            "m",
+            &msgs,
+            &two_tools(),
+            true,
+            DEFAULT_MAX_COMPLETION_TOKENS,
+            DEFAULT_THINKING_BUDGET_TOKENS,
+            CacheTtl::Off,
+            &bp,
+        );
         let expected = json!({
             "model": "m",
             "max_tokens": 128 * 1024,
@@ -314,7 +346,16 @@ mod tests {
             tmsg(MessageRole::System, None, vec![txt("SYS")]),
             tmsg(MessageRole::User, Some("u1"), vec![txt("first")]),
         ];
-        let body = anthropic_body("m", &msgs, &two_tools(), false, CacheTtl::Short, &[]);
+        let body = anthropic_body(
+            "m",
+            &msgs,
+            &two_tools(),
+            false,
+            DEFAULT_MAX_COMPLETION_TOKENS,
+            DEFAULT_THINKING_BUDGET_TOKENS,
+            CacheTtl::Short,
+            &[],
+        );
         let tools = body["tools"].as_array().unwrap();
         assert!(tools[0].get("cache_control").is_none(), "only the LAST tool carries slot 1");
         assert_eq!(tools[1]["cache_control"], json!({ "type": "ephemeral", "ttl": "5m" }), "short = explicit 5m");
@@ -334,7 +375,16 @@ mod tests {
             tmsg(MessageRole::System, None, vec![txt("SYS")]),
             tmsg(MessageRole::User, Some("u1"), vec![txt("first")]),
         ];
-        let body = anthropic_body("m", &msgs, &two_tools(), false, CacheTtl::Long, &[]);
+        let body = anthropic_body(
+            "m",
+            &msgs,
+            &two_tools(),
+            false,
+            DEFAULT_MAX_COMPLETION_TOKENS,
+            DEFAULT_THINKING_BUDGET_TOKENS,
+            CacheTtl::Long,
+            &[],
+        );
         assert_eq!(
             body["tools"].as_array().unwrap()[1]["cache_control"],
             json!({ "type": "ephemeral", "ttl": "1h" }),
@@ -356,7 +406,16 @@ mod tests {
             tmsg(MessageRole::Assistant, Some("a1"), vec![txt("reply")]),
             tmsg(MessageRole::User, Some("u2"), vec![txt("second")]),
         ];
-        let body = anthropic_body("m", &msgs, &two_tools(), false, CacheTtl::Short, &[]);
+        let body = anthropic_body(
+            "m",
+            &msgs,
+            &two_tools(),
+            false,
+            DEFAULT_MAX_COMPLETION_TOKENS,
+            DEFAULT_THINKING_BUDGET_TOKENS,
+            CacheTtl::Short,
+            &[],
+        );
         let wire = body["messages"].as_array().unwrap();
         assert_eq!(wire[3]["content"][0]["cache_control"], json!({ "type": "ephemeral", "ttl": "5m" }));
         assert!(
@@ -376,7 +435,16 @@ mod tests {
             tmsg(MessageRole::User, Some("u2"), vec![txt("second")]),
         ];
         let bp = vec![BranchPoint { node_ids: vec!["u1".to_string()], variant_count: 2, depth: 1 }];
-        let body = anthropic_body("m", &msgs, &two_tools(), false, CacheTtl::Short, &bp);
+        let body = anthropic_body(
+            "m",
+            &msgs,
+            &two_tools(),
+            false,
+            DEFAULT_MAX_COMPLETION_TOKENS,
+            DEFAULT_THINKING_BUDGET_TOKENS,
+            CacheTtl::Short,
+            &bp,
+        );
         let wire = body["messages"].as_array().unwrap();
         assert_eq!(
             wire[1]["content"][0]["cache_control"],
@@ -411,7 +479,16 @@ mod tests {
                 }],
             ),
         ];
-        let body = anthropic_body("m", &msgs, &two_tools(), false, CacheTtl::Short, &[]);
+        let body = anthropic_body(
+            "m",
+            &msgs,
+            &two_tools(),
+            false,
+            DEFAULT_MAX_COMPLETION_TOKENS,
+            DEFAULT_THINKING_BUDGET_TOKENS,
+            CacheTtl::Short,
+            &[],
+        );
         let wire = body["messages"].as_array().unwrap();
         assert_eq!(
             wire[3]["content"][0]["cache_control"],
@@ -437,7 +514,16 @@ mod tests {
                 vec![ContentBlock::Reasoning { text: "think".into(), signature: None }, txt("reply")],
             ),
         ];
-        let body = anthropic_body("m", &msgs, &[], false, CacheTtl::Short, &[]);
+        let body = anthropic_body(
+            "m",
+            &msgs,
+            &[],
+            false,
+            DEFAULT_MAX_COMPLETION_TOKENS,
+            DEFAULT_THINKING_BUDGET_TOKENS,
+            CacheTtl::Short,
+            &[],
+        );
         let wire = body["messages"].as_array().unwrap();
         assert!(wire[2]["content"][0].get("cache_control").is_none(), "thinking block can't carry a marker");
         assert_eq!(
@@ -459,7 +545,16 @@ mod tests {
             tmsg(MessageRole::User, Some("u2"), vec![txt("second")]),
         ];
         let bp = vec![BranchPoint { node_ids: vec!["u1".to_string(), "n1".to_string()], variant_count: 2, depth: 1 }];
-        let body = anthropic_body("m", &msgs, &[], false, CacheTtl::Short, &bp);
+        let body = anthropic_body(
+            "m",
+            &msgs,
+            &[],
+            false,
+            DEFAULT_MAX_COMPLETION_TOKENS,
+            DEFAULT_THINKING_BUDGET_TOKENS,
+            CacheTtl::Short,
+            &bp,
+        );
         let wire = body["messages"].as_array().unwrap();
         assert!(
             wire[2]["content"].as_array().unwrap().iter().all(|b| b.get("cache_control").is_none()),
@@ -488,7 +583,16 @@ mod tests {
             BranchPoint { node_ids: vec!["u1".to_string()], variant_count: 2, depth: 1 },
             BranchPoint { node_ids: vec!["u2".to_string()], variant_count: 2, depth: 3 },
         ];
-        let body = anthropic_body("m", &msgs, &two_tools(), false, CacheTtl::Short, &bp);
+        let body = anthropic_body(
+            "m",
+            &msgs,
+            &two_tools(),
+            false,
+            DEFAULT_MAX_COMPLETION_TOKENS,
+            DEFAULT_THINKING_BUDGET_TOKENS,
+            CacheTtl::Short,
+            &bp,
+        );
         let wire = body["messages"].as_array().unwrap();
         for (i, why) in [(1usize, "u1 branch"), (3, "u2 branch"), (5, "u3 tail")] {
             assert_eq!(
@@ -504,7 +608,16 @@ mod tests {
     fn marker_dedupes_coincident_branch_and_tail() {
         let msgs = vec![tmsg(MessageRole::User, Some("u1"), vec![txt("first")])];
         let bp = vec![BranchPoint { node_ids: vec!["u1".to_string()], variant_count: 2, depth: 0 }];
-        let body = anthropic_body("m", &msgs, &two_tools(), false, CacheTtl::Short, &bp);
+        let body = anthropic_body(
+            "m",
+            &msgs,
+            &two_tools(),
+            false,
+            DEFAULT_MAX_COMPLETION_TOKENS,
+            DEFAULT_THINKING_BUDGET_TOKENS,
+            CacheTtl::Short,
+            &bp,
+        );
         assert_eq!(count_markers(&body), 2, "slot 1 + the single deduped position");
     }
 
@@ -515,7 +628,16 @@ mod tests {
             tmsg(MessageRole::User, Some("u1"), vec![txt("first")]),
             tmsg(MessageRole::Assistant, Some("a1"), vec![ContentBlock::Text { text: String::new() }]),
         ];
-        let body = anthropic_body("m", &msgs, &[], false, CacheTtl::Short, &[]);
+        let body = anthropic_body(
+            "m",
+            &msgs,
+            &[],
+            false,
+            DEFAULT_MAX_COMPLETION_TOKENS,
+            DEFAULT_THINKING_BUDGET_TOKENS,
+            CacheTtl::Short,
+            &[],
+        );
         let wire = body["messages"].as_array().unwrap();
         assert!(wire[2]["content"][0].get("cache_control").is_none(), "empty text is unmarkable");
         assert_eq!(

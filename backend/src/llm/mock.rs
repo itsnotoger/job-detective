@@ -92,6 +92,8 @@ pub(crate) async fn mock_call(
     messages: &[Message],
     tools: &[ToolSpec],
     generate_reasoning: bool,
+    max_completion_tokens: u64,
+    thinking_budget_tokens: u64,
 ) -> Result<LlmAssistantTurn, AppError> {
     let first_user =
         messages.iter().find(|m| matches!(m.role, MessageRole::User)).map(|m| m.text()).unwrap_or_default();
@@ -179,7 +181,16 @@ pub(crate) async fn mock_call(
         // The mock's echo is a diagnostic log of the Anthropic wire shape —
         // it deliberately stays marker-free (Off) so the log is byte-identical
         // to the pre-marker wire (see plan 0139 Divergences).
-        let body = anthropic_body(model, messages, tools, generate_reasoning, crate::llm::cache::CacheTtl::Off, &[]);
+        let body = anthropic_body(
+            model,
+            messages,
+            tools,
+            generate_reasoning,
+            max_completion_tokens,
+            thinking_budget_tokens,
+            crate::llm::cache::CacheTtl::Off,
+            &[],
+        );
         let resp = mock_anthropic_endpoint(&body)?;
         return parse_anthropic_response(&resp);
     }

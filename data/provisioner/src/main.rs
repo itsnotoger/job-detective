@@ -8,11 +8,10 @@ use std::path::Path;
 use std::process::Command;
 use std::str::FromStr;
 
-// The LLM HTTP request timeout, in seconds. A fixed value (no user-facing
-// config): written into both backend/.env (LLM_TIMEOUT_SECS) and
-// frontend/.jd-config.js (requestTimeout) at fresh-creation time, kept in sync
-// with the frontend's fetch-helper timeout.
 const LLM_TIMEOUT_SECS: u64 = 600;
+
+const MAX_COMPLETION_TOKENS: u64 = 128 * 1024;
+const THINKING_BUDGET_TOKENS: u64 = 124 * 1024;
 
 fn status(color: &str, msg: &str) {
     if std::io::stdout().is_terminal() {
@@ -156,6 +155,14 @@ BACKEND_PORT={port}
 # LLM HTTP request timeout in seconds. Provisioner constant, kept in sync with
 # frontend/.jd-config.js (requestTimeout).
 LLM_TIMEOUT_SECS={LLM_TIMEOUT_SECS}
+
+# Maximum tokens the LLM may generate per response. Provisioner constant;
+# mirrors the backend's effective default. Override in .env.local if needed.
+MAX_COMPLETION_TOKENS={MAX_COMPLETION_TOKENS}
+
+# Thinking budget in tokens for extended-thinking providers. Must stay strictly
+# below MAX_COMPLETION_TOKENS; the backend validates this at startup.
+THINKING_BUDGET_TOKENS={THINKING_BUDGET_TOKENS}
 
 # The provider connection trio is owned by backend/.env.local and is never
 # supplied actively by this file; the commented lines below are documentation

@@ -349,15 +349,13 @@ impl ForestGrow for Forest {
             // set; the mock's native-tool branch only fires when this set is non-empty
             // AND the message carries the mock marker (backend/src/llm/mock.rs).
             "tools": spec.root_tools.clone(),
+            "generate_reasoning": spec.root_generate_reasoning.unwrap_or(true),
         });
         if let Some(ref id) = pre_created_conv_id {
             root_body["conversation_id"] = json!(id);
         }
         if let Some(ref kind) = spec.root_kind {
             root_body["kind"] = json!(kind);
-        }
-        if let Some(enabled) = spec.root_generate_reasoning {
-            root_body["generate_reasoning"] = json!(enabled);
         }
 
         let (root_status, root_final, root_raw) =

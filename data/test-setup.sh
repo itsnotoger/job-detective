@@ -1,6 +1,9 @@
 #!/bin/bash
 # Tests setup scripts and the provisioner: binary, developer, migration, and edge-case flows.
 # All tests pass DATABASE_URL inline against data/test_job_detective.db; the real data/job_detective.db is never written.
+# setup.sh runs are fed /dev/null on stdin: the provisioner's user-background read is
+# unconditional (no TTY gate) and this suite discards output, so a TTY stdin would hang
+# the suite on an invisible prompt.
 
 set -euo pipefail
 
@@ -76,7 +79,7 @@ verify_schema() {
 
 run_setup() {
     local extra_env="$1"
-    eval "$extra_env" "$ROOT_DIR/setup.sh" > /dev/null 2>&1
+    eval "$extra_env" "$ROOT_DIR/setup.sh" </dev/null > /dev/null 2>&1
 }
 
 
@@ -179,7 +182,7 @@ INSERT INTO _sqlx_migrations (version, description, checksum, success, execution
 SQL
     fi
 
-    if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
+    if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" </dev/null > /dev/null 2>&1; then
         verify_schema
     else
         fail "Setup failed on fresh clone"
@@ -197,7 +200,7 @@ test_binary_flow() {
 
     rm -f "$TEST_DB"
 
-    if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
+    if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" </dev/null > /dev/null 2>&1; then
         verify_schema
     else
         fail "Setup failed with binary flow"
@@ -220,14 +223,14 @@ test_cargo_run_flow() {
 
     rm -f "$TEST_DB"
 
-    if ! DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
+    if ! DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" </dev/null > /dev/null 2>&1; then
         fail "Setup failed with binary flow (prerequisite)"
         return
     fi
 
     rm -rf "$SCRIPT_DIR/provisioner/target"
 
-    if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
+    if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" </dev/null > /dev/null 2>&1; then
         verify_schema
     else
         fail "Setup failed with cargo run flow"
@@ -242,13 +245,13 @@ test_idempotent() {
     rm -f "$TEST_DB"
 
     local first_ok=false
-    if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
+    if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" </dev/null > /dev/null 2>&1; then
         first_ok=true
     fi
 
     local second_ok=false
     if [ "$first_ok" = true ]; then
-        if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
+        if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" </dev/null > /dev/null 2>&1; then
             second_ok=true
         fi
     fi
@@ -275,7 +278,7 @@ test_migration_update() {
 
     rm -f "$TEST_DB"
 
-    if ! DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
+    if ! DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" </dev/null > /dev/null 2>&1; then
         fail "Migration test: initial setup failed"
         return
     fi
@@ -285,7 +288,7 @@ test_migration_update() {
 ALTER TABLE applications ADD COLUMN test_migration_col TEXT DEFAULT 'migrated';
 MIGRATION
     touch "$SCRIPT_DIR/provisioner/src/main.rs"
-    if ! DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
+    if ! DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" </dev/null > /dev/null 2>&1; then
         fail "Migration test: prerequisite setup failed"
         rm -f "$SCRIPT_DIR/migrations/0099_add_test_column.sql"
         return
@@ -296,7 +299,7 @@ MIGRATION
         return
     fi
 
-    if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
+    if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" </dev/null > /dev/null 2>&1; then
         local col
         col=$(sqlite3 "$TEST_DB" "PRAGMA table_info(applications);" 2>/dev/null | grep "test_migration_col" || echo "")
         if [ -n "$col" ]; then
@@ -421,7 +424,7 @@ PY
     rm -f "$seed_file"
 
     local out
-    if out=$(DATABASE_URL="sqlite:${override_db}" "$ROOT_DIR/setup.sh" 2>&1); then
+    if out=$(DATABASE_URL="sqlite:${override_db}" "$ROOT_DIR/setup.sh" </dev/null 2>&1); then
         if echo "$out" | grep -q "test_override.db"; then
             if [ -f "$override_db" ]; then
                 local tables
@@ -453,7 +456,7 @@ test_corrupted_db_recovery() {
 
     rm -f "$TEST_DB"
 
-    if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
+    if DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" </dev/null > /dev/null 2>&1; then
         if [ -f "$TEST_DB" ]; then
             verify_schema
         else
@@ -468,7 +471,7 @@ test_db_file_integrity() {
     echo "Test 9: db_file_integrity — only expected DB file exists"
 
     rm -f "$TEST_DB"
-    if ! DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1; then
+    if ! DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" </dev/null > /dev/null 2>&1; then
         fail "Setup failed for DB integrity test"
         return
     fi
@@ -502,7 +505,7 @@ test_backend_compiles() {
 
     cargo build --bin db-provisioner --manifest-path "$PROVISIONER_CARGO" > /dev/null 2>&1 || true
     rm -f "$TEST_DB"
-    DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" > /dev/null 2>&1 || true
+    DATABASE_URL="sqlite:${TEST_DB}" "$ROOT_DIR/setup.sh" </dev/null > /dev/null 2>&1 || true
 
     if DATABASE_URL="sqlite:${TEST_DB}" cargo check --manifest-path "$ROOT_DIR/backend/Cargo.toml" > /dev/null 2>&1; then
         pass "Backend compiles against live database"

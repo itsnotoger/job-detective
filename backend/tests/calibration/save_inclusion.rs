@@ -65,7 +65,7 @@ async fn derive_system_message_carries_questions_and_background() {
     let (status, drv) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
-        &json!({ "model_id": "mock-chat-v1", "background": bg, "created_by": "test" }),
+        &json!({ "model_id": "mock-chat-v1", "background": bg, "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -98,7 +98,7 @@ async fn inclusion_pass_system_message_carries_content_and_questions() {
     let (status, putv) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": content, "model_id": "mock-chat-v1", "created_by": "test" }),
+        &json!({ "content": content, "model_id": "mock-chat-v1", "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::BAD_REQUEST);
@@ -133,7 +133,7 @@ async fn failed_derive_writes_nothing() {
     let (status, _) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
-        &json!({ "model_id": "mock-chat-v1", "background": BG, "created_by": "test" }),
+        &json!({ "model_id": "mock-chat-v1", "background": BG, "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -155,7 +155,7 @@ async fn failed_derive_writes_nothing() {
     let (status, drv) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
-        &json!({ "model_id": "mock-chat-v1", "background": BG, "created_by": "test" }),
+        &json!({ "model_id": "mock-chat-v1", "background": BG, "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::BAD_GATEWAY);
@@ -184,7 +184,7 @@ async fn failed_inclusion_pass_writes_nothing() {
     let (status, _) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": CONTENT, "applied_model": "mock-chat-v1-d", "validate": false, "created_by": "test" }),
+        &json!({ "content": CONTENT, "applied_model": "mock-chat-v1-d", "validate": false, "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -197,7 +197,7 @@ async fn failed_inclusion_pass_writes_nothing() {
     let (status, putv) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": format!("{} test0128-inc4-d-changed", mock::error()), "model_id": "mock-chat-v1", "created_by": "test" }),
+        &json!({ "content": format!("{} test0128-inc4-d-changed", mock::error()), "model_id": "mock-chat-v1", "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::BAD_GATEWAY);
@@ -225,7 +225,7 @@ async fn save_pending_draft_no_model_409s() {
     let (status, _) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": CONTENT, "validate": false, "created_by": "test" }),
+        &json!({ "content": CONTENT, "validate": false, "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -233,7 +233,7 @@ async fn save_pending_draft_no_model_409s() {
     let (status, drv) = post_parsed(
         &client,
         &format!("{base_url}/calibration/derive?key={KEY}"),
-        &json!({ "model_id": "mock-chat-v1", "background": CONTENT, "created_by": "test" }),
+        &json!({ "model_id": "mock-chat-v1", "background": CONTENT, "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -243,7 +243,7 @@ async fn save_pending_draft_no_model_409s() {
     let (status, putv) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": "test0128-inc4-e1-changed", "validate": false, "created_by": "test" }),
+        &json!({ "content": "test0128-inc4-e1-changed", "validate": false, "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::CONFLICT);
@@ -275,7 +275,7 @@ async fn save_applied_model_records_provenance_and_flags() {
     let (status, putv) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": CONTENT, "applied_model": "mock-chat-v1-e2", "validate": false, "created_by": "test" }),
+        &json!({ "content": CONTENT, "applied_model": "mock-chat-v1-e2", "validate": false, "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -314,7 +314,7 @@ async fn save_hand_written_null_provenance() {
     let (status, _) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": CONTENT, "validate": false, "created_by": "test" }),
+        &json!({ "content": CONTENT, "validate": false, "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -342,7 +342,7 @@ async fn save_no_op_untouched() {
     let (status, _) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": CONTENT, "applied_model": "m", "validate": false, "created_by": "test" }),
+        &json!({ "content": CONTENT, "applied_model": "m", "validate": false, "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -352,7 +352,7 @@ async fn save_no_op_untouched() {
     let (status, body) = put_json_status(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": CONTENT, "validate": false, "created_by": "test" }),
+        &json!({ "content": CONTENT, "validate": false, "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::NO_CONTENT);
@@ -384,7 +384,7 @@ async fn save_validate_false_assume_all_no_llm_call() {
     let (status, putv) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": content, "validate": false, "created_by": "test" }),
+        &json!({ "content": content, "validate": false, "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -427,7 +427,7 @@ async fn save_scoped_writes_only_the_scoped_creator() {
     let (status, putv) = put_parsed(
         &client,
         &format!("{base_url}/user-background?key={KEY}"),
-        &json!({ "content": CONTENT, "validate": false, "created_by": "test" }),
+        &json!({ "content": CONTENT, "validate": false, "created_by": "test", "generate_reasoning": true }),
     )
     .await;
     asserts::status(status, StatusCode::OK);

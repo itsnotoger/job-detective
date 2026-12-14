@@ -26,7 +26,7 @@ async fn mid_run_navigation_survives_branch_completion() {
     let chat_lines = post_run_stream(
         &client,
         &format!("{base_url}/"),
-        &json!({ "conversation_id": conv_id, "message": mock::hang(), "model_id": "mock-chat-v1" }),
+        &json!({ "conversation_id": conv_id, "message": mock::hang(), "model_id": "mock-chat-v1", "generate_reasoning": true }),
     )
     .await;
     let chat_final = chat_lines
@@ -38,7 +38,8 @@ async fn mid_run_navigation_survives_branch_completion() {
     let run_id = format!("r_{a1_id}");
     let post_chat_bvcv = chat_final["branch_viewed_child_variant"].clone();
 
-    let branch1_body = json!({ "run_id": run_id, "branch_viewed_child_variant": post_chat_bvcv });
+    let branch1_body =
+        json!({ "run_id": run_id, "generate_reasoning": true, "branch_viewed_child_variant": post_chat_bvcv });
     let branch1_lines =
         post_run_stream(&client, &format!("{base_url}/conversations/{conv_id}/branch"), &branch1_body).await;
     let branch1_final = branch1_lines
@@ -67,7 +68,8 @@ async fn mid_run_navigation_survives_branch_completion() {
     // 4. MID-FLIGHT re-branch: the conversation's [MOCK_HANG] user message makes
     //    this branch hang, and raw .send() + next_line (vs the full branches
     //    above) lands the test inside that window.
-    let branch2_body = json!({ "run_id": run_id, "branch_viewed_child_variant": { u_id.clone(): 1 } });
+    let branch2_body =
+        json!({ "run_id": run_id, "generate_reasoning": true, "branch_viewed_child_variant": { u_id.clone(): 1 } });
     let mut branch2 = client
         .post(format!("{base_url}/conversations/{conv_id}/branch"))
         .header("content-type", "application/json")

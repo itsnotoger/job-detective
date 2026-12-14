@@ -41,6 +41,7 @@ async fn chat(
         "message": message,
         "model_id": "mock-chat-v1",
         "tools": [],
+        "generate_reasoning": true,
         "branch_viewed_child_variant": bvcv,
     });
     post_run::<serde_json::Value>(client, &format!("{base_url}/"), &body).await
@@ -97,6 +98,7 @@ async fn send_hang_chat(client: &Client, base_url: &str, conv_id: &str, bvcv: &s
         "message": "second turn",
         "model_id": "mock-chat-v1",
         "tools": [],
+        "generate_reasoning": true,
         "branch_viewed_child_variant": bvcv,
     });
     let resp = client

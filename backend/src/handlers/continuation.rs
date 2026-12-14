@@ -35,7 +35,9 @@ pub async fn continue_run(
     };
 
     let model_id = crate::db::get_conversation_model_id(&state.db, &conversation_id).await?;
-    let generate_reasoning = payload.generate_reasoning.unwrap_or(true);
+    let generate_reasoning = payload
+        .generate_reasoning
+        .ok_or_else(|| AppError::ValidationError("generate_reasoning is required".to_string()))?;
     let cache_ttl = CacheTtl::parse(payload.cache_ttl.as_deref())?;
 
     let anchor_node = match &resume.run_id {

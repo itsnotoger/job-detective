@@ -314,6 +314,8 @@ pub async fn continue_advance(
                     messages: &in_messages,
                     tools: &resolved_specs,
                     generate_reasoning,
+                    max_completion_tokens: state.max_completion_tokens,
+                    thinking_budget_tokens: state.thinking_budget_tokens,
                     cache_ttl,
                     branch_points: &branch_points,
                     started_relay: Some(relay),
