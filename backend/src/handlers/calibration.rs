@@ -263,7 +263,6 @@ mod tests {
             system_prompt: String::new(),
             derive_prompt: "{user_background} {questions}".to_string(),
             inclusion_prompt: String::new(),
-            default_model: None,
             generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
             tools: Vec::new(),
         })

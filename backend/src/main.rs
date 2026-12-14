@@ -75,6 +75,7 @@ fn resolve_sqlite_url(database_url: &str, base_dir: &Path) -> String {
 #[tokio::main]
 async fn main() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    dotenvy::from_path(manifest_dir.join(".env.local")).ok();
     dotenvy::from_path(manifest_dir.join(".env")).ok();
     let filter = std::env::var("RUST_LOG")
         .ok()
@@ -89,20 +90,15 @@ async fn main() {
 
     let api_url: String = env::var("BASE_URL").expect("Set BASE_URL in .env");
 
-    // The LLM HTTP client's wall-clock request timeout, in seconds. Mirrors the
-    // DATABASE_URL loud-fail: a missing/malformed value aborts startup rather
-    // than silently defaulting (no silent fallbacks).
     let llm_timeout_secs: u64 = env::var("LLM_TIMEOUT_SECS")
         .expect("LLM_TIMEOUT_SECS must be set in .env")
         .parse()
         .expect("LLM_TIMEOUT_SECS must be a positive integer (seconds)");
 
-    let provider_type_str = env::var("PROVIDER_TYPE").ok().unwrap_or_else(|| "openai_compatible".to_string());
+    let provider_type_str = env::var("PROVIDER_TYPE").expect("PROVIDER_TYPE must be set (in .env.local or .env)");
     let provider_type = ProviderType::from_str(&provider_type_str).unwrap_or_else(|e| {
-        panic!("invalid PROVIDER_TYPE: {e}");
+        panic!("invalid PROVIDER_TYPE {provider_type_str:?}: {e}");
     });
-
-    let default_model: Option<String> = env::var("DEFAULT_MODEL").ok().filter(|s| !s.is_empty());
 
     let pool = SqlitePool::connect_with(
         SqliteConnectOptions::from_str(&database_url).expect("invalid DATABASE_URL").foreign_keys(true),
@@ -126,8 +122,7 @@ async fn main() {
         Err(e) => error!("startup sweep failed: {e}"),
     }
 
-    // Prompt files are read raw: the file bytes ARE the prompt (no trim) — the derive
-    // and inclusion prompts below follow the same convention.
+    // Prompt files are read raw: the file bytes ARE the prompt (no trim); whitespace is significant.
     let system_prompt =
         std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".config/system-prompt.txt"))
             .unwrap_or_else(|_| {
@@ -152,9 +147,6 @@ async fn main() {
         );
             });
 
-    // Tool registry is loaded from backend/.config/tools/ (one subdirectory per bag, one
-    // .json per tool). Every file the loader looks for must be present and well-formed, or
-    // startup panics — mirroring the prompt-file loads above (no fallback, no partial load).
     let tools = crate::tools::load_tools(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".config"));
 
     let missing = crate::llm::template::missing_required(&system_prompt, &["user_background"]);
@@ -183,7 +175,6 @@ async fn main() {
         system_prompt: system_prompt.clone(),
         derive_prompt,
         inclusion_prompt,
-        default_model,
         generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
         tools,
     });
@@ -232,7 +223,8 @@ async fn main() {
         .layer(cors)
         .with_state(state);
 
-    let port: u16 = env::var("BACKEND_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3000);
+    let port_str = env::var("BACKEND_PORT").expect("BACKEND_PORT must be set (in .env.local or .env)");
+    let port: u16 = port_str.parse().unwrap_or_else(|e| panic!("invalid BACKEND_PORT {port_str:?}: {e}"));
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     info!("Backend server running on http://{}", addr);
 
