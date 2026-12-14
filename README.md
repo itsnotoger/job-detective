@@ -20,8 +20,8 @@ cd job-detective
 ./setup.sh          # macOS / Linux
 .\setup.ps1         # Windows
 
-# 3. Edit backend/.env with your API key or local provider URL
-#    (setup prompts you for provider choice — Anthropic API or LMStudio/Ollama)
+# 3. Put your real API key in backend/.env.local (setup creates a skeleton
+#    once and never touches it again; setup prompts for provider choice and port)
 
 # 4. Start the backend
 cd backend && cargo run
@@ -33,16 +33,14 @@ cd backend && cargo run
 
 ### 3. Environment Setup
 
-The backend reads configuration from `backend/.env` (loaded via `dotenvy`).
-The setup script (`setup.sh` / `setup.ps1`) generates this file with the correct schema for your chosen provider.
+Configuration is layered across two files in `backend/` (first loader wins: terminal env > `.env.local` > `.env`):
 
-| Variable | Description | Default |
-|---|---|---|
-| `DATABASE_URL` | SQLite connection string | `sqlite:../data/job_detective.db` |
-| `BACKEND_PORT` | HTTP server port | `3000` |
-| `PROVIDER_TYPE` | `anthropic_compatible` or `openai_compatible` | `openai_compatible` |
-| `API_KEY` | Provider API key | — |
-| `BASE_URL` | Provider base URL | — |
+- **`backend/.env`**: provisioner-managed. Regenerated on every setup run, so hand edits are lost. Holds the active `DATABASE_URL`, `BACKEND_PORT`, and `LLM_TIMEOUT_SECS`, plus commented documentation lines for the provider settings.
+- **`backend/.env.local`**: user-owned. Setup creates a skeleton once and never touches it again. This is where your `API_KEY`, `BASE_URL`, and `PROVIDER_TYPE` live.
+
+The API key is essential: the skeleton ships with a placeholder, and until you replace it the first generation fails with a raw provider auth error.
+
+Coming from an older single-`backend/.env` setup? Migrate any hand-edited values you want to keep into `.env.local` manually, once.
 
 ### 4. Development Workflow
 - **Backend**: Run the backend using `cargo run`. Use `cargo check` frequently to ensure compile-time safety of your SQL queries.
@@ -78,4 +76,4 @@ The provisioner (`data/provisioner/`) creates and migrates the SQLite database. 
 ### 6. Troubleshooting
 - **LSP / rust-analyzer Crashes**: If the analyzer fails to start on Windows, ensure the MSVC Build Tools are installed and then run the `rustup component add` commands listed in the Environment Setup section.
 - **Database Issues**: If you see migration errors, ensure your `DATABASE_URL` in `.env` points to a valid file path.
-- **Models endpoint fails**: Check that `BASE_URL` is reachable and `API_KEY` is valid. The UI shows an error message if the provider is unreachable.
+- **Models endpoint fails**: Check that `BASE_URL` is reachable and `API_KEY` is valid in `backend/.env.local`. The UI shows an error message if the provider is unreachable.
