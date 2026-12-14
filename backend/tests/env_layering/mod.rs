@@ -175,6 +175,8 @@ fn missing_backend_port_fails_startup_naming_the_key() {
             ("BASE_URL", "http://127.0.0.1:9"),
             ("LLM_TIMEOUT_SECS", "5"),
             ("PROVIDER_TYPE", "mock"),
+            ("MAX_COMPLETION_TOKENS", "4096"),
+            ("THINKING_BUDGET_TOKENS", "2048"),
         ],
         &["BACKEND_PORT"],
     )));
