@@ -2,7 +2,7 @@
 //! model-reported events; loud errors replace silent repair, never fallbacks or defaults.
 
 use crate::error::{AppError, AppResult};
-use crate::models::{Application, JobDetailsEdit, ProgressUpdate};
+use crate::models::{Application, JobDetailsEdit, ProgressUpdate, STAGE_LABELS};
 use sqlx::Executor;
 
 fn today() -> String {
@@ -29,16 +29,13 @@ fn stage_column(stage: &str) -> AppResult<&'static str> {
     }
 }
 
-fn stage_value(status: &str) -> AppResult<i64> {
-    match status {
-        "not_applicable" => Ok(0),
-        "scheduled" => Ok(1),
-        "passed" => Ok(2),
-        "failed" => Ok(-1),
-        other => Err(AppError::ValidationError(format!(
-            "update_progress: unknown stage status `{other}` — valid statuses: not_applicable, scheduled, passed, failed"
-        ))),
+fn validate_stage_status(status: &str) -> AppResult<()> {
+    if !STAGE_LABELS.contains(&status) {
+        return Err(AppError::ValidationError(format!(
+            "update_progress: unknown stage status `{status}` — valid statuses: not_applicable, scheduled, passed, failed"
+        )));
     }
+    Ok(())
 }
 
 /// Employer-side evidence for the `date_first_response` auto-set predicate: any stage label other
@@ -71,13 +68,13 @@ pub async fn apply_progress_update<'e, E: Executor<'e, Database = sqlx::Sqlite>>
         }
     }
 
-    let mut stage_assignments: Vec<(&'static str, i64)> = Vec::new();
+    let mut stage_assignments: Vec<(&'static str, &str)> = Vec::new();
     for su in u.stage_updates.iter().flatten() {
         let col = stage_column(&su.stage)?;
-        let val = stage_value(&su.status)?;
+        validate_stage_status(&su.status)?;
         match stage_assignments.iter_mut().find(|(c, _)| *c == col) {
-            Some(slot) => slot.1 = val,
-            None => stage_assignments.push((col, val)),
+            Some(slot) => slot.1 = su.status.as_str(),
+            None => stage_assignments.push((col, su.status.as_str())),
         }
     }
 
@@ -166,11 +163,11 @@ pub async fn apply_progress_update<'e, E: Executor<'e, Database = sqlx::Sqlite>>
     push_opt!("work_sample_sent", u.work_sample_sent.clone());
     push_opt!("prep_time_minutes", u.prep_time_minutes);
 
-    for (col, val) in &stage_assignments {
+    for (col, val) in stage_assignments {
         qb.push(", ");
-        qb.push(*col);
+        qb.push(col);
         qb.push(" = ");
-        qb.push_bind(*val);
+        qb.push_bind(val);
     }
 
     if final_nudge_count != row.nudge_count || final_date_last_nudge != row.date_last_nudge {

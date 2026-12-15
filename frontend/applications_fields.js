@@ -243,28 +243,24 @@ function formatAppScore(value) {
 }
 
 /**
- * @param {number | null} value
+ * @param {string | null} value
  * @returns {string}
  */
 function formatAppStage(value) {
 	if (value === null || value === undefined) return "not yet reached";
-	if (value === 0) return "not applicable";
-	if (value === 1) return "scheduled";
-	if (value === 2) return "passed";
-	if (value === -1) return "failed";
 	return String(value);
 }
 
 /**
- * @param {number | null} value
+ * @param {string | null} value
  * @returns {string}
  */
 function formatAppStageGlyph(value) {
 	if (value === null || value === undefined) return "—";
-	if (value === 0) return "n/a";
-	if (value === 1) return "S";
-	if (value === 2) return "P";
-	if (value === -1) return "F";
+	if (value === "not_applicable") return "n/a";
+	if (value === "scheduled") return "S";
+	if (value === "passed") return "P";
+	if (value === "failed") return "F";
 	return String(value);
 }
 

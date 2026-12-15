@@ -1,8 +1,8 @@
 use crate::db::{validate_query, AppState};
 use crate::error::AppResult;
 use crate::models::{
-    stage_label_to_value, Application, ApplicationInput, ApplicationListItem, ApplicationQuery, ApplicationQueryRow,
-    ApplicationUpdate, OrderBy, OrderDirection, QueryToolRequest, QueryToolResponse,
+    Application, ApplicationInput, ApplicationListItem, ApplicationQuery, ApplicationQueryRow, ApplicationUpdate,
+    OrderBy, OrderDirection, QueryToolRequest, QueryToolResponse,
 };
 use axum::{extract::Path, extract::State, Json};
 use sqlx::Executor;
@@ -285,10 +285,6 @@ pub fn escape_like(value: &str) -> String {
     out
 }
 
-fn stage_values(values: Vec<String>) -> AppResult<Vec<i64>> {
-    values.iter().map(|l| stage_label_to_value(l).map_err(crate::error::AppError::ValidationError)).collect()
-}
-
 #[allow(unused_assignments)]
 pub async fn query_applications<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
     db: E,
@@ -397,24 +393,19 @@ pub async fn query_applications<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
         push_cond!("date_applied <= ", "", v);
     }
     if let Some(v) = &query.stage_screen {
-        let vals = stage_values(v.values())?;
-        push_eq_or!("stage_screen", vals);
+        push_eq_or!("stage_screen", v.values());
     }
     if let Some(v) = &query.stage_interview_1 {
-        let vals = stage_values(v.values())?;
-        push_eq_or!("stage_interview_1", vals);
+        push_eq_or!("stage_interview_1", v.values());
     }
     if let Some(v) = &query.stage_interview_2 {
-        let vals = stage_values(v.values())?;
-        push_eq_or!("stage_interview_2", vals);
+        push_eq_or!("stage_interview_2", v.values());
     }
     if let Some(v) = &query.stage_interview_3 {
-        let vals = stage_values(v.values())?;
-        push_eq_or!("stage_interview_3", vals);
+        push_eq_or!("stage_interview_3", v.values());
     }
     if let Some(v) = &query.stage_trial {
-        let vals = stage_values(v.values())?;
-        push_eq_or!("stage_trial", vals);
+        push_eq_or!("stage_trial", v.values());
     }
     if let Some(v) = &query.outcome {
         push_eq_or!("outcome", v.values());

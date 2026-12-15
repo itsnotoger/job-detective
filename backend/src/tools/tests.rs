@@ -461,11 +461,11 @@ async fn seeded_applications_state() -> AppState {
                 next_action               TEXT,
                 nudge_count               INTEGER,
                 date_last_nudge           TEXT,
-                stage_screen              INTEGER CHECK (stage_screen IN (0, 1, 2, -1)),
-                stage_interview_1         INTEGER CHECK (stage_interview_1 IN (0, 1, 2, -1)),
-                stage_interview_2         INTEGER CHECK (stage_interview_2 IN (0, 1, 2, -1)),
-                stage_interview_3         INTEGER CHECK (stage_interview_3 IN (0, 1, 2, -1)),
-                stage_trial               INTEGER CHECK (stage_trial IN (0, 1, 2, -1)),
+                stage_screen              TEXT CHECK (stage_screen IN ('not_applicable', 'scheduled', 'passed', 'failed')),
+                stage_interview_1         TEXT CHECK (stage_interview_1 IN ('not_applicable', 'scheduled', 'passed', 'failed')),
+                stage_interview_2         TEXT CHECK (stage_interview_2 IN ('not_applicable', 'scheduled', 'passed', 'failed')),
+                stage_interview_3         TEXT CHECK (stage_interview_3 IN ('not_applicable', 'scheduled', 'passed', 'failed')),
+                stage_trial               TEXT CHECK (stage_trial IN ('not_applicable', 'scheduled', 'passed', 'failed')),
                 trial_effort_minutes      INTEGER,
                 revision                  INTEGER NOT NULL,
                 outcome                   TEXT CHECK (outcome IN ('offer_accepted', 'offer_declined', 'rejected', 'withdrawn', 'ghosted')),
@@ -518,12 +518,12 @@ async fn seeded_applications_state() -> AppState {
     .await
     .expect("failed to create the conversation_applications table");
 
-    type AppSeedRow<'a> = (&'a str, &'a str, &'a str, f64, i64, &'a str, i64);
+    type AppSeedRow<'a> = (&'a str, &'a str, &'a str, f64, &'a str, &'a str, i64);
     let rows: [AppSeedRow; 4] = [
-        ("app-1", "Acme Corp", "full_time", 8.0, 1, "2026-01-15 10:00:00", 1),
-        ("app-2", "Acme Widgets", "contract", 5.0, 0, "2026-03-20 09:30:00", 2),
-        ("app-3", "Beta Labs", "full_time", 9.0, 2, "2026-05-01 08:00:00", 3),
-        ("app-4", "Gamma Systems", "part_time", 3.0, -1, "2026-07-04 12:00:00", 4),
+        ("app-1", "Acme Corp", "full_time", 8.0, "scheduled", "2026-01-15 10:00:00", 1),
+        ("app-2", "Acme Widgets", "contract", 5.0, "not_applicable", "2026-03-20 09:30:00", 2),
+        ("app-3", "Beta Labs", "full_time", 9.0, "passed", "2026-05-01 08:00:00", 3),
+        ("app-4", "Gamma Systems", "part_time", 3.0, "failed", "2026-07-04 12:00:00", 4),
     ];
     for (id, company_name, employment_type, verdict_score, stage_screen, date_applied, revision) in rows {
         sqlx::query(
@@ -858,7 +858,7 @@ async fn progress_call_without_evidence_does_not_auto_set_first_response() {
 }
 
 #[tokio::test]
-async fn progress_stage_updates_map_to_tristate_columns_with_last_wins() {
+async fn progress_stage_updates_store_labels_directly_with_last_wins() {
     let state = seeded_applications_state().await;
     let mut tx = tool_tx(&state).await;
     let today = today_str();
@@ -881,9 +881,9 @@ async fn progress_stage_updates_map_to_tristate_columns_with_last_wins() {
     )
     .await
     .expect("valid stage update");
-    assert_eq!(app.stage_screen, Some(-1));
-    assert_eq!(app.stage_interview_1, Some(2));
-    assert_eq!(app.stage_trial, Some(0));
+    assert_eq!(app.stage_screen.as_deref(), Some("failed"));
+    assert_eq!(app.stage_interview_1.as_deref(), Some("passed"));
+    assert_eq!(app.stage_trial.as_deref(), Some("not_applicable"));
     assert_eq!(app.date_first_response.as_deref(), Some(today.as_str()));
     drop(tx);
 }

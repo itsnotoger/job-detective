@@ -85,7 +85,7 @@ async fn seed_app(
     id: &str,
     company_name: &str,
     verdict_score: f64,
-    stage_screen: i64,
+    stage_screen: &str,
     date_applied: &str,
     revision: i64,
 ) {
@@ -119,7 +119,7 @@ async fn seed_app_full(
     job_title: &str,
     action_state: &str,
     verdict_score: f64,
-    stage_screen: i64,
+    stage_screen: &str,
     date_last_activity: Option<&str>,
     revision: i64,
 ) {
@@ -143,10 +143,33 @@ async fn seed_app_full(
 async fn seed_stale_set(pool: &sqlx::SqlitePool, marker: &str) -> Vec<String> {
     let today = Utc::now().format("%Y-%m-%d").to_string();
     let ids: Vec<String> = (1..=4).map(|i| format!("{marker}-stale-{i}")).collect();
-    seed_app_full(pool, &ids[0], "staleness co", "role one", "ball_in_our_court", 5.0, 1, Some("2020-01-01"), 1).await;
-    seed_app_full(pool, &ids[1], "staleness co", "role two", "ball_in_our_court", 5.0, 1, Some(&today), 2).await;
-    seed_app_full(pool, &ids[2], "staleness co", "role three", "awaiting_reply", 5.0, 1, Some("2020-01-01"), 3).await;
-    seed_app_full(pool, &ids[3], "staleness co", "role four", "ball_in_our_court", 5.0, 1, None, 4).await;
+    seed_app_full(
+        pool,
+        &ids[0],
+        "staleness co",
+        "role one",
+        "ball_in_our_court",
+        5.0,
+        "scheduled",
+        Some("2020-01-01"),
+        1,
+    )
+    .await;
+    seed_app_full(pool, &ids[1], "staleness co", "role two", "ball_in_our_court", 5.0, "scheduled", Some(&today), 2)
+        .await;
+    seed_app_full(
+        pool,
+        &ids[2],
+        "staleness co",
+        "role three",
+        "awaiting_reply",
+        5.0,
+        "scheduled",
+        Some("2020-01-01"),
+        3,
+    )
+    .await;
+    seed_app_full(pool, &ids[3], "staleness co", "role four", "ball_in_our_court", 5.0, "scheduled", None, 4).await;
     ids
 }
 
@@ -196,11 +219,11 @@ async fn app_query_filters_and_read_markers() {
     let c = format!("{marker}-c");
     let d = format!("{marker}-d");
     let e = format!("{marker}-e");
-    seed_app(&pool, &a, "acme", 8.0, 1, "2026-05-10 00:00:00", 1).await;
-    seed_app(&pool, &b, "acme", 8.5, 1, "2025-01-01 00:00:00", 2).await;
-    seed_app(&pool, &c, "acme", 2.0, 1, "2026-05-10 00:00:00", 3).await;
-    seed_app(&pool, &d, "globex", 8.0, 1, "2026-05-10 00:00:00", 4).await;
-    seed_app(&pool, &e, "acme", 8.0, 0, "2026-05-10 00:00:00", 5).await;
+    seed_app(&pool, &a, "acme", 8.0, "scheduled", "2026-05-10 00:00:00", 1).await;
+    seed_app(&pool, &b, "acme", 8.5, "scheduled", "2025-01-01 00:00:00", 2).await;
+    seed_app(&pool, &c, "acme", 2.0, "scheduled", "2026-05-10 00:00:00", 3).await;
+    seed_app(&pool, &d, "globex", 8.0, "scheduled", "2026-05-10 00:00:00", 4).await;
+    seed_app(&pool, &e, "acme", 8.0, "not_applicable", "2026-05-10 00:00:00", 5).await;
 
     let query = json!({
         "company_name": "ACME",
@@ -251,7 +274,7 @@ async fn app_query_filters_and_read_markers() {
     assert_eq!(apps[0]["id"], json!(a));
     assert_eq!(apps[0]["company_name"], json!("acme"));
     assert_eq!(apps[0]["verdict_score"], json!(8.0));
-    assert_eq!(apps[0]["stage_screen"], json!(1));
+    assert_eq!(apps[0]["stage_screen"], json!("scheduled"));
     assert_eq!(apps[0]["revision"], json!(1));
 }
 
@@ -336,7 +359,7 @@ async fn app_query_guard_cleans_up_on_panic() {
     let marker = format!("appq3-{}", uuid::Uuid::new_v4());
 
     let seeded_id = format!("{marker}-a");
-    seed_app(&pool, &seeded_id, "acme", 8.0, 1, "2026-05-10 00:00:00", 1).await;
+    seed_app(&pool, &seeded_id, "acme", 8.0, "scheduled", "2026-05-10 00:00:00", 1).await;
 
     let like = format!("{marker}%");
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
@@ -361,9 +384,9 @@ async fn app_query_or_within_field_multi_values() {
     let acme = format!("{marker}-acme");
     let globex = format!("{marker}-globex");
     let initech = format!("{marker}-initech");
-    seed_app(&pool, &acme, "acme", 8.0, 1, "2026-05-10 00:00:00", 1).await;
-    seed_app(&pool, &globex, "globex", 9.0, 2, "2026-05-10 00:00:00", 2).await;
-    seed_app(&pool, &initech, "initech", 7.0, 1, "2026-05-10 00:00:00", 3).await;
+    seed_app(&pool, &acme, "acme", 8.0, "scheduled", "2026-05-10 00:00:00", 1).await;
+    seed_app(&pool, &globex, "globex", 9.0, "passed", "2026-05-10 00:00:00", 2).await;
+    seed_app(&pool, &initech, "initech", 7.0, "scheduled", "2026-05-10 00:00:00", 3).await;
 
     let query = json!({"company_name": ["acme", "globex"]});
     let block = run_query_tool_turn(
@@ -404,9 +427,9 @@ async fn app_query_and_across_fields() {
     let acme = format!("{marker}-acme");
     let globex = format!("{marker}-globex");
     let initech = format!("{marker}-initech");
-    seed_app(&pool, &acme, "acme", 8.0, 1, "2026-05-10 00:00:00", 1).await;
-    seed_app(&pool, &globex, "globex", 9.0, 2, "2026-05-10 00:00:00", 2).await;
-    seed_app(&pool, &initech, "initech", 7.0, 1, "2026-05-10 00:00:00", 3).await;
+    seed_app(&pool, &acme, "acme", 8.0, "scheduled", "2026-05-10 00:00:00", 1).await;
+    seed_app(&pool, &globex, "globex", 9.0, "passed", "2026-05-10 00:00:00", 2).await;
+    seed_app(&pool, &initech, "initech", 7.0, "scheduled", "2026-05-10 00:00:00", 3).await;
 
     let query = json!({"company_name": ["acme", "globex"], "stage_screen": ["passed"]});
     let block = run_query_tool_turn(
@@ -432,10 +455,10 @@ async fn app_query_order_by_stored_column_desc() {
     let b = format!("{marker}-b");
     let c = format!("{marker}-c");
     let d = format!("{marker}-d");
-    seed_app(&pool, &a, "aaa co", 3.0, 1, "2026-05-10 00:00:00", 1).await;
-    seed_app(&pool, &b, "bbb co", 9.0, 1, "2026-05-10 00:00:00", 2).await;
-    seed_app(&pool, &c, "ccc co", 5.0, 1, "2026-05-10 00:00:00", 3).await;
-    seed_app(&pool, &d, "ddd co", 7.0, 1, "2026-05-10 00:00:00", 4).await;
+    seed_app(&pool, &a, "aaa co", 3.0, "scheduled", "2026-05-10 00:00:00", 1).await;
+    seed_app(&pool, &b, "bbb co", 9.0, "scheduled", "2026-05-10 00:00:00", 2).await;
+    seed_app(&pool, &c, "ccc co", 5.0, "scheduled", "2026-05-10 00:00:00", 3).await;
+    seed_app(&pool, &d, "ddd co", 7.0, "scheduled", "2026-05-10 00:00:00", 4).await;
 
     let input = json!({"order_by": {"column": "verdict_score", "direction": "desc"}});
     let block = run_query_tool_turn(

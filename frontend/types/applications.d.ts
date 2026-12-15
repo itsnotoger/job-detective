@@ -1,5 +1,4 @@
-/** Tristate stage value: 0 not_applicable, 1 scheduled, 2 passed, -1 failed; NULL = not yet reached. */
-type StageTristate = -1 | 0 | 1 | 2;
+type StageLabel = "not_applicable" | "scheduled" | "passed" | "failed";
 
 interface Application {
 	id: string;
@@ -32,11 +31,11 @@ interface Application {
 	next_action: string | null;
 	nudge_count: number | null;
 	date_last_nudge: string | null;
-	stage_screen: StageTristate | null;
-	stage_interview_1: StageTristate | null;
-	stage_interview_2: StageTristate | null;
-	stage_interview_3: StageTristate | null;
-	stage_trial: StageTristate | null;
+	stage_screen: StageLabel | null;
+	stage_interview_1: StageLabel | null;
+	stage_interview_2: StageLabel | null;
+	stage_interview_3: StageLabel | null;
+	stage_trial: StageLabel | null;
 	trial_effort_minutes: number | null;
 	revision: number;
 	outcome: string | null;
