@@ -319,41 +319,214 @@ where
     Ok(Some(T::deserialize(deserializer)?))
 }
 
+#[derive(Deserialize, Clone)]
+#[serde(untagged)]
+pub enum StringFilter {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl StringFilter {
+    pub fn values(&self) -> Vec<String> {
+        match self {
+            Self::One(v) => vec![v.clone()],
+            Self::Many(vs) => vs.clone(),
+        }
+    }
+
+    pub fn is_empty_list(&self) -> bool {
+        matches!(self, Self::Many(vs) if vs.is_empty())
+    }
+}
+
+/// Maps a wire stage label to its stored tristate integer, mirroring update_progress's StageUpdate
+/// mapping (not_applicable→0, scheduled→1, passed→2, failed→-1). Unknown labels are loud errors —
+/// no silent fallback.
+pub fn stage_label_to_value(label: &str) -> Result<i64, String> {
+    match label {
+        "not_applicable" => Ok(0),
+        "scheduled" => Ok(1),
+        "passed" => Ok(2),
+        "failed" => Ok(-1),
+        other => Err(format!(
+            "stage filter value `{other}` is not a valid stage label — valid labels: not_applicable, scheduled, passed, failed"
+        )),
+    }
+}
+
 #[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct ApplicationQuery {
-    pub company_name: Option<String>,
-    pub job_title: Option<String>,
-    pub employment_type: Option<String>,
-    pub discovery_source: Option<String>,
+    pub company_name: Option<StringFilter>,
+    pub job_title: Option<StringFilter>,
+    pub employment_type: Option<StringFilter>,
+    pub discovery_source: Option<StringFilter>,
     pub score_min: Option<f64>,
     pub score_max: Option<f64>,
     pub date_applied_from: Option<String>,
     pub date_applied_to: Option<String>,
-    pub stage_screen: Option<i32>,
-    pub stage_interview_1: Option<i32>,
-    pub stage_interview_2: Option<i32>,
-    pub stage_interview_3: Option<i32>,
-    pub stage_trial: Option<i32>,
-    pub outcome: Option<String>,
+    pub stage_screen: Option<StringFilter>,
+    pub stage_interview_1: Option<StringFilter>,
+    pub stage_interview_2: Option<StringFilter>,
+    pub stage_interview_3: Option<StringFilter>,
+    pub stage_trial: Option<StringFilter>,
+    pub outcome: Option<StringFilter>,
+    pub action_state: Option<StringFilter>,
+    pub date_last_activity_older_than_days: Option<i64>,
 }
 
 impl ApplicationQuery {
-    pub fn has_any_filter(&self) -> bool {
-        self.company_name.is_some()
-            || self.job_title.is_some()
-            || self.employment_type.is_some()
-            || self.discovery_source.is_some()
-            || self.score_min.is_some()
-            || self.score_max.is_some()
-            || self.date_applied_from.is_some()
-            || self.date_applied_to.is_some()
-            || self.stage_screen.is_some()
-            || self.stage_interview_1.is_some()
-            || self.stage_interview_2.is_some()
-            || self.stage_interview_3.is_some()
-            || self.stage_trial.is_some()
-            || self.outcome.is_some()
+    pub fn validate(&self) -> Result<(), String> {
+        let string_filters: [(&str, Option<&StringFilter>); 11] = [
+            ("company_name", self.company_name.as_ref()),
+            ("job_title", self.job_title.as_ref()),
+            ("employment_type", self.employment_type.as_ref()),
+            ("discovery_source", self.discovery_source.as_ref()),
+            ("stage_screen", self.stage_screen.as_ref()),
+            ("stage_interview_1", self.stage_interview_1.as_ref()),
+            ("stage_interview_2", self.stage_interview_2.as_ref()),
+            ("stage_interview_3", self.stage_interview_3.as_ref()),
+            ("stage_trial", self.stage_trial.as_ref()),
+            ("outcome", self.outcome.as_ref()),
+            ("action_state", self.action_state.as_ref()),
+        ];
+        for (field, filter) in string_filters {
+            if let Some(f) = filter {
+                if f.is_empty_list() {
+                    return Err(format!(
+                        "filter `{field}` was given an empty value list — pass at least one value or omit the field"
+                    ));
+                }
+            }
+        }
+        let stage_filters: [(&str, Option<&StringFilter>); 5] = [
+            ("stage_screen", self.stage_screen.as_ref()),
+            ("stage_interview_1", self.stage_interview_1.as_ref()),
+            ("stage_interview_2", self.stage_interview_2.as_ref()),
+            ("stage_interview_3", self.stage_interview_3.as_ref()),
+            ("stage_trial", self.stage_trial.as_ref()),
+        ];
+        for (field, filter) in stage_filters {
+            if let Some(f) = filter {
+                for v in f.values() {
+                    stage_label_to_value(&v).map_err(|e| format!("filter `{field}`: {e}"))?;
+                }
+            }
+        }
+        if let Some(days) = self.date_last_activity_older_than_days {
+            if days < 0 {
+                return Err(format!("date_last_activity_older_than_days must be a non-negative integer (got {days})"));
+            }
+        }
+        Ok(())
     }
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OrderDirection {
+    #[serde(rename = "asc")]
+    #[default]
+    Asc,
+    #[serde(rename = "desc")]
+    Desc,
+}
+
+pub const APPLICATION_ORDER_COLUMNS: &[&str] = &[
+    "id",
+    "company_name",
+    "company_size",
+    "applicants",
+    "industry",
+    "job_title",
+    "normalized_role",
+    "seniority",
+    "work_arrangement",
+    "location",
+    "commute_minutes",
+    "employment_type",
+    "compensation_listed",
+    "job_description_text",
+    "job_posting_url",
+    "date_posted",
+    "date_applied",
+    "date_first_response",
+    "date_last_activity",
+    "created_at",
+    "discovery_source",
+    "application_method",
+    "referral_contact",
+    "resume_version",
+    "cover_letter_type",
+    "work_sample_sent",
+    "prep_time_minutes",
+    "action_state",
+    "next_action",
+    "nudge_count",
+    "date_last_nudge",
+    "stage_screen",
+    "stage_interview_1",
+    "stage_interview_2",
+    "stage_interview_3",
+    "stage_trial",
+    "trial_effort_minutes",
+    "revision",
+    "outcome",
+    "rejection_reason_enum",
+    "rejection_wording",
+    "vibe_user_to_company_score",
+    "vibe_company_to_user_score",
+    "interview_key_takeaway",
+    "offer_details",
+    "activity_log",
+    "verdict_score",
+    "company_score",
+    "boilerplate",
+    "integrity",
+    "energy_draw",
+];
+
+#[derive(Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct OrderBy {
+    pub column: String,
+    #[serde(default)]
+    pub direction: OrderDirection,
+}
+
+impl OrderBy {
+    pub fn validate(&self) -> Result<(), String> {
+        if !APPLICATION_ORDER_COLUMNS.contains(&self.column.as_str()) {
+            return Err(format!(
+                "order_by column '{}' is not a stored applications column — allowed columns: {}. \
+                 Computed/derived expressions are rejected; order by a stored date column instead",
+                self.column,
+                APPLICATION_ORDER_COLUMNS.join(", ")
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(FromRow, Serialize)]
+pub struct ApplicationQueryRow {
+    pub id: String,
+    pub company_name: String,
+    pub job_title: String,
+    pub action_state: String,
+    pub outcome: Option<String>,
+    pub next_action: Option<String>,
+    pub verdict_score: Option<f64>,
+    pub company_score: Option<f64>,
+    pub stage_screen: Option<i64>,
+    pub stage_interview_1: Option<i64>,
+    pub stage_interview_2: Option<i64>,
+    pub stage_interview_3: Option<i64>,
+    pub stage_trial: Option<i64>,
+    pub date_posted: Option<String>,
+    pub date_applied: Option<String>,
+    pub date_first_response: Option<String>,
+    pub date_last_activity: Option<String>,
+    pub revision: i64,
 }
 
 #[derive(Deserialize)]

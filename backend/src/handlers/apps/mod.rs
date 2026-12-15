@@ -1,8 +1,8 @@
 use crate::db::{validate_query, AppState};
 use crate::error::AppResult;
 use crate::models::{
-    Application, ApplicationInput, ApplicationListItem, ApplicationQuery, ApplicationUpdate, QueryToolRequest,
-    QueryToolResponse,
+    stage_label_to_value, Application, ApplicationInput, ApplicationListItem, ApplicationQuery, ApplicationQueryRow,
+    ApplicationUpdate, OrderBy, OrderDirection, QueryToolRequest, QueryToolResponse,
 };
 use axum::{extract::Path, extract::State, Json};
 use sqlx::Executor;
@@ -285,25 +285,29 @@ pub fn escape_like(value: &str) -> String {
     out
 }
 
+fn stage_values(values: Vec<String>) -> AppResult<Vec<i64>> {
+    values.iter().map(|l| stage_label_to_value(l).map_err(crate::error::AppError::ValidationError)).collect()
+}
+
+#[allow(unused_assignments)]
 pub async fn query_applications<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
     db: E,
     query: &ApplicationQuery,
     linked_conversation_id: Option<&str>,
+    order_by: Option<&OrderBy>,
     limit: Option<i64>,
-) -> AppResult<Vec<Application>> {
+) -> AppResult<Vec<ApplicationQueryRow>> {
+    query.validate().map_err(crate::error::AppError::ValidationError)?;
+    if let Some(order_by) = order_by {
+        order_by.validate().map_err(crate::error::AppError::ValidationError)?;
+    }
+
     let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-        "SELECT id, company_name, company_size, applicants, industry, job_title, \
-                 normalized_role, seniority, work_arrangement, location, commute_minutes, \
-                 employment_type, compensation_listed, job_description_text, job_posting_url, \
-                 date_posted, date_applied, date_first_response, date_last_activity, \
-                 discovery_source, application_method, referral_contact, resume_version, \
-                 cover_letter_type, work_sample_sent, prep_time_minutes, action_state, next_action, \
-                 nudge_count, date_last_nudge, stage_screen, stage_interview_1, stage_interview_2, \
-                 stage_interview_3, stage_trial, trial_effort_minutes, revision, outcome, \
-                 rejection_reason_enum, rejection_wording, vibe_user_to_company_score, \
-                 vibe_company_to_user_score, interview_key_takeaway, offer_details, activity_log, \
-                 verdict_score, company_score, boilerplate, integrity, energy_draw \
-           FROM applications WHERE ",
+        "SELECT id, company_name, job_title, action_state, outcome, next_action, \
+                 verdict_score, company_score, stage_screen, stage_interview_1, stage_interview_2, \
+                 stage_interview_3, stage_trial, date_posted, date_applied, date_first_response, \
+                 date_last_activity, revision \
+           FROM applications",
     );
 
     let mut pushed = 0usize;
@@ -311,6 +315,8 @@ pub async fn query_applications<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
         ($pre:expr, $post:expr, $val:expr) => {
             if pushed > 0 {
                 qb.push(" AND ");
+            } else {
+                qb.push(" WHERE ");
             }
             qb.push($pre);
             qb.push_bind($val);
@@ -319,21 +325,64 @@ pub async fn query_applications<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
         };
     }
 
+    macro_rules! push_like_or {
+        ($col:expr, $vals:expr) => {{
+            if pushed > 0 {
+                qb.push(" AND ");
+            } else {
+                qb.push(" WHERE ");
+            }
+            qb.push("(");
+            for (i, v) in $vals.iter().enumerate() {
+                if i > 0 {
+                    qb.push(" OR ");
+                }
+                qb.push($col);
+                qb.push(" LIKE ");
+                qb.push_bind(format!("%{}%", escape_like(v)));
+                qb.push(" ESCAPE '\\'");
+            }
+            qb.push(")");
+            pushed += 1;
+        }};
+    }
+
+    macro_rules! push_eq_or {
+        ($col:expr, $vals:expr) => {{
+            if pushed > 0 {
+                qb.push(" AND ");
+            } else {
+                qb.push(" WHERE ");
+            }
+            qb.push("(");
+            for (i, v) in $vals.iter().enumerate() {
+                if i > 0 {
+                    qb.push(" OR ");
+                }
+                qb.push($col);
+                qb.push(" = ");
+                qb.push_bind(v);
+            }
+            qb.push(")");
+            pushed += 1;
+        }};
+    }
+
     if let Some(cid) = linked_conversation_id {
         push_cond!("id IN (SELECT application_id FROM conversation_applications WHERE conversation_id = ", ")", cid);
     }
 
     if let Some(v) = &query.company_name {
-        push_cond!("company_name LIKE ", " ESCAPE '\\'", format!("%{}%", escape_like(v)));
+        push_like_or!("company_name", v.values());
     }
     if let Some(v) = &query.job_title {
-        push_cond!("job_title LIKE ", " ESCAPE '\\'", format!("%{}%", escape_like(v)));
+        push_like_or!("job_title", v.values());
     }
     if let Some(v) = &query.employment_type {
-        push_cond!("employment_type LIKE ", " ESCAPE '\\'", format!("%{}%", escape_like(v)));
+        push_like_or!("employment_type", v.values());
     }
     if let Some(v) = &query.discovery_source {
-        push_cond!("discovery_source LIKE ", " ESCAPE '\\'", format!("%{}%", escape_like(v)));
+        push_like_or!("discovery_source", v.values());
     }
     if let Some(v) = query.score_min {
         push_cond!("verdict_score >= ", "", v);
@@ -347,38 +396,61 @@ pub async fn query_applications<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
     if let Some(v) = &query.date_applied_to {
         push_cond!("date_applied <= ", "", v);
     }
-    if let Some(v) = query.stage_screen {
-        push_cond!("stage_screen = ", "", v);
+    if let Some(v) = &query.stage_screen {
+        let vals = stage_values(v.values())?;
+        push_eq_or!("stage_screen", vals);
     }
-    if let Some(v) = query.stage_interview_1 {
-        push_cond!("stage_interview_1 = ", "", v);
+    if let Some(v) = &query.stage_interview_1 {
+        let vals = stage_values(v.values())?;
+        push_eq_or!("stage_interview_1", vals);
     }
-    if let Some(v) = query.stage_interview_2 {
-        push_cond!("stage_interview_2 = ", "", v);
+    if let Some(v) = &query.stage_interview_2 {
+        let vals = stage_values(v.values())?;
+        push_eq_or!("stage_interview_2", vals);
     }
-    if let Some(v) = query.stage_interview_3 {
-        push_cond!("stage_interview_3 = ", "", v);
+    if let Some(v) = &query.stage_interview_3 {
+        let vals = stage_values(v.values())?;
+        push_eq_or!("stage_interview_3", vals);
     }
-    if let Some(v) = query.stage_trial {
-        push_cond!("stage_trial = ", "", v);
+    if let Some(v) = &query.stage_trial {
+        let vals = stage_values(v.values())?;
+        push_eq_or!("stage_trial", vals);
     }
     if let Some(v) = &query.outcome {
-        push_cond!("outcome = ", "", v);
+        push_eq_or!("outcome", v.values());
+    }
+    if let Some(v) = &query.action_state {
+        push_eq_or!("action_state", v.values());
+    }
+    if let Some(days) = query.date_last_activity_older_than_days {
+        push_cond!("date_last_activity < date('now', '-' || ", " || ' days')", days);
     }
 
-    if pushed == 0 {
-        return Err(crate::error::AppError::ValidationError(
-            "query_applications requires at least one filter".to_string(),
-        ));
+    if let Some(order_by) = order_by {
+        qb.push(" ORDER BY ");
+        qb.push(order_by.column.as_str());
+        match order_by.direction {
+            OrderDirection::Asc => {
+                qb.push(" ASC");
+            }
+            OrderDirection::Desc => {
+                qb.push(" DESC");
+            }
+        }
+    } else {
+        qb.push(" ORDER BY id");
     }
 
-    qb.push(" ORDER BY id");
     if let Some(limit) = limit {
         qb.push(" LIMIT ");
         qb.push_bind(limit);
     }
 
-    let rows = qb.build_query_as::<Application>().fetch_all(db).await.map_err(crate::error::AppError::DatabaseError)?;
+    let rows = qb
+        .build_query_as::<ApplicationQueryRow>()
+        .fetch_all(db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
 
     Ok(rows)
 }

@@ -127,8 +127,16 @@ pub fn app_refetch(uuids: &[&str]) -> String {
     format!("[MOCK_APP_REFETCH:{}]", uuids.join(","))
 }
 
+/// Bare `filters` object payload; array values survive via the balanced-brace scan in
+/// `src/llm/mock/apps.rs::extract_query_payload`.
 pub fn app_query(json: &str) -> String {
     format!("[MOCK_APP_QUERY:{json}]")
+}
+
+/// Complete query_applications tool input (filters + order_by / linked_only); unlike `app_query`,
+/// which scripts only the bare `filters` payload.
+pub fn app_query_input(json: &str) -> String {
+    format!("[MOCK_APP_QUERY_INPUT:{json}]")
 }
 
 pub fn query_sql(query: &str) -> String {

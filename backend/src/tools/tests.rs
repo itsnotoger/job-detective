@@ -1,5 +1,6 @@
 use super::*;
 use crate::db::{AppState, ProviderType};
+use crate::models::Application;
 use sqlx::sqlite::SqliteTransaction;
 
 async fn test_state() -> AppState {
@@ -61,7 +62,7 @@ fn all_bags_flatten_to_the_registry_exactly_once() {
 async fn execute_tool_validation_guards_reject_malformed_inputs() {
     let state = test_state().await;
     let mut tx = tool_tx(&state).await;
-    let cases: [(&str, serde_json::Value, &str); 11] = [
+    let cases: [(&str, serde_json::Value, &str); 16] = [
         ("get_application", serde_json::json!({}), "get_application requires a string `id`"),
         ("get_application", serde_json::json!({"id": 42}), "get_application requires a string `id`"),
         ("update_progress", serde_json::json!({}), "missing field `application_id`"),
@@ -79,7 +80,20 @@ async fn execute_tool_validation_guards_reject_malformed_inputs() {
         ),
         ("create_application", serde_json::json!({}), "missing field `company_name`"),
         ("create_application", serde_json::json!({"fields": {"company_name": "X"}}), "unknown field `fields`"),
-        ("query_applications", serde_json::json!({}), "query_applications requires at least one filter"),
+        (
+            "query_applications",
+            serde_json::json!({"order_by": {"column": "listing_age"}}),
+            "not a stored applications column",
+        ),
+        ("query_applications", serde_json::json!({"filters": []}), "requires an object `filters`"),
+        ("query_applications", serde_json::json!({"order_by": "verdict_score"}), "`order_by` to be an object"),
+        ("query_applications", serde_json::json!({"filters": {"company_name": []}}), "empty value list"),
+        ("query_applications", serde_json::json!({"filters": {"stage_screen": ["bogus"]}}), "not a valid stage label"),
+        (
+            "query_applications",
+            serde_json::json!({"filters": {"date_last_activity_older_than_days": -1}}),
+            "non-negative integer",
+        ),
         ("get_question", serde_json::json!({}), "get_question requires a string `id`"),
     ];
     for (tool, input, expected) in cases {
@@ -287,22 +301,30 @@ async fn query_questions_truncates_at_the_limit_with_the_flag() {
 }
 
 #[tokio::test]
-async fn execute_tool_query_applications_requires_at_least_one_filter() {
-    let state = test_state().await;
+async fn execute_tool_query_applications_zero_filters_is_a_top_n_query() {
+    let state = seeded_applications_state().await;
     let mut tx = tool_tx(&state).await;
-    let err = execute_tool(
-        &mut tx,
-        &state.db_ro,
-        "query_applications",
-        &serde_json::json!({"filters": {}}),
-        &[],
-        "conv-test",
-    )
-    .await
-    .unwrap_err();
-    assert!(matches!(err, AppError::ValidationError(_)));
-    assert!(err.to_string().contains("query_applications requires at least one filter"));
-    let err = execute_tool(
+    let out = execute_tool(&mut tx, &state.db_ro, "query_applications", &serde_json::json!({}), &[], "conv-test")
+        .await
+        .expect("zero filters is a valid top-N query");
+    let obj: serde_json::Value =
+        serde_json::from_str(out.lines().last().unwrap()).expect("the detail line parses as JSON");
+    assert_eq!(obj["truncated"].as_bool(), Some(false), "{out}");
+    assert_eq!(obj["limit"].as_i64(), Some(QUERY_RESULT_LIMIT as i64), "{out}");
+    let ids: Vec<&str> = obj["apps"]
+        .as_array()
+        .expect("apps is an array")
+        .iter()
+        .map(|v| v["id"].as_str().expect("each row carries an id"))
+        .collect();
+    assert_eq!(ids, vec!["app-1", "app-2", "app-3", "app-4"], "default ordering is id ascending: {out}");
+}
+
+#[tokio::test]
+async fn execute_tool_query_applications_null_filters_are_absent_not_zero_match() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+    let out = execute_tool(
         &mut tx,
         &state.db_ro,
         "query_applications",
@@ -312,84 +334,61 @@ async fn execute_tool_query_applications_requires_at_least_one_filter() {
                 "discovery_source": null, "score_min": null, "score_max": null,
                 "date_applied_from": null, "date_applied_to": null,
                 "stage_screen": null, "stage_interview_1": null, "stage_interview_2": null,
-                "stage_interview_3": null, "stage_trial": null, "outcome": null
+                "stage_interview_3": null, "stage_trial": null, "outcome": null,
+                "action_state": null, "date_last_activity_older_than_days": null
             }
         }),
         &[],
         "conv-test",
     )
     .await
-    .unwrap_err();
-    assert!(matches!(err, AppError::ValidationError(_)));
-    assert!(err.to_string().contains("query_applications requires at least one filter"));
+    .expect("explicit-null filters deserialize to absent — the query is a valid top-N");
+    let obj: serde_json::Value =
+        serde_json::from_str(out.lines().last().unwrap()).expect("the detail line parses as JSON");
+    assert_eq!(obj["truncated"].as_bool(), Some(false), "{out}");
+    let ids: Vec<&str> = obj["apps"]
+        .as_array()
+        .expect("apps is an array")
+        .iter()
+        .map(|v| v["id"].as_str().expect("each row carries an id"))
+        .collect();
+    assert_eq!(ids, vec!["app-1", "app-2", "app-3", "app-4"], "null filters constrain nothing: {out}");
 }
 
-fn sample_app(id: &str, score: i64, revision: i64) -> Application {
-    Application {
+fn sample_query_row(id: &str, score: i64, revision: i64) -> ApplicationQueryRow {
+    ApplicationQueryRow {
         id: id.to_string(),
         company_name: format!("company-{id}"),
-        company_size: None,
-        applicants: None,
-        industry: None,
         job_title: format!("role-{id}"),
-        normalized_role: None,
-        seniority: None,
-        work_arrangement: None,
-        location: None,
-        commute_minutes: None,
-        employment_type: None,
-        compensation_listed: None,
-        job_description_text: None,
-        job_posting_url: None,
-        date_posted: None,
-        date_applied: None,
-        date_first_response: None,
-        date_last_activity: None,
-        discovery_source: None,
-        application_method: None,
-        referral_contact: None,
-        resume_version: None,
-        cover_letter_type: None,
-        work_sample_sent: None,
-        prep_time_minutes: None,
         action_state: "to_apply".to_string(),
+        outcome: None,
         next_action: None,
-        nudge_count: None,
-        date_last_nudge: None,
+        verdict_score: Some(score as f64),
+        company_score: None,
         stage_screen: None,
         stage_interview_1: None,
         stage_interview_2: None,
         stage_interview_3: None,
         stage_trial: None,
-        trial_effort_minutes: None,
+        date_posted: None,
+        date_applied: None,
+        date_first_response: None,
+        date_last_activity: None,
         revision,
-        outcome: None,
-        rejection_reason_enum: None,
-        rejection_wording: None,
-        vibe_user_to_company_score: None,
-        vibe_company_to_user_score: None,
-        interview_key_takeaway: None,
-        offer_details: None,
-        activity_log: None,
-        verdict_score: Some(score as f64),
-        company_score: None,
-        boilerplate: None,
-        integrity: None,
-        energy_draw: None,
     }
 }
 
 #[test]
 fn format_query_result_marks_each_app_then_the_json_object() {
-    let apps = vec![sample_app("id-1", 1, 3), sample_app("id-2", 2, 7)];
-    let out = format_query_result(&apps, false).expect("known-good sample apps serialize");
+    let apps = vec![sample_query_row("id-1", 1, 3), sample_query_row("id-2", 2, 7)];
+    let out = format_query_result(&apps, false).expect("known-good sample rows serialize");
     let lines: Vec<&str> = out.split('\n').collect();
     assert_eq!(lines.len(), 3, "{out}");
     assert_eq!(lines[0], "@@jd-app id-1 read observed:3");
     assert_eq!(lines[1], "@@jd-app id-2 read observed:7");
     assert_eq!(
         lines[2],
-        r#"{"truncated":false,"limit":10,"apps":[{"id":"id-1","company_name":"company-id-1","company_size":null,"applicants":null,"industry":null,"job_title":"role-id-1","normalized_role":null,"seniority":null,"work_arrangement":null,"location":null,"commute_minutes":null,"employment_type":null,"compensation_listed":null,"job_description_text":null,"job_posting_url":null,"date_posted":null,"date_applied":null,"date_first_response":null,"date_last_activity":null,"discovery_source":null,"application_method":null,"referral_contact":null,"resume_version":null,"cover_letter_type":null,"work_sample_sent":null,"prep_time_minutes":null,"action_state":"to_apply","next_action":null,"nudge_count":null,"date_last_nudge":null,"stage_screen":null,"stage_interview_1":null,"stage_interview_2":null,"stage_interview_3":null,"stage_trial":null,"trial_effort_minutes":null,"revision":3,"outcome":null,"rejection_reason_enum":null,"rejection_wording":null,"vibe_user_to_company_score":null,"vibe_company_to_user_score":null,"interview_key_takeaway":null,"offer_details":null,"activity_log":null,"verdict_score":1.0,"company_score":null,"boilerplate":null,"integrity":null,"energy_draw":null},{"id":"id-2","company_name":"company-id-2","company_size":null,"applicants":null,"industry":null,"job_title":"role-id-2","normalized_role":null,"seniority":null,"work_arrangement":null,"location":null,"commute_minutes":null,"employment_type":null,"compensation_listed":null,"job_description_text":null,"job_posting_url":null,"date_posted":null,"date_applied":null,"date_first_response":null,"date_last_activity":null,"discovery_source":null,"application_method":null,"referral_contact":null,"resume_version":null,"cover_letter_type":null,"work_sample_sent":null,"prep_time_minutes":null,"action_state":"to_apply","next_action":null,"nudge_count":null,"date_last_nudge":null,"stage_screen":null,"stage_interview_1":null,"stage_interview_2":null,"stage_interview_3":null,"stage_trial":null,"trial_effort_minutes":null,"revision":7,"outcome":null,"rejection_reason_enum":null,"rejection_wording":null,"vibe_user_to_company_score":null,"vibe_company_to_user_score":null,"interview_key_takeaway":null,"offer_details":null,"activity_log":null,"verdict_score":2.0,"company_score":null,"boilerplate":null,"integrity":null,"energy_draw":null}]}"#
+        r#"{"truncated":false,"limit":10,"apps":[{"id":"id-1","company_name":"company-id-1","job_title":"role-id-1","action_state":"to_apply","outcome":null,"next_action":null,"verdict_score":1.0,"company_score":null,"stage_screen":null,"stage_interview_1":null,"stage_interview_2":null,"stage_interview_3":null,"stage_trial":null,"date_posted":null,"date_applied":null,"date_first_response":null,"date_last_activity":null,"revision":3},{"id":"id-2","company_name":"company-id-2","job_title":"role-id-2","action_state":"to_apply","outcome":null,"next_action":null,"verdict_score":2.0,"company_score":null,"stage_screen":null,"stage_interview_1":null,"stage_interview_2":null,"stage_interview_3":null,"stage_trial":null,"date_posted":null,"date_applied":null,"date_first_response":null,"date_last_activity":null,"revision":7}]}"#
     );
 }
 
@@ -405,7 +404,8 @@ fn format_query_result_empty_match_is_the_bare_empty_object() {
 #[test]
 fn format_query_result_slices_to_the_cap_and_flags_truncated() {
     let n = QUERY_RESULT_LIMIT;
-    let apps: Vec<Application> = (0..(n + 2)).map(|i| sample_app(&format!("id-{i}"), i as i64, i as i64)).collect();
+    let apps: Vec<ApplicationQueryRow> =
+        (0..(n + 2)).map(|i| sample_query_row(&format!("id-{i}"), i as i64, i as i64)).collect();
     let out = format_query_result(&apps, true).expect("sample apps serialize");
     let lines: Vec<&str> = out.split('\n').collect();
     assert_eq!(lines.len(), n + 1, "N marker lines + the object line: {out}");
