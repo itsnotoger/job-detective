@@ -191,7 +191,7 @@ async fn update_guard_blocks_blind_write() {
     );
     assert_eq!(
         tu2_block["input"],
-        json!({ "id": app_id, "fields": { "score": 12 } }),
+        json!({ "id": app_id, "fields": { "verdict_score": 8 } }),
         "the blind write targets the stale application: {tu2_block}"
     );
     let tu2_id = tu2_block["id"].as_str().expect("the ToolUse block carries an id").to_string();
@@ -221,7 +221,7 @@ async fn update_guard_blocks_blind_write() {
     let (status, row) = get_parsed(&forest.client, &format!("{}/applications/{app_id}", forest.base_url)).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&row, "/revision", &json!(2));
-    assert_eq!(row["score"], Value::Null, "the blocked write must not change the score: {row}");
+    assert_eq!(row["verdict_score"], Value::Null, "the blocked write must not change the verdict score: {row}");
 
     let del = delete_app(&forest.client, &forest.base_url, &app_id).await;
     asserts::field(&del, "/links_removed", &json!(0));
@@ -319,7 +319,7 @@ async fn update_guard_passes_after_refetch() {
     assert_eq!(write_tu["name"], json!("update_application"), "the second tool call is the write: {write_tu}");
     assert_eq!(
         write_tu["input"],
-        json!({ "id": app_id, "fields": { "score": 12 } }),
+        json!({ "id": app_id, "fields": { "verdict_score": 8 } }),
         "the write targets the application with the intended field: {write_tu}"
     );
 
@@ -355,7 +355,10 @@ async fn update_guard_passes_after_refetch() {
         write_content.starts_with(&format!("@@jd-app {app_id} write observed:3\n")),
         "the write stamps the marker at the new revision: {write_content}"
     );
-    assert!(write_content.contains("\"score\":12"), "the write result carries the written field: {write_content}");
+    assert!(
+        write_content.contains("\"verdict_score\":8.0"),
+        "the write result carries the written field: {write_content}"
+    );
 
     let last = arr2.last().expect("turn 2 new_messages is non-empty");
     assert_eq!(last["role"], json!("assistant"), "turn 2 must end with the assistant text node: {last}");
@@ -363,7 +366,7 @@ async fn update_guard_passes_after_refetch() {
     let (status, row) = get_parsed(&forest.client, &format!("{}/applications/{app_id}", forest.base_url)).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&row, "/revision", &json!(3));
-    asserts::field(&row, "/score", &json!(12));
+    asserts::field(&row, "/verdict_score", &json!(8.0));
 
     let del = delete_app(&forest.client, &forest.base_url, &app_id).await;
     asserts::field(&del, "/links_removed", &json!(1));

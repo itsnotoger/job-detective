@@ -34,6 +34,7 @@ CLAUDE.local.md
 
 # Database files (local artifacts)
 *.db
+*.db.backup
 
 # Debug dumps
 backend/dumps/

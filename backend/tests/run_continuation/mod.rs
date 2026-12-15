@@ -248,11 +248,12 @@ async fn tool_side_effects_and_result_commit_atomically() {
         .await
         .expect("query the conversation's linked applications");
         assert_eq!(app_ids.len(), 1, "exactly one application is linked: {app_ids:?}");
-        let company: String = sqlx::query_scalar!("SELECT company FROM applications WHERE id = ?", &app_ids[0])
-            .fetch_one(&pool)
-            .await
-            .expect("the linked application row exists");
-        assert_eq!(company, "Mock Co", "the created application's company is 'Mock Co'");
+        let company_name: String =
+            sqlx::query_scalar!("SELECT company_name FROM applications WHERE id = ?", &app_ids[0])
+                .fetch_one(&pool)
+                .await
+                .expect("the linked application row exists");
+        assert_eq!(company_name, "Mock Co", "the created application's company is 'Mock Co'");
     }
 
     // Negative case: stop before unit 2 commits, so R and its side effect are

@@ -11,7 +11,9 @@
 function getApplicationLabel(applicationId) {
 	const item = JD.state.applications.items.find((i) => i.id === applicationId);
 	if (!item) return null;
-	return item.job_title ? `${item.company} — ${item.job_title}` : item.company;
+	return item.job_title
+		? `${item.company_name} — ${item.job_title}`
+		: item.company_name;
 }
 
 async function ensureApplicationsLoaded() {

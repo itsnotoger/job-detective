@@ -53,7 +53,7 @@ async fn query_literal_blocked_word() {
     check_backend(&client, &base_url).await;
 
     let (status, value) =
-        send_query(&client, &base_url, "SELECT * FROM applications WHERE company LIKE '%update%'").await;
+        send_query(&client, &base_url, "SELECT * FROM applications WHERE company_name LIKE '%update%'").await;
 
     asserts::status(status, StatusCode::OK);
     assert!(value["data"].is_array(), "success shape carries a data array: {value}");
@@ -65,7 +65,8 @@ async fn query_literal_comment() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
-    let (status, value) = send_query(&client, &base_url, "SELECT * FROM applications WHERE reasons LIKE '%--%'").await;
+    let (status, value) =
+        send_query(&client, &base_url, "SELECT * FROM applications WHERE rejection_wording LIKE '%--%'").await;
 
     asserts::status(status, StatusCode::OK);
     assert!(value["data"].is_array(), "success shape carries a data array: {value}");
@@ -80,7 +81,7 @@ async fn query_rejects_update() {
     let (status, value) = send_query(
         &client,
         &base_url,
-        "UPDATE applications SET company = 'x' WHERE id = '00000000-0000-0000-0000-000000000000'",
+        "UPDATE applications SET company_name = 'x' WHERE id = '00000000-0000-0000-0000-000000000000'",
     )
     .await;
 
@@ -139,21 +140,25 @@ async fn query_row_cap() {
     let pool = get_db_pool().await;
     for _ in 0..1001 {
         let id = uuid::Uuid::new_v4().to_string();
-        sqlx::query!(r#"INSERT OR IGNORE INTO applications (id, company) VALUES (?, ?)"#, id, &marker)
-            .execute(&pool)
-            .await
-            .expect("insert application row");
+        sqlx::query!(
+            r#"INSERT OR IGNORE INTO applications (id, company_name, job_title, action_state, revision) VALUES (?, ?, 'seed role', 'to_apply', 0)"#,
+            id,
+            &marker
+        )
+        .execute(&pool)
+        .await
+        .expect("insert application row");
     }
 
     let (status, value) =
-        send_query(&client, &base_url, &format!("SELECT * FROM applications WHERE company = '{marker}'")).await;
+        send_query(&client, &base_url, &format!("SELECT * FROM applications WHERE company_name = '{marker}'")).await;
 
     asserts::status(status, StatusCode::OK);
     let data = value["data"].as_array().expect("data is an array of row objects");
     assert_eq!(data.len(), 1000, "exactly 1000 rows returned (the cap): got {} rows", data.len());
     asserts::field(&value, "/truncated", &json!(true));
 
-    sqlx::query!("DELETE FROM applications WHERE company = ?", &marker)
+    sqlx::query!("DELETE FROM applications WHERE company_name = ?", &marker)
         .execute(&pool)
         .await
         .expect("cleanup: failed to delete the rowcap seed rows");
@@ -168,15 +173,19 @@ async fn query_row_value_shapes() {
     let marker = format!("rowshapes-{}", uuid::Uuid::new_v4());
     let pool = get_db_pool().await;
     let id = uuid::Uuid::new_v4().to_string();
-    sqlx::query!(r#"INSERT OR IGNORE INTO applications (id, company) VALUES (?, ?)"#, id, &marker)
-        .execute(&pool)
-        .await
-        .expect("insert application row");
+    sqlx::query!(
+        r#"INSERT OR IGNORE INTO applications (id, company_name, job_title, action_state, revision) VALUES (?, ?, 'seed role', 'to_apply', 0)"#,
+        id,
+        &marker
+    )
+    .execute(&pool)
+    .await
+    .expect("insert application row");
 
     let (status, value) = send_query(
         &client,
         &base_url,
-        &format!("SELECT 4294967296 AS big, -2147483649 AS small, NULL AS missing, 1.5 AS half, 'text' AS t FROM applications WHERE company = '{marker}' LIMIT 1"),
+        &format!("SELECT 4294967296 AS big, -2147483649 AS small, NULL AS missing, 1.5 AS half, 'text' AS t FROM applications WHERE company_name = '{marker}' LIMIT 1"),
     )
     .await;
 
@@ -189,7 +198,7 @@ async fn query_row_value_shapes() {
     asserts::field(&value, "/data/0/half", &json!(1.5f64));
     asserts::field(&value, "/data/0/t", &json!("text"));
 
-    sqlx::query!("DELETE FROM applications WHERE company = ?", &marker)
+    sqlx::query!("DELETE FROM applications WHERE company_name = ?", &marker)
         .execute(&pool)
         .await
         .expect("cleanup: failed to delete the rowshapes seed row");

@@ -9,8 +9,12 @@ async fn post_applications_200() {
     check_backend(&client, &base_url).await;
 
     let marker = format!("smoke-app-{}", uuid::Uuid::new_v4());
-    let (status, body) =
-        post_json_status(&client, &format!("{base_url}/applications"), &serde_json::json!({ "company": marker })).await;
+    let (status, body) = post_json_status(
+        &client,
+        &format!("{base_url}/applications"),
+        &serde_json::json!({ "company_name": marker, "job_title": "Smoke Role", "action_state": "to_apply" }),
+    )
+    .await;
 
     asserts::status(status, StatusCode::OK);
     let value: serde_json::Value =
@@ -18,13 +22,13 @@ async fn post_applications_200() {
     let id = value["id"].as_str().expect("response contains an id field").to_string();
 
     let pool = get_db_pool().await;
-    let company = sqlx::query_scalar!("SELECT company FROM applications WHERE id = ?", id)
+    let company_name = sqlx::query_scalar!("SELECT company_name FROM applications WHERE id = ?", id)
         .fetch_one(&pool)
         .await
         .expect("created application row exists in the database");
-    assert_eq!(company, marker, "stored company must be the sent marker");
+    assert_eq!(company_name, marker, "stored company must be the sent marker");
 
-    sqlx::query!("DELETE FROM applications WHERE company = ?", &marker)
+    sqlx::query!("DELETE FROM applications WHERE company_name = ?", &marker)
         .execute(&pool)
         .await
         .expect("cleanup: failed to delete the smoke-app row");
@@ -87,7 +91,7 @@ async fn get_tools_200() {
             "name": "get_application",
             "continues": false,
             "records_calibration": false,
-            "description": "Fetches the full record of a single application by id: company, role, every score, the pipeline stage, and extra stats. Call this to reason about the current state of one application.",
+            "description": "Fetches the full record of a single application by id: company and role context, dates, sourcing, pipeline state, outcome signals, and scores. Call this to reason about the current state of one application.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -117,26 +121,16 @@ async fn get_tools_200() {
                         "type": "object",
                         "description": "The fields to set; only listed fields are changed.",
                         "properties": {
-                            "company": { "type": "string" },
-                            "company_score": { "type": ["integer", "null"] },
-                            "llm_score": { "type": ["integer", "null"] },
-                            "source": { "type": "string" },
-                            "resume_version": { "type": "string" },
+                            "company_name": { "type": "string" },
                             "job_title": { "type": "string" },
-                            "job_description": { "type": "string" },
+                            "company_score": { "type": ["number", "null"], "description": "Your score for the company, 1.0-10.0; null clears." },
+                            "verdict_score": { "type": ["number", "null"], "description": "LLM verdict score, 1.0-10.0; null clears." },
+                            "discovery_source": { "type": ["string", "null"], "enum": ["linkedin", "indeed", "company_site", "referral", "agency", "walk_in", "other", null] },
+                            "resume_version": { "type": ["string", "null"] },
+                            "job_description_text": { "type": ["string", "null"] },
                             "applicants": { "type": ["integer", "null"] },
-                            "cover_letter": { "type": "string" },
-                            "response_delay": { "type": ["integer", "null"] },
-                            "initial_response": { "type": "string" },
-                            "interview_invite": { "type": "boolean" },
-                            "code_challenge": { "type": "boolean" },
-                            "first_interview": { "type": "boolean" },
-                            "tech_interview": { "type": "boolean" },
-                            "declined_referred": { "type": "boolean" },
-                            "score": { "type": ["integer", "null"] },
-                            "reasons": { "type": "string" },
-                            "job_type": { "type": "string" },
-                            "extra_stats": { "type": "string" }
+                            "cover_letter_type": { "type": ["string", "null"], "enum": ["none", "template", "light_edit", "tailored", null] },
+                            "date_applied": { "type": ["string", "null"], "description": "YYYY-MM-DD, optionally with HH:MM:SS, UTC." }
                         }
                     }
                 },
@@ -159,28 +153,20 @@ async fn get_tools_200() {
                         "type": "object",
                         "description": "The application fields to create.",
                         "properties": {
-                            "company": { "type": "string" },
-                            "company_score": { "type": "integer" },
-                            "llm_score": { "type": "integer" },
-                            "source": { "type": "string" },
-                            "resume_version": { "type": "string" },
+                            "company_name": { "type": "string" },
                             "job_title": { "type": "string" },
-                            "job_description": { "type": "string" },
-                            "applicants": { "type": "integer" },
-                            "cover_letter": { "type": "string" },
-                            "response_delay": { "type": "integer" },
-                            "initial_response": { "type": "string" },
-                            "interview_invite": { "type": "boolean" },
-                            "code_challenge": { "type": "boolean" },
-                            "first_interview": { "type": "boolean" },
-                            "tech_interview": { "type": "boolean" },
-                            "declined_referred": { "type": "boolean" },
-                            "score": { "type": "integer" },
-                            "reasons": { "type": "string" },
-                            "job_type": { "type": "string" },
-                            "extra_stats": { "type": "string" }
+                            "action_state": { "type": "string", "enum": ["to_apply", "ball_in_our_court", "awaiting_reply", "closed", "reopened"] },
+                            "outcome": { "type": ["string", "null"], "enum": ["offer_accepted", "offer_declined", "rejected", "withdrawn", "ghosted", null] },
+                            "company_score": { "type": ["number", "null"], "description": "Your score for the company, 1.0-10.0." },
+                            "verdict_score": { "type": ["number", "null"], "description": "LLM verdict score, 1.0-10.0." },
+                            "discovery_source": { "type": ["string", "null"], "enum": ["linkedin", "indeed", "company_site", "referral", "agency", "walk_in", "other", null] },
+                            "resume_version": { "type": ["string", "null"] },
+                            "job_description_text": { "type": ["string", "null"] },
+                            "applicants": { "type": ["integer", "null"] },
+                            "cover_letter_type": { "type": ["string", "null"], "enum": ["none", "template", "light_edit", "tailored", null] },
+                            "date_applied": { "type": ["string", "null"], "description": "YYYY-MM-DD, optionally with HH:MM:SS, UTC." }
                         },
-                        "required": ["company"]
+                        "required": ["company_name", "job_title", "action_state"]
                     }
                 },
                 "required": ["fields"]
@@ -194,7 +180,7 @@ async fn get_tools_200() {
             "name": "query_applications",
             "continues": false,
             "records_calibration": false,
-            "description": "Searches applications by structured property filters (NOT raw SQL): case-insensitive substring matches on company / job_title / job_type / source, a score range, an apply_date range, and exact matches on the pipeline-stage booleans. Returns up to 10 matching records in id order (the result is flagged truncated if more match) and stamps each returned one as read at its current revision — narrow your filters to page in. At least one filter is required unless linked_only is true.",
+            "description": "Searches applications by structured property filters (NOT raw SQL): case-insensitive substring matches on company_name / job_title / employment_type / discovery_source, a verdict_score range, a date_applied range, and exact matches on the tristate stage columns and outcome. Returns up to 10 matching records in id order (the result is flagged truncated if more match) and stamps each returned one as read at its current revision — narrow your filters to page in. At least one filter is required unless linked_only is true.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -206,19 +192,20 @@ async fn get_tools_200() {
                         "type": "object",
                         "description": "The property filters; every field is optional, at least one is required unless linked_only is true.",
                         "properties": {
-                            "company": { "type": "string", "description": "Case-insensitive substring match on company." },
+                            "company_name": { "type": "string", "description": "Case-insensitive substring match on company_name." },
                             "job_title": { "type": "string", "description": "Case-insensitive substring match on job_title." },
-                            "job_type": { "type": "string", "description": "Case-insensitive substring match on job_type." },
-                            "source": { "type": "string", "description": "Case-insensitive substring match on source." },
-                            "score_min": { "type": "integer", "description": "Inclusive lower bound on score (score >= value)." },
-                            "score_max": { "type": "integer", "description": "Inclusive upper bound on score (score <= value)." },
-                            "apply_date_from": { "type": "string", "description": "Inclusive lower bound on apply_date (YYYY-MM-DD, optionally with HH:MM:SS, UTC)." },
-                            "apply_date_to": { "type": "string", "description": "Inclusive upper bound on apply_date (YYYY-MM-DD, optionally with HH:MM:SS, UTC)." },
-                            "interview_invite": { "type": "boolean", "description": "Exact match on interview_invite." },
-                            "code_challenge": { "type": "boolean", "description": "Exact match on code_challenge." },
-                            "first_interview": { "type": "boolean", "description": "Exact match on first_interview." },
-                            "tech_interview": { "type": "boolean", "description": "Exact match on tech_interview." },
-                            "declined_referred": { "type": "boolean", "description": "Exact match on declined_referred." }
+                            "employment_type": { "type": "string", "description": "Case-insensitive substring match on employment_type." },
+                            "discovery_source": { "type": "string", "description": "Case-insensitive substring match on discovery_source." },
+                            "score_min": { "type": "number", "description": "Inclusive lower bound on verdict_score (verdict_score >= value, 1.0-10.0)." },
+                            "score_max": { "type": "number", "description": "Inclusive upper bound on verdict_score (verdict_score <= value, 1.0-10.0)." },
+                            "date_applied_from": { "type": "string", "description": "Inclusive lower bound on date_applied (YYYY-MM-DD, optionally with HH:MM:SS, UTC)." },
+                            "date_applied_to": { "type": "string", "description": "Inclusive upper bound on date_applied (YYYY-MM-DD, optionally with HH:MM:SS, UTC)." },
+                            "stage_screen": { "type": "integer", "description": "Exact match on stage_screen: 0 not applicable, 1 scheduled, 2 passed, -1 failed." },
+                            "stage_interview_1": { "type": "integer", "description": "Exact match on stage_interview_1: 0 not applicable, 1 scheduled, 2 passed, -1 failed." },
+                            "stage_interview_2": { "type": "integer", "description": "Exact match on stage_interview_2: 0 not applicable, 1 scheduled, 2 passed, -1 failed." },
+                            "stage_interview_3": { "type": "integer", "description": "Exact match on stage_interview_3: 0 not applicable, 1 scheduled, 2 passed, -1 failed." },
+                            "stage_trial": { "type": "integer", "description": "Exact match on stage_trial: 0 not applicable, 1 scheduled, 2 passed, -1 failed." },
+                            "outcome": { "type": "string", "enum": ["offer_accepted", "offer_declined", "rejected", "withdrawn", "ghosted"], "description": "Exact match on outcome." }
                         }
                     }
                 }

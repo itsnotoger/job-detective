@@ -77,7 +77,7 @@ async fn resume_divergence_emits_notice_at_resume_point() {
     let spec = TreeSpec::new("notice_a")
         .pre_seeded_conv(&conv_id)
         .continue_off_head(stale_tools())
-        .bump_app(app_id.clone(), serde_json::json!({ "company": "Diverged Co" }))
+        .bump_app(app_id.clone(), serde_json::json!({ "company_name": "Diverged Co" }))
         .continue_with(
             "$continue_0_0",
             ContinueAnswer { tool_use_id: "mock_tu_1".to_string(), content: "42".to_string() },
@@ -157,7 +157,7 @@ async fn already_noticed_revision_is_not_re_emitted() {
     let spec = TreeSpec::new("notice_b")
         .pre_seeded_conv(&conv_id)
         .continue_off_head(stale_tools())
-        .bump_app(app_id.clone(), serde_json::json!({ "company": "Diverged Co" }))
+        .bump_app(app_id.clone(), serde_json::json!({ "company_name": "Diverged Co" }))
         .continue_with(
             "$continue_0_0",
             ContinueAnswer { tool_use_id: "mock_tu_1".to_string(), content: "42b".to_string() },

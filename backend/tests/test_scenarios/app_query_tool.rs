@@ -82,20 +82,20 @@ fn node_id<'a>(tree: &'a Tree, label: &str) -> &'a str {
 async fn seed_app(
     pool: &sqlx::SqlitePool,
     id: &str,
-    company: &str,
-    score: i64,
-    interview_invite: bool,
-    apply_date: &str,
+    company_name: &str,
+    verdict_score: f64,
+    stage_screen: i64,
+    date_applied: &str,
     revision: i64,
 ) {
     sqlx::query!(
-        r#"INSERT INTO applications (id, company, score, interview_invite, apply_date, revision)
-           VALUES (?, ?, ?, ?, ?, ?)"#,
+        r#"INSERT INTO applications (id, company_name, job_title, action_state, verdict_score, stage_screen, date_applied, revision)
+           VALUES (?, ?, 'seed role', 'to_apply', ?, ?, ?, ?)"#,
         id,
-        company,
-        score,
-        interview_invite,
-        apply_date,
+        company_name,
+        verdict_score,
+        stage_screen,
+        date_applied,
         revision
     )
     .execute(pool)
@@ -121,19 +121,19 @@ async fn app_query_filters_and_read_markers() {
     let c = format!("{marker}-c");
     let d = format!("{marker}-d");
     let e = format!("{marker}-e");
-    seed_app(&pool, &a, "acme", 80, true, "2026-05-10 00:00:00", 1).await;
-    seed_app(&pool, &b, "acme", 85, true, "2025-01-01 00:00:00", 2).await;
-    seed_app(&pool, &c, "acme", 20, true, "2026-05-10 00:00:00", 3).await;
-    seed_app(&pool, &d, "globex", 80, true, "2026-05-10 00:00:00", 4).await;
-    seed_app(&pool, &e, "acme", 80, false, "2026-05-10 00:00:00", 5).await;
+    seed_app(&pool, &a, "acme", 8.0, 1, "2026-05-10 00:00:00", 1).await;
+    seed_app(&pool, &b, "acme", 8.5, 1, "2025-01-01 00:00:00", 2).await;
+    seed_app(&pool, &c, "acme", 2.0, 1, "2026-05-10 00:00:00", 3).await;
+    seed_app(&pool, &d, "globex", 8.0, 1, "2026-05-10 00:00:00", 4).await;
+    seed_app(&pool, &e, "acme", 8.0, 0, "2026-05-10 00:00:00", 5).await;
 
     let query = json!({
-        "company": "ACME",
-        "score_min": 75,
-        "score_max": 90,
-        "interview_invite": true,
-        "apply_date_from": "2026-04-01",
-        "apply_date_to": "2026-06-30"
+        "company_name": "ACME",
+        "score_min": 7.5,
+        "score_max": 9.0,
+        "stage_screen": 1,
+        "date_applied_from": "2026-04-01",
+        "date_applied_to": "2026-06-30"
     });
     let forest = Forest::fresh()
         .await
@@ -174,9 +174,9 @@ async fn app_query_filters_and_read_markers() {
     let apps = detail["apps"].as_array().expect("apps is an array");
     assert_eq!(apps.len(), 1, "exactly one app satisfies all five filters");
     assert_eq!(apps[0]["id"], json!(a));
-    assert_eq!(apps[0]["company"], json!("acme"));
-    assert_eq!(apps[0]["score"], json!(80));
-    assert_eq!(apps[0]["interview_invite"], json!(true));
+    assert_eq!(apps[0]["company_name"], json!("acme"));
+    assert_eq!(apps[0]["verdict_score"], json!(8.0));
+    assert_eq!(apps[0]["stage_screen"], json!(1));
     assert_eq!(apps[0]["revision"], json!(1));
 }
 
@@ -188,8 +188,12 @@ async fn app_query_caps_at_limit_and_truncates() {
 
     let ids: Vec<String> = (0..11).map(|i| format!("{marker}-cap-{i:03}")).collect();
     for id in &ids {
-        // 2-column insert shape matches `query_row_cap` to reuse the cached query shape, avoiding a new `.sqlx/` entry.
-        sqlx::query!("INSERT OR IGNORE INTO applications (id, company) VALUES (?, ?)", id, &marker)
+        // Same SQL string as query_row_cap (tests/query/mod.rs): each distinct sqlx::query! string needs its own .sqlx/ entry — reusing an existing shape avoids adding another.
+        sqlx::query!(
+            "INSERT OR IGNORE INTO applications (id, company_name, job_title, action_state, revision) VALUES (?, ?, 'seed role', 'to_apply', 0)",
+            id,
+            &marker
+        )
             .execute(&pool)
             .await
             .expect("seed cap row");
@@ -201,7 +205,7 @@ async fn app_query_caps_at_limit_and_truncates() {
             TreeSpec::new("App Query Cap")
                 .root_user(format!(
                     "List the applications. {}",
-                    mock::app_query(&format!("{{\"company\":\"{marker}\"}}"))
+                    mock::app_query(&format!("{{\"company_name\":\"{marker}\"}}"))
                 ))
                 .root_assy("ignored — the mock decides")
                 .root_tools(["query_applications"]),
@@ -257,7 +261,7 @@ async fn app_query_guard_cleans_up_on_panic() {
     let marker = format!("appq3-{}", uuid::Uuid::new_v4());
 
     let seeded_id = format!("{marker}-a");
-    seed_app(&pool, &seeded_id, "acme", 80, true, "2026-05-10 00:00:00", 1).await;
+    seed_app(&pool, &seeded_id, "acme", 8.0, 1, "2026-05-10 00:00:00", 1).await;
 
     let like = format!("{marker}%");
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {

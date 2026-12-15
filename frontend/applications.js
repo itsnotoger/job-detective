@@ -1,9 +1,4 @@
 /// <reference path="./global.d.ts" />
-/**
- * Applications view: the jobs - list, create, detail with inline edit,
- * delete. Window globals (file:// constraint - no ES modules); per-view slot
- * pattern mirrors insights.js.
- */
 
 async function fetchApplications() {
 	const slot = JD.state.applications;
@@ -35,6 +30,77 @@ async function fetchApplications() {
 		slot.listError = `GET /applications failed: ${msg}`;
 	}
 	renderApplicationsView();
+}
+
+/**
+ * @param {string} state
+ * @returns {string}
+ */
+function appStateBadgeClass(state) {
+	if (state === "reopened") return " apps-state-reopened";
+	if (state === "ball_in_our_court" || state === "awaiting_reply") {
+		return " apps-state-active";
+	}
+	return "";
+}
+
+/**
+ * @param {string} state
+ * @returns {HTMLSpanElement}
+ */
+function buildAppStateBadge(state) {
+	const badge = document.createElement("span");
+	badge.className = `apps-state${appStateBadgeClass(state)}`;
+	badge.innerText = state;
+	badge.title = `action_state: ${state}`;
+	return badge;
+}
+
+/**
+ * @param {number | null} value
+ * @returns {string}
+ */
+function appStageCellClass(value) {
+	if (value === 1) return " apps-stage-scheduled";
+	if (value === 2) return " apps-stage-passed";
+	if (value === -1) return " apps-stage-failed";
+	if (value === 0) return " apps-stage-na";
+	return "";
+}
+
+/**
+ * @param {Application} app
+ * @returns {HTMLSpanElement}
+ */
+function buildAppStageStrip(app) {
+	const wrap = document.createElement("span");
+	wrap.className = "apps-stages";
+	for (const field of APPS_STAGE_COLUMNS) {
+		const value = /** @type {number | null} */ (app[field]);
+		const cell = document.createElement("span");
+		cell.className = `apps-stage-cell${appStageCellClass(value)}`;
+		cell.innerText = formatAppStageGlyph(value);
+		const name = field.slice("stage_".length).replace("_", " ");
+		cell.title = `${name}: ${formatAppStage(value)}`;
+		wrap.appendChild(cell);
+	}
+	return wrap;
+}
+
+/**
+ * @param {Application} app
+ * @param {keyof Application} field
+ * @returns {string}
+ */
+function appDetailValue(app, field) {
+	const value = app[field];
+	if (APPS_SCORE_FIELDS.has(field)) {
+		return formatAppScore(/** @type {number | null} */ (value));
+	}
+	if (APPS_STAGE_COLUMNS.includes(field)) {
+		return formatAppStage(/** @type {number | null} */ (value));
+	}
+	return formatAppFieldValue(value);
 }
 
 /**
@@ -83,14 +149,16 @@ function renderAppsList(listEl) {
 		};
 		const company = document.createElement("td");
 		company.className = "apps-cell-company";
-		company.innerText = item.company;
+		company.innerText = item.company_name;
 		const title = document.createElement("td");
-		title.innerText = item.job_title ?? "";
-		const source = document.createElement("td");
-		source.innerText = item.source ?? "—";
-		const score = document.createElement("td");
-		score.className = "apps-cell-score";
-		score.innerText = item.score === null ? "—" : String(item.score);
+		title.innerText = item.job_title;
+		const stateCell = document.createElement("td");
+		stateCell.appendChild(buildAppStateBadge(item.action_state));
+		const stagesCell = document.createElement("td");
+		stagesCell.appendChild(buildAppStageStrip(item));
+		const verdictCell = document.createElement("td");
+		verdictCell.className = "apps-cell-score";
+		verdictCell.innerText = formatAppScore(item.verdict_score);
 		const when = document.createElement("td");
 		when.className = "apps-cell-created";
 		when.innerText = formatAppDateTime(item.created_at);
@@ -106,7 +174,16 @@ function renderAppsList(listEl) {
 			chatForApplication(item.id);
 		};
 		actionsCell.append(chatBtn);
-		row.append(caret, company, title, source, score, when, actionsCell);
+		row.append(
+			caret,
+			company,
+			title,
+			stateCell,
+			stagesCell,
+			verdictCell,
+			when,
+			actionsCell,
+		);
 		row.onclick = () => selectApplication(item.id);
 		tbody.appendChild(row);
 		if (isExpanded) {
@@ -146,19 +223,27 @@ function renderAppsList(listEl) {
 
 /**
  * @param {Application} app
- * @returns {HTMLDListElement}
+ * @returns {DocumentFragment}
  */
 function buildAppDetailReadonly(app) {
-	const dl = document.createElement("dl");
-	dl.className = "apps-detail-dl";
-	for (const [label, field] of APPS_DETAIL_FIELDS) {
-		const dt = document.createElement("dt");
-		dt.innerText = label;
-		const dd = document.createElement("dd");
-		dd.innerText = formatAppFieldValue(app[field]);
-		dl.append(dt, dd);
+	const frag = document.createDocumentFragment();
+	for (const group of APPS_DETAIL_GROUPS) {
+		const title = document.createElement("p");
+		title.className = "apps-detail-group-title";
+		title.innerText = group.title;
+		frag.appendChild(title);
+		const dl = document.createElement("dl");
+		dl.className = "apps-detail-dl";
+		for (const [label, field] of group.fields) {
+			const dt = document.createElement("dt");
+			dt.innerText = label;
+			const dd = document.createElement("dd");
+			dd.innerText = appDetailValue(app, field);
+			dl.append(dt, dd);
+		}
+		frag.appendChild(dl);
 	}
-	return dl;
+	return frag;
 }
 
 /**
@@ -176,7 +261,7 @@ async function loadAppDetail(id) {
 			return;
 		}
 		const data = /** @type {Application} */ (await response.json());
-		if (typeof data.company !== "string") {
+		if (typeof data.company_name !== "string") {
 			slot.detailStatus = "error";
 			slot.detail = null;
 			slot.detailError = `application ${id} returned an unexpected shape: ${JSON.stringify(data).slice(0, 500)}`;
@@ -193,8 +278,6 @@ async function loadAppDetail(id) {
 }
 
 /**
- * Load this job's linked conversations (GET /applications/:id/conversations).
- * Ordered newest-first by the backend (created_at DESC).
  * @param {string} id
  */
 async function loadLinkedConversations(id) {
@@ -304,7 +387,7 @@ function openCreateForm() {
 	);
 	if (form) form.reset();
 	renderApplicationsView();
-	const companyInput = form?.elements.namedItem("company");
+	const companyInput = form?.elements.namedItem("company_name");
 	if (companyInput instanceof HTMLInputElement) companyInput.focus();
 }
 
@@ -313,12 +396,16 @@ function isAppsCreateFormDirty() {
 		document.getElementById("apps-create-form")
 	);
 	if (!form) return false;
-	for (const f of [...APPS_TEXT_FIELDS, ...APPS_NUMBER_FIELDS]) {
+	for (const f of [
+		...APPS_CREATE_REQUIRED_TEXT,
+		...APPS_CREATE_OPTIONAL_TEXT,
+		...APPS_CREATE_SCORE_FIELDS,
+		...APPS_CREATE_COUNT_FIELDS,
+	]) {
 		if (readAppFieldText(form, f).trim() !== "") return true;
 	}
-	for (const f of APPS_BOOL_FIELDS) {
-		const el = form.elements.namedItem(f);
-		if (el instanceof HTMLInputElement && el.checked) return true;
+	for (const f of APPS_CREATE_SELECTS) {
+		if (readAppFieldSelect(form, f) !== "") return true;
 	}
 	return false;
 }
@@ -353,33 +440,58 @@ async function handleAppsCreate(e) {
 	);
 	if (!form) return;
 
-	const company = readAppFieldText(form, "company").trim();
-	if (company === "") {
-		slot.createError = "Company is required.";
-		renderApplicationsView();
-		return;
-	}
-
-	const body = /** @type {Record<string, unknown>} */ ({ company });
-	for (const f of APPS_TEXT_FIELDS) {
-		if (f === "company") continue;
-		const value = readAppFieldText(form, f);
-		if (value !== "") body[f] = value;
-	}
-	for (const f of APPS_NUMBER_FIELDS) {
+	const body = /** @type {Record<string, unknown>} */ ({});
+	for (const f of APPS_CREATE_REQUIRED_TEXT) {
 		const value = readAppFieldText(form, f).trim();
-		if (value === "") continue;
-		const n = Number(value);
-		if (!Number.isInteger(n)) {
-			slot.createError = `Invalid number for ${f}: "${value}" (integers only).`;
+		if (value === "") {
+			slot.createError = `${f} is required.`;
 			renderApplicationsView();
 			return;
 		}
-		body[f] = n;
+		body[f] = value;
 	}
-	for (const f of APPS_BOOL_FIELDS) {
-		const el = form.elements.namedItem(f);
-		body[f] = el instanceof HTMLInputElement && el.checked;
+	const actionState = readAppFieldSelect(form, "action_state");
+	if (actionState === "") {
+		slot.createError = "action_state is required.";
+		renderApplicationsView();
+		return;
+	}
+	body.action_state = actionState;
+	const outcome = readAppFieldSelect(form, "outcome");
+	const lifecycleError = appLifecycleValidationError(actionState, outcome);
+	if (lifecycleError !== "") {
+		slot.createError = lifecycleError;
+		renderApplicationsView();
+		return;
+	}
+	if (outcome !== "") body.outcome = outcome;
+	for (const f of APPS_CREATE_OPTIONAL_TEXT) {
+		const value = readAppFieldText(form, f).trim();
+		if (value !== "") body[f] = value;
+	}
+	for (const f of APPS_CREATE_SELECTS) {
+		const value = readAppFieldSelect(form, f);
+		if (value !== "") body[f] = value;
+	}
+	for (const f of APPS_CREATE_SCORE_FIELDS) {
+		const raw = readAppFieldText(form, f).trim();
+		const err = appScoreValidationError(raw);
+		if (err !== "") {
+			slot.createError = `Invalid ${f}: ${err}.`;
+			renderApplicationsView();
+			return;
+		}
+		if (raw !== "") body[f] = Number(raw);
+	}
+	for (const f of APPS_CREATE_COUNT_FIELDS) {
+		const raw = readAppFieldText(form, f).trim();
+		const err = appCountValidationError(raw);
+		if (err !== "") {
+			slot.createError = `Invalid ${f}: ${err}.`;
+			renderApplicationsView();
+			return;
+		}
+		if (raw !== "") body[f] = Number(raw);
 	}
 
 	slot.createError = "";
@@ -422,7 +534,7 @@ function enterEditMode() {
 	);
 	if (!detail || !form || slot.detailStatus !== "done") return;
 
-	for (const f of [...APPS_TEXT_FIELDS, ...APPS_NUMBER_FIELDS]) {
+	for (const f of APPS_EDIT_TEXT_FIELDS) {
 		const input = form.elements.namedItem(f);
 		if (
 			input instanceof HTMLInputElement ||
@@ -431,9 +543,22 @@ function enterEditMode() {
 			input.value = detail[f] == null ? "" : String(detail[f]);
 		}
 	}
-	for (const f of APPS_BOOL_FIELDS) {
+	for (const f of APPS_EDIT_SELECT_FIELDS) {
+		const el = form.elements.namedItem(f);
+		if (!(el instanceof HTMLSelectElement)) continue;
+		const stored = detail[f] == null ? "" : String(detail[f]);
+		el.value = stored;
+		// PUT treats null Option<String> as 'leave untouched', so '(not set)' cannot clear an existing value.
+		const placeholder = el.querySelector('option[value=""]');
+		if (placeholder instanceof HTMLOptionElement) {
+			placeholder.disabled = stored !== "";
+		}
+	}
+	for (const f of APPS_EDIT_TRISTATE_FIELDS) {
 		const input = form.elements.namedItem(f);
-		if (input instanceof HTMLInputElement) input.checked = detail[f] === true;
+		if (input instanceof HTMLInputElement) {
+			input.value = detail[f] == null ? "" : String(detail[f]);
+		}
 	}
 
 	slot.editing = true;
@@ -454,24 +579,17 @@ function isAppsEditFormDirty() {
 		document.getElementById("apps-detail-edit-form")
 	);
 	if (!detail || !form) return false;
-	for (const f of APPS_TEXT_FIELDS) {
+	for (const f of APPS_EDIT_TEXT_FIELDS) {
 		if (readAppFieldText(form, f) !== (detail[f] ?? "")) return true;
 	}
-	for (const f of APPS_NUMBER_FIELDS) {
-		const input = form.elements.namedItem(f);
-		const value =
-			input instanceof HTMLInputElement
-				? input.value.trim()
-				: detail[f] == null
-					? ""
-					: String(detail[f]);
-		const shown = detail[f] == null ? "" : String(detail[f]);
-		if (value !== shown) return true;
+	for (const f of APPS_EDIT_SELECT_FIELDS) {
+		if (readAppFieldSelect(form, f) !== (detail[f] ?? "")) return true;
 	}
-	for (const f of APPS_BOOL_FIELDS) {
+	for (const f of APPS_EDIT_TRISTATE_FIELDS) {
 		const input = form.elements.namedItem(f);
-		const checked = input instanceof HTMLInputElement && input.checked;
-		if (checked !== (detail[f] === true)) return true;
+		const raw = input instanceof HTMLInputElement ? input.value.trim() : "";
+		const shown = detail[f] == null ? "" : String(detail[f]);
+		if (raw !== shown) return true;
 	}
 	return false;
 }
@@ -495,7 +613,7 @@ function exitEditMode() {
 	}
 	slot.editing = false;
 	slot.editError = "";
-	slot.editEntry = "detail"; // defensive: editEntry survives across edit cycles; a stale value could misroute a future Cancel
+	slot.editEntry = "detail";
 	slot.notice = "";
 	renderApplicationsView();
 }
@@ -516,40 +634,33 @@ async function handleAppsSave(e) {
 	slot.notice = "";
 
 	const body = /** @type {Record<string, unknown>} */ ({});
-	for (const f of APPS_TEXT_FIELDS) {
-		const input = form.elements.namedItem(f);
-		const value =
-			input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement
-				? input.value
-				: String(original[f] ?? "");
+	for (const f of APPS_EDIT_TEXT_FIELDS) {
+		const value = readAppFieldText(form, f);
 		if (value !== (original[f] ?? "")) body[f] = value;
 	}
-	for (const f of APPS_NUMBER_FIELDS) {
+	for (const f of APPS_EDIT_SELECT_FIELDS) {
+		const value = readAppFieldSelect(form, f);
+		if (value !== (original[f] ?? "")) body[f] = value;
+	}
+	for (const f of APPS_EDIT_TRISTATE_FIELDS) {
 		const input = form.elements.namedItem(f);
-		const value =
-			input instanceof HTMLInputElement
-				? input.value.trim()
-				: original[f] == null
-					? ""
-					: String(original[f]);
+		const raw = input instanceof HTMLInputElement ? input.value.trim() : "";
 		const shown = original[f] == null ? "" : String(original[f]);
-		if (value === shown) continue;
-		if (value === "") {
+		if (raw === shown) continue;
+		if (raw === "") {
+			// Numeric fields are Option<Option<T>> on the wire: empty input sends explicit null (clear); absent means untouched.
 			body[f] = null;
 			continue;
 		}
-		const n = Number(value);
-		if (!Number.isInteger(n)) {
-			slot.editError = `Invalid number for ${f}: "${value}" (integers only).`;
+		const err = APPS_SCORE_FIELDS.has(f)
+			? appScoreValidationError(raw)
+			: appCountValidationError(raw);
+		if (err !== "") {
+			slot.editError = `Invalid ${f}: ${err}.`;
 			renderApplicationsView();
 			return;
 		}
-		body[f] = n;
-	}
-	for (const f of APPS_BOOL_FIELDS) {
-		const input = form.elements.namedItem(f);
-		const checked = input instanceof HTMLInputElement && input.checked;
-		if (checked !== (original[f] === true)) body[f] = checked;
+		body[f] = Number(raw);
 	}
 
 	if (Object.keys(body).length === 0) {
@@ -574,7 +685,6 @@ async function handleAppsSave(e) {
 		});
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
-			// Keep the baseline on failure: detailStatus stays "done" (not "error"), so the still-valid detail + edit form remain usable for a resave.
 			slot.detailStatus = "done";
 			slot.detailError = `PUT /applications/${id} failed (HTTP ${response.status}): ${errMsg}`;
 		} else {
@@ -596,14 +706,13 @@ async function handleAppsSave(e) {
 }
 
 /**
- * DELETE removes only the m2m link rows - linked conversations survive;
- * the response's links_removed count is authoritative.
+ * Deletes the application row; linked conversations survive (only their link rows go).
  */
 async function handleAppsDelete() {
 	const slot = JD.state.applications;
 	const id = slot.selectedId;
 	if (!id || slot.detailStatus === "pending") return;
-	const label = slot.detail ? slot.detail.company : id;
+	const label = slot.detail ? slot.detail.company_name : id;
 
 	let linked = /** @type {Array<JDJobConversationItem>} */ ([]);
 	try {
@@ -839,8 +948,6 @@ function renderApplicationsView() {
 	}
 }
 
-// --- Wiring: sidebar nav buttons are wired in app.js ---
-
 const appsNewBtn = /** @type {HTMLElement | null} */ (
 	document.getElementById("apps-new-btn")
 );
@@ -886,10 +993,7 @@ const appsEditForm = /** @type {HTMLFormElement | null} */ (
 );
 if (appsEditForm) appsEditForm.onsubmit = handleAppsSave;
 
-// --- Cross-view entry point ---
-
 /**
- * Cross-view entry (e.g. job chips in applications_joblink.js): switch to the applications view first, then select, so the detail is on screen.
  * @param {string} id
  */
 async function openApplication(id) {

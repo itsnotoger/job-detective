@@ -1,3 +1,65 @@
+/** Tristate stage value: 0 not_applicable, 1 scheduled, 2 passed, -1 failed; NULL = not yet reached. */
+type StageTristate = -1 | 0 | 1 | 2;
+
+interface Application {
+	id: string;
+	company_name: string;
+	company_size: string | null;
+	applicants: number | null;
+	industry: string | null;
+	job_title: string;
+	normalized_role: string | null;
+	seniority: string | null;
+	work_arrangement: string | null;
+	location: string | null;
+	commute_minutes: number | null;
+	employment_type: string | null;
+	compensation_listed: string | null;
+	job_description_text: string | null;
+	job_posting_url: string | null;
+	date_posted: string | null;
+	date_applied: string | null;
+	date_first_response: string | null;
+	date_last_activity: string | null;
+	discovery_source: string | null;
+	application_method: string | null;
+	referral_contact: string | null;
+	resume_version: string | null;
+	cover_letter_type: string | null;
+	work_sample_sent: string | null;
+	prep_time_minutes: number | null;
+	action_state: string;
+	next_action: string | null;
+	nudge_count: number | null;
+	date_last_nudge: string | null;
+	stage_screen: StageTristate | null;
+	stage_interview_1: StageTristate | null;
+	stage_interview_2: StageTristate | null;
+	stage_interview_3: StageTristate | null;
+	stage_trial: StageTristate | null;
+	trial_effort_minutes: number | null;
+	revision: number;
+	outcome: string | null;
+	rejection_reason_enum: string | null;
+	rejection_wording: string | null;
+	vibe_user_to_company_score: number | null;
+	vibe_company_to_user_score: number | null;
+	interview_key_takeaway: string | null;
+	offer_details: string | null;
+	activity_log: string | null;
+	/** Aggregate verdict (composition per backend/.config/system-prompt.txt, "The verdict"). */
+	verdict_score: number | null;
+	company_score: number | null;
+	/** Information density of the application listing. */
+	boilerplate: string | null;
+	integrity: string | null;
+	energy_draw: string | null;
+}
+
+interface ApplicationListItem extends Application {
+	created_at: string | null;
+}
+
 interface JDApplicationsState {
 	listStatus: JDViewStatus;
 	items: Array<ApplicationListItem>;
@@ -18,62 +80,10 @@ interface JDApplicationsState {
 	notice: string;
 }
 
-interface ApplicationListItem {
-	id: string;
-	company: string;
-	company_score: number | null;
-	llm_score: number | null;
-	source: string | null;
-	resume_version: string | null;
-	job_title: string | null;
-	job_description: string | null;
-	applicants: number | null;
-	cover_letter: string | null;
-	response_delay: number | null;
-	initial_response: string | null;
-	interview_invite: boolean | null;
-	code_challenge: boolean | null;
-	first_interview: boolean | null;
-	tech_interview: boolean | null;
-	declined_referred: boolean | null;
-	score: number | null;
-	reasons: string | null;
-	job_type: string | null;
-	extra_stats: string | null;
-	created_at: string | null;
-}
-
-interface Application {
-	id: string;
-	company: string;
-	company_score: number | null;
-	llm_score: number | null;
-	source: string | null;
-	resume_version: string | null;
-	job_title: string | null;
-	job_description: string | null;
-	applicants: number | null;
-	cover_letter: string | null;
-	response_delay: number | null;
-	initial_response: string | null;
-	interview_invite: boolean | null;
-	code_challenge: boolean | null;
-	first_interview: boolean | null;
-	tech_interview: boolean | null;
-	declined_referred: boolean | null;
-	score: number | null;
-	reasons: string | null;
-	job_type: string | null;
-	extra_stats: string | null;
-}
-
 interface JDApplicationCreateResponse {
 	id: string;
 }
 
-/**
- * PUT /applications/:id response. Partial update: absent or null leaves the column unchanged (text/bool present even as "" sets); numeric is tri-state - a value sets, an explicit null clears to NULL. fields_updated counts the columns the request actually set (a clear counts).
- */
 interface JDApplicationUpdateResponse {
 	status: "updated";
 	application_id: string;
@@ -81,7 +91,7 @@ interface JDApplicationUpdateResponse {
 }
 
 /**
- * DELETE /applications/:id response. links_removed counts the conversation_applications link rows removed (counted in the same transaction - it is the authoritative count); the durable calibration Q&A library is NOT touched.
+ * links_removed: conversation_applications rows removed with this application (counted pre-delete, same transaction). Calibration Q&A library is untouched.
  */
 interface JDApplicationDeleteResponse {
 	status: "deleted";

@@ -78,7 +78,7 @@ pub(crate) async fn apps_gate(
                     blocks.push(ContentBlock::ToolUse {
                         id: "mock_tu_1".to_string(),
                         name: "update_application".to_string(),
-                        input: json!({ "id": uuid, "fields": { "score": 12 } }),
+                        input: json!({ "id": uuid, "fields": { "verdict_score": 8 } }),
                     });
                     return Ok(Some(LlmAssistantTurn::with_derived_stop_reason(blocks)));
                 }
@@ -246,7 +246,7 @@ pub(crate) async fn apps_gate(
             blocks.push(ContentBlock::ToolUse {
                 id: "mock_tu_1".to_string(),
                 name: "create_application".to_string(),
-                input: json!({ "fields": { "company": "Mock Co" } }),
+                input: json!({ "fields": { "company_name": "Mock Co", "job_title": "Mock Role", "action_state": "to_apply" } }),
             });
         } else {
             blocks.push(ContentBlock::Text { text: "mock app create: run ended".to_string() });
@@ -275,7 +275,7 @@ pub(crate) async fn apps_gate(
                     blocks.push(ContentBlock::ToolUse {
                         id: "mock_tu_2".to_string(),
                         name: "update_application".to_string(),
-                        input: json!({ "id": uuid, "fields": { "score": 12 } }),
+                        input: json!({ "id": uuid, "fields": { "verdict_score": 8 } }),
                     });
                 } else {
                     blocks.push(ContentBlock::Text { text: "mock app touch: run ended".to_string() });
@@ -306,7 +306,7 @@ pub(crate) async fn apps_gate(
                     blocks.push(ContentBlock::ToolUse {
                         id: "mock_tu_2".to_string(),
                         name: "update_application".to_string(),
-                        input: json!({ "id": uuid, "fields": { "score": 12 } }),
+                        input: json!({ "id": uuid, "fields": { "verdict_score": 8 } }),
                     });
                 } else {
                     blocks.push(ContentBlock::Text { text: "mock app take: run ended".to_string() });

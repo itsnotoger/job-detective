@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM applications WHERE company_name = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "b25e549d92d7640a4b8be340f3c6f92676e558b686362039444ba7d7926c9f72"
+}

@@ -42,19 +42,19 @@ async fn applications_crud_flow() {
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&row, "/id", &json!(app_id));
-    asserts::field(&row, "/company", &json!("TestApp-CRUD App"));
+    asserts::field(&row, "/company_name", &json!("TestApp-CRUD App"));
 
     let (status, put_text) =
-        put_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({ "score": 85 })).await;
+        put_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({ "verdict_score": 8.5 })).await;
     asserts::status(status, StatusCode::OK);
     let put_val: Value = serde_json::from_str(&put_text).expect("PUT body is JSON");
     asserts::field(&put_val, "/fields_updated", &json!(1));
 
     let (status, row2) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
     asserts::status(status, StatusCode::OK);
-    asserts::field(&row2, "/score", &json!(85));
-    asserts::field(&row2, "/company", &json!("TestApp-CRUD App"));
-    assert_eq!(row2["job_title"], Value::Null, "an absent field stays null");
+    asserts::field(&row2, "/verdict_score", &json!(8.5));
+    asserts::field(&row2, "/company_name", &json!("TestApp-CRUD App"));
+    assert_eq!(row2["outcome"], Value::Null, "an absent field stays null");
 
     let (status, del_text) =
         delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
@@ -78,14 +78,12 @@ async fn applications_list_returns_full_projection() {
         &client,
         &format!("{base_url}/applications"),
         &json!({
-            "company": "FullProj Co",
-            "company_score": 42,
-            "llm_score": 7,
+            "company_name": "FullProj Co",
             "job_title": "Senior Engineer",
-            "source": "referral",
-            "reasons": "strong system-design fit",
-            "job_type": "full-time",
-            "extra_stats": "{\"referrals\": 2}",
+            "action_state": "to_apply",
+            "company_score": 8.0,
+            "verdict_score": 7.0,
+            "discovery_source": "referral",
         }),
     )
     .await;
@@ -104,41 +102,66 @@ async fn applications_list_returns_full_projection() {
 
     let full_fields: &[&str] = &[
         "id",
-        "company",
-        "company_score",
-        "llm_score",
-        "source",
-        "resume_version",
-        "job_title",
-        "job_description",
+        "company_name",
+        "company_size",
         "applicants",
-        "cover_letter",
-        "response_delay",
-        "initial_response",
-        "interview_invite",
-        "code_challenge",
-        "first_interview",
-        "tech_interview",
-        "declined_referred",
-        "score",
-        "reasons",
-        "job_type",
-        "extra_stats",
-        "revision",
+        "industry",
+        "job_title",
+        "normalized_role",
+        "seniority",
+        "work_arrangement",
+        "location",
+        "commute_minutes",
+        "employment_type",
+        "compensation_listed",
+        "job_description_text",
+        "job_posting_url",
+        "date_posted",
+        "date_applied",
+        "date_first_response",
+        "date_last_activity",
         "created_at",
+        "discovery_source",
+        "application_method",
+        "referral_contact",
+        "resume_version",
+        "cover_letter_type",
+        "work_sample_sent",
+        "prep_time_minutes",
+        "action_state",
+        "next_action",
+        "nudge_count",
+        "date_last_nudge",
+        "stage_screen",
+        "stage_interview_1",
+        "stage_interview_2",
+        "stage_interview_3",
+        "stage_trial",
+        "trial_effort_minutes",
+        "revision",
+        "outcome",
+        "rejection_reason_enum",
+        "rejection_wording",
+        "vibe_user_to_company_score",
+        "vibe_company_to_user_score",
+        "interview_key_takeaway",
+        "offer_details",
+        "activity_log",
+        "verdict_score",
+        "company_score",
+        "boilerplate",
+        "integrity",
+        "energy_draw",
     ];
     for field in full_fields {
         assert!(item.get(field).is_some(), "the list item must carry `{field}`: {item}");
     }
 
-    asserts::field(item, "/company", &json!("FullProj Co"));
-    asserts::field(item, "/company_score", &json!(42));
-    asserts::field(item, "/llm_score", &json!(7));
+    asserts::field(item, "/company_name", &json!("FullProj Co"));
+    asserts::field(item, "/company_score", &json!(8.0));
+    asserts::field(item, "/verdict_score", &json!(7.0));
     asserts::field(item, "/job_title", &json!("Senior Engineer"));
-    asserts::field(item, "/source", &json!("referral"));
-    asserts::field(item, "/reasons", &json!("strong system-design fit"));
-    asserts::field(item, "/job_type", &json!("full-time"));
-    asserts::field(item, "/extra_stats", &json!("{\"referrals\": 2}"));
+    asserts::field(item, "/discovery_source", &json!("referral"));
 
     let (status, del_text) =
         delete_json_status(&client, &format!("{base_url}/applications/{created_id}"), &json!({})).await;
@@ -153,8 +176,12 @@ async fn applications_revision_bumps_on_write() {
     let base_url = get_backend_url();
 
     let company = format!("RevBump Co-{}", uuid::Uuid::new_v4().simple());
-    let (status, create_text) =
-        post_json_status(&client, &format!("{base_url}/applications"), &json!({ "company": company })).await;
+    let (status, create_text) = post_json_status(
+        &client,
+        &format!("{base_url}/applications"),
+        &json!({ "company_name": company, "job_title": "Seed Role", "action_state": "to_apply" }),
+    )
+    .await;
     asserts::status(status, StatusCode::OK);
     let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
     let created_id = created["id"].as_str().expect("the create response carries an id");
@@ -164,7 +191,8 @@ async fn applications_revision_bumps_on_write() {
     asserts::field(&row, "/revision", &json!(1));
 
     let (status, put_text) =
-        put_json_status(&client, &format!("{base_url}/applications/{created_id}"), &json!({ "score": 85 })).await;
+        put_json_status(&client, &format!("{base_url}/applications/{created_id}"), &json!({ "verdict_score": 8.5 }))
+            .await;
     asserts::status(status, StatusCode::OK);
     let put_val: Value = serde_json::from_str(&put_text).expect("PUT body is JSON");
     asserts::field(&put_val, "/fields_updated", &json!(1));
@@ -199,7 +227,13 @@ async fn applications_numeric_tri_state_clear_and_omit() {
     let (status, create_text) = post_json_status(
         &client,
         &format!("{base_url}/applications"),
-        &json!({ "company": company, "score": 85, "applicants": 12, "reasons": "initial note" }),
+        &json!({
+            "company_name": company,
+            "job_title": "Seed Role",
+            "action_state": "to_apply",
+            "verdict_score": 8.5,
+            "applicants": 12,
+        }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -209,7 +243,7 @@ async fn applications_numeric_tri_state_clear_and_omit() {
     let (status, put_text) = put_json_status(
         &client,
         &format!("{base_url}/applications/{created_id}"),
-        &json!({ "score": null, "applicants": null }),
+        &json!({ "verdict_score": null, "applicants": null }),
     )
     .await;
     asserts::status(status, StatusCode::OK);
@@ -218,18 +252,19 @@ async fn applications_numeric_tri_state_clear_and_omit() {
 
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{created_id}")).await;
     asserts::status(status, StatusCode::OK);
-    assert_eq!(row["score"], Value::Null, "an explicit null clears score to NULL");
+    assert_eq!(row["verdict_score"], Value::Null, "an explicit null clears verdict_score to NULL");
     assert_eq!(row["applicants"], Value::Null, "an explicit null clears applicants to NULL");
     asserts::field(&row, "/revision", &json!(2));
-    asserts::field(&row, "/reasons", &json!("initial note"));
+    assert_eq!(row["outcome"], Value::Null, "a field absent from every patch stays NULL");
 
     let (status, _) =
-        put_json_status(&client, &format!("{base_url}/applications/{created_id}"), &json!({ "score": 90 })).await;
+        put_json_status(&client, &format!("{base_url}/applications/{created_id}"), &json!({ "verdict_score": 9.0 }))
+            .await;
     asserts::status(status, StatusCode::OK);
 
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{created_id}")).await;
     asserts::status(status, StatusCode::OK);
-    asserts::field(&row, "/score", &json!(90));
+    asserts::field(&row, "/verdict_score", &json!(9.0));
     assert_eq!(row["applicants"], Value::Null, "the other cleared column stays cleared");
 
     let (status, put_text) =
@@ -241,17 +276,17 @@ async fn applications_numeric_tri_state_clear_and_omit() {
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{created_id}")).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&row, "/applicants", &json!(7));
-    asserts::field(&row, "/score", &json!(90));
+    asserts::field(&row, "/verdict_score", &json!(9.0));
 
     let (status, put_text) =
-        put_json_status(&client, &format!("{base_url}/applications/{created_id}"), &json!({ "reasons": null })).await;
+        put_json_status(&client, &format!("{base_url}/applications/{created_id}"), &json!({ "outcome": null })).await;
     asserts::status(status, StatusCode::OK);
     let put_val: Value = serde_json::from_str(&put_text).expect("PUT body is JSON");
     asserts::field(&put_val, "/fields_updated", &json!(0));
 
     let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{created_id}")).await;
     asserts::status(status, StatusCode::OK);
-    asserts::field(&row, "/reasons", &json!("initial note"));
+    assert_eq!(row["outcome"], Value::Null, "the no-op patch left outcome NULL");
     asserts::field(&row, "/revision", &json!(4));
 
     let (status, del_text) =
@@ -274,7 +309,7 @@ async fn applications_missing_id_404s_raw() {
     asserts::status(status, StatusCode::NOT_FOUND);
     assert!(text.contains(&missing), "the 404 must name the missing id: {text}");
 
-    let (status, text) = put_json_status(&client, &url, &json!({ "score": 1 })).await;
+    let (status, text) = put_json_status(&client, &url, &json!({ "verdict_score": 1.0 })).await;
     asserts::status(status, StatusCode::NOT_FOUND);
     assert!(text.contains(&missing), "the 404 must name the missing id: {text}");
 

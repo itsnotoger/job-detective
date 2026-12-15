@@ -180,36 +180,31 @@
 
                 <form id="apps-create-form" hidden novalidate>
                     <fieldset class="apps-field-group">
-                        <legend>Identity</legend>
-                        <label>Company <span class="req">*</span><input type="text" name="company" placeholder="Required"></label>
-                        <label>Job title<input type="text" name="job_title"></label>
-                        <label>Source<input type="text" name="source" placeholder="e.g. referral, LinkedIn, career site"></label>
-                        <label>Job type<input type="text" name="job_type" placeholder="e.g. full-time, contract"></label>
+                        <legend>Role &amp; company</legend>
+                        <label>Company name <span class="req">*</span><input type="text" name="company_name" placeholder="Required"></label>
+                        <label>Job title <span class="req">*</span><input type="text" name="job_title" placeholder="Required"></label>
                         <label>Resume version<input type="text" name="resume_version"></label>
+                        <label>Date applied (YYYY-MM-DD)<input type="text" name="date_applied" placeholder="e.g. 2026-12-14"></label>
                     </fieldset>
                     <fieldset class="apps-field-group">
-                        <legend>Scores</legend>
-                        <label>Company score<input type="number" name="company_score" step="1"></label>
-                        <label>LLM score<input type="number" name="llm_score" step="1"></label>
-                        <label>Your score<input type="number" name="score" step="1"></label>
-                        <label>Applicants (count)<input type="number" name="applicants" step="1"></label>
+                        <legend>Sourcing</legend>
+                        <label>Discovery source<select name="discovery_source"><option value="">(not set)</option><option value="linkedin">linkedin</option><option value="indeed">indeed</option><option value="company_site">company_site</option><option value="referral">referral</option><option value="agency">agency</option><option value="walk_in">walk_in</option><option value="other">other</option></select></label>
+                        <label>Cover letter type<select name="cover_letter_type"><option value="">(not set)</option><option value="none">none</option><option value="template">template</option><option value="light_edit">light_edit</option><option value="tailored">tailored</option></select></label>
+                        <label>Applicants (count)<input type="number" name="applicants" step="1" min="0"></label>
                     </fieldset>
                     <fieldset class="apps-field-group">
-                        <legend>Status flags</legend>
-                        <label class="apps-check"><input type="checkbox" name="interview_invite"> Interview invite</label>
-                        <label class="apps-check"><input type="checkbox" name="code_challenge"> Code challenge</label>
-                        <label class="apps-check"><input type="checkbox" name="first_interview"> First interview</label>
-                        <label class="apps-check"><input type="checkbox" name="tech_interview"> Tech interview</label>
-                        <label class="apps-check"><input type="checkbox" name="declined_referred"> Declined / referred</label>
+                        <legend>Scores (1.0 - 10.0)</legend>
+                        <label>Company score<input type="number" name="company_score" step="0.1" min="1" max="10"></label>
+                        <label>Verdict score<input type="number" name="verdict_score" step="0.1" min="1" max="10"></label>
+                    </fieldset>
+                    <fieldset class="apps-field-group">
+                        <legend>Lifecycle</legend>
+                        <label>Action state <span class="req">*</span><select name="action_state"><option value="">(choose)</option><option value="to_apply">to_apply</option><option value="ball_in_our_court">ball_in_our_court</option><option value="awaiting_reply">awaiting_reply</option><option value="closed">closed</option><option value="reopened">reopened</option></select></label>
+                        <label>Outcome (required iff action state is closed/reopened)<select name="outcome"><option value="">(none)</option><option value="offer_accepted">offer_accepted</option><option value="offer_declined">offer_declined</option><option value="rejected">rejected</option><option value="withdrawn">withdrawn</option><option value="ghosted">ghosted</option></select></label>
                     </fieldset>
                     <fieldset class="apps-field-group">
                         <legend>Notes</legend>
-                        <label>Job description<textarea name="job_description" rows="4"></textarea></label>
-                        <label>Cover letter (free text you fill — the app never authors it)<textarea name="cover_letter" rows="4"></textarea></label>
-                        <label>Initial response<input type="text" name="initial_response" placeholder="e.g. replied, no reply, recruiter call"></label>
-                        <label>Response delay (days)<input type="number" name="response_delay" step="1"></label>
-                        <label>Reasons<textarea name="reasons" rows="3" placeholder="e.g. reasons for decline, take-home notes"></textarea></label>
-                        <label>Extra stats<textarea name="extra_stats" rows="2"></textarea></label>
+                        <label>Job description text<textarea name="job_description_text" rows="4"></textarea></label>
                     </fieldset>
                     <div id="apps-create-error" class="view-error" hidden></div>
                     <div class="view-actions">
@@ -235,38 +230,19 @@
                     </div>
                     <form id="apps-detail-edit-form" hidden novalidate>
                         <fieldset class="apps-field-group">
-                            <legend>Identity</legend>
-                            <label>Company <span class="req">*</span><input type="text" name="company"></label>
+                            <legend>Editable</legend>
+                            <label>Company name<input type="text" name="company_name"></label>
                             <label>Job title<input type="text" name="job_title"></label>
-                            <label>Source<input type="text" name="source"></label>
-                            <label>Job type<input type="text" name="job_type"></label>
                             <label>Resume version<input type="text" name="resume_version"></label>
+                            <label>Date applied<input type="text" name="date_applied"></label>
+                            <label>Discovery source<select name="discovery_source"><option value="">(not set)</option><option value="linkedin">linkedin</option><option value="indeed">indeed</option><option value="company_site">company_site</option><option value="referral">referral</option><option value="agency">agency</option><option value="walk_in">walk_in</option><option value="other">other</option></select></label>
+                            <label>Cover letter type<select name="cover_letter_type"><option value="">(not set)</option><option value="none">none</option><option value="template">template</option><option value="light_edit">light_edit</option><option value="tailored">tailored</option></select></label>
+                            <label>Applicants (count)<input type="number" name="applicants" step="1" min="0"></label>
+                            <label>Company score<input type="number" name="company_score" step="0.1" min="1" max="10"></label>
+                            <label>Verdict score<input type="number" name="verdict_score" step="0.1" min="1" max="10"></label>
+                            <label>Job description text<textarea name="job_description_text" rows="4"></textarea></label>
                         </fieldset>
-                        <fieldset class="apps-field-group">
-                            <legend>Scores</legend>
-                            <label>Company score<input type="number" name="company_score" step="1"></label>
-                            <label>LLM score<input type="number" name="llm_score" step="1"></label>
-                            <label>Your score<input type="number" name="score" step="1"></label>
-                            <label>Applicants (count)<input type="number" name="applicants" step="1"></label>
-                        </fieldset>
-                        <fieldset class="apps-field-group">
-                            <legend>Status flags</legend>
-                            <label class="apps-check"><input type="checkbox" name="interview_invite"> Interview invite</label>
-                            <label class="apps-check"><input type="checkbox" name="code_challenge"> Code challenge</label>
-                            <label class="apps-check"><input type="checkbox" name="first_interview"> First interview</label>
-                            <label class="apps-check"><input type="checkbox" name="tech_interview"> Tech interview</label>
-                            <label class="apps-check"><input type="checkbox" name="declined_referred"> Declined / referred</label>
-                        </fieldset>
-                        <fieldset class="apps-field-group">
-                            <legend>Notes</legend>
-                            <label>Job description<textarea name="job_description" rows="4"></textarea></label>
-                            <label>Cover letter (free text you fill — the app never authors it)<textarea name="cover_letter" rows="4"></textarea></label>
-                            <label>Initial response<input type="text" name="initial_response"></label>
-                            <label>Response delay (days)<input type="number" name="response_delay" step="1"></label>
-                            <label>Reasons<textarea name="reasons" rows="3"></textarea></label>
-                            <label>Extra stats<textarea name="extra_stats" rows="2"></textarea></label>
-                        </fieldset>
-                        <p class="apps-edit-hint">Save sends ONLY the fields you changed (PUT partial update). Text fields: empty sets the column to the empty string. Numeric fields: empty clears the stored value (sent as an explicit null).</p>
+                        <p class="apps-edit-hint">Save sends ONLY the fields you changed (PUT partial update). Text fields: empty sets the column to the empty string. Numeric fields (applicants, company_score, verdict_score): empty clears the stored value (sent as an explicit null). Discovery source / cover letter type cannot be cleared back to NULL via update - change them, do not expect blanking.</p>
                         <div id="apps-edit-error" class="view-error" hidden></div>
                         <div id="apps-notice-edit" class="view-notice" hidden></div>
                         <div class="view-actions">
