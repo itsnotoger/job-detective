@@ -38,34 +38,39 @@ if (Get-Command deno -ErrorAction SilentlyContinue) {
     }
 }
 
-# Find the compiled provisioner binary, or fall back to cargo run
 $provisionerArgs = @()
 $provisionerArgs += $args
 if ($installDeveloper) {
     $provisionerArgs += "--install-developer"
 }
 
-$provisioner = $null
-$releasePath = Join-Path $scriptDir "data\provisioner\target\release\db-provisioner.exe"
-$debugPath = Join-Path $scriptDir "data\provisioner\target\debug\db-provisioner.exe"
-if (Test-Path $releasePath) {
-    $provisioner = $releasePath
-} elseif (Test-Path $debugPath) {
-    $provisioner = $debugPath
-}
-
-if ($provisioner) {
-    & $provisioner --project-root $scriptDir @provisionerArgs
+if (Get-Command cargo -ErrorAction SilentlyContinue) {
+    $env:SQLX_OFFLINE = "true"
+    $manifestPath = Join-Path $scriptDir "data\provisioner\Cargo.toml"
+    & cargo run --bin db-provisioner --manifest-path $manifestPath -- --project-root $scriptDir @provisionerArgs
     if ($LASTEXITCODE -ne 0) {
         Write-Error "Error: Provisioner failed."
         exit 1
     }
 } else {
-    Write-Host "No compiled binary found -- using cargo run (requires Rust toolchain)..." -ForegroundColor Yellow
-    $manifestPath = Join-Path $scriptDir "data\provisioner\Cargo.toml"
-    $cargoArgs = @("run", "--bin", "db-provisioner", "--manifest-path", $manifestPath, "--project-root", $scriptDir, "--") + $provisionerArgs
-    if (-not (cargo @cargoArgs)) {
-        Write-Error "Error: Provisioner failed."
+    $provisioner = $null
+    $releasePath = Join-Path $scriptDir "data\provisioner\target\release\db-provisioner.exe"
+    $debugPath = Join-Path $scriptDir "data\provisioner\target\debug\db-provisioner.exe"
+    if (Test-Path $releasePath) {
+        $provisioner = $releasePath
+    } elseif (Test-Path $debugPath) {
+        $provisioner = $debugPath
+    }
+
+    if ($provisioner) {
+        Write-Warning "No Rust toolchain found — using prebuilt binary which may be stale. Run 'cargo build' to rebuild."
+        & $provisioner --project-root $scriptDir @provisionerArgs
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "Error: Provisioner failed."
+            exit 1
+        }
+    } else {
+        Write-Error "No Rust toolchain and no prebuilt binary found. Install Rust or run 'cargo build' first."
         exit 1
     }
 }
