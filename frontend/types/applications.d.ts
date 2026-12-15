@@ -60,6 +60,34 @@ interface ApplicationListItem extends Application {
 	created_at: string | null;
 }
 
+interface ApplicationInput {
+	company_name: string;
+	job_title: string;
+	action_state: string;
+	verdict_score: number;
+	company_score: number;
+	boilerplate: string;
+	integrity: string;
+	energy_draw: string;
+	normalized_role: string;
+	seniority: string;
+	work_arrangement: string;
+	employment_type: string;
+	location: string;
+	job_description_text: string;
+	discovery_source: string;
+	outcome?: string;
+	industry?: string;
+	company_size?: string;
+	applicants?: number;
+	commute_minutes?: number;
+	compensation_listed?: string;
+	job_posting_url?: string;
+	date_posted?: string;
+	date_applied?: string;
+	next_action?: string;
+}
+
 interface JDApplicationsState {
 	listStatus: JDViewStatus;
 	items: Array<ApplicationListItem>;

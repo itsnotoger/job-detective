@@ -118,6 +118,11 @@ pub fn app_update(uuid: &str) -> String {
     format!("[MOCK_APP_UPDATE:{uuid}]")
 }
 
+/// Payload must not contain `]`; keep array-valued inputs out of scripted markers.
+pub fn app_write(tool: &str, input: &serde_json::Value) -> String {
+    format!("[MOCK_APP_WRITE:{}]", serde_json::json!({ "tool": tool, "input": input }))
+}
+
 pub fn app_refetch(uuids: &[&str]) -> String {
     format!("[MOCK_APP_REFETCH:{}]", uuids.join(","))
 }

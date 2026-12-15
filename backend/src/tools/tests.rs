@@ -61,25 +61,26 @@ fn all_bags_flatten_to_the_registry_exactly_once() {
 async fn execute_tool_validation_guards_reject_malformed_inputs() {
     let state = test_state().await;
     let mut tx = tool_tx(&state).await;
-    let cases: [(&str, serde_json::Value, &str); 10] = [
+    let cases: [(&str, serde_json::Value, &str); 11] = [
         ("get_application", serde_json::json!({}), "get_application requires a string `id`"),
         ("get_application", serde_json::json!({"id": 42}), "get_application requires a string `id`"),
-        ("update_application", serde_json::json!({"fields": {}}), "update_application requires a string `id`"),
+        ("update_progress", serde_json::json!({}), "missing field `application_id`"),
+        ("update_progress", serde_json::json!({"application_id": "a"}), "missing field `note`"),
         (
-            "update_application",
-            serde_json::json!({"id": 42, "fields": {}}),
-            "update_application requires a string `id`",
+            "update_progress",
+            serde_json::json!({"application_id": "a", "note": "n", "company_name": "X"}),
+            "unknown field `company_name`",
         ),
-        ("create_application", serde_json::json!({}), "create_application requires an object `fields`"),
-        ("create_application", serde_json::json!({"fields": "acme"}), "create_application requires an object `fields`"),
+        ("edit_job_details", serde_json::json!({}), "missing field `application_id`"),
+        (
+            "edit_job_details",
+            serde_json::json!({"application_id": "a", "action_state": "closed"}),
+            "unknown field `action_state`",
+        ),
+        ("create_application", serde_json::json!({}), "missing field `company_name`"),
+        ("create_application", serde_json::json!({"fields": {"company_name": "X"}}), "unknown field `fields`"),
         ("query_applications", serde_json::json!({}), "query_applications requires at least one filter"),
-        (
-            "query_applications",
-            serde_json::json!({"filters": "acme"}),
-            "query_applications requires an object `filters`",
-        ),
         ("get_question", serde_json::json!({}), "get_question requires a string `id`"),
-        ("get_question", serde_json::json!({"id": 42}), "get_question requires a string `id`"),
     ];
     for (tool, input, expected) in cases {
         let err = execute_tool(&mut tx, &state.db_ro, tool, &input, &[], "conv-test").await.unwrap_err();
@@ -578,6 +579,26 @@ fn input_with_marker(content: &str) -> Vec<Message> {
     }]
 }
 
+fn dossier_payload() -> serde_json::Value {
+    serde_json::json!({
+        "company_name": "Delta Inc",
+        "job_title": "Delta Role",
+        "action_state": "to_apply",
+        "verdict_score": 5.0,
+        "company_score": 5.0,
+        "boilerplate": "medium",
+        "integrity": "mixed",
+        "energy_draw": "medium",
+        "normalized_role": "delta role",
+        "seniority": "general",
+        "work_arrangement": "remote",
+        "employment_type": "full_time",
+        "location": "Delta City",
+        "job_description_text": "Delta JD text",
+        "discovery_source": "other"
+    })
+}
+
 #[tokio::test]
 async fn update_guard_blocks_a_never_observed_application() {
     let state = seeded_applications_state().await;
@@ -585,8 +606,8 @@ async fn update_guard_blocks_a_never_observed_application() {
     let err = execute_tool(
         &mut tx,
         &state.db_ro,
-        "update_application",
-        &serde_json::json!({ "id": "app-1", "fields": { "verdict_score": 9 } }),
+        "update_progress",
+        &serde_json::json!({ "application_id": "app-1", "note": "guard probe", "verdict_score": 9 }),
         &[],
         "conv-test",
     )
@@ -605,23 +626,15 @@ async fn update_guard_blocks_a_never_observed_application() {
 async fn update_guard_counts_the_create_marker_as_observation() {
     let state = seeded_applications_state().await;
     let mut tx = tool_tx(&state).await;
-    let created = execute_tool(
-        &mut tx,
-        &state.db_ro,
-        "create_application",
-        &serde_json::json!({ "fields": { "company_name": "Delta Inc", "job_title": "Delta Role", "action_state": "to_apply" } }),
-        &[],
-        "conv-test",
-    )
-    .await
-    .unwrap();
+    let created =
+        execute_tool(&mut tx, &state.db_ro, "create_application", &dossier_payload(), &[], "conv-test").await.unwrap();
     let created_app: Application = serde_json::from_str(created.lines().last().unwrap()).expect("create result JSON");
     let input = input_with_marker(&created);
     let out = execute_tool(
         &mut tx,
         &state.db_ro,
-        "update_application",
-        &serde_json::json!({ "id": created_app.id, "fields": { "verdict_score": 4 } }),
+        "update_progress",
+        &serde_json::json!({ "application_id": created_app.id, "note": "guard probe", "verdict_score": 4 }),
         &input,
         "conv-test",
     )
@@ -638,8 +651,8 @@ async fn update_guard_treats_a_notice_line_as_not_observation() {
     let err = execute_tool(
         &mut tx,
         &state.db_ro,
-        "update_application",
-        &serde_json::json!({ "id": "app-2", "fields": { "verdict_score": 6 } }),
+        "update_progress",
+        &serde_json::json!({ "application_id": "app-2", "note": "guard probe", "verdict_score": 6 }),
         &input,
         "conv-test",
     )
@@ -661,8 +674,8 @@ async fn update_guard_falls_through_for_an_unknown_id() {
     let err = execute_tool(
         &mut tx,
         &state.db_ro,
-        "update_application",
-        &serde_json::json!({ "id": "ghost", "fields": { "verdict_score": 1 } }),
+        "update_progress",
+        &serde_json::json!({ "application_id": "ghost", "note": "guard probe" }),
         &[],
         "conv-test",
     )
@@ -670,4 +683,443 @@ async fn update_guard_falls_through_for_an_unknown_id() {
     .unwrap_err();
     assert!(matches!(err, AppError::NotFound(_)));
     assert!(err.to_string().contains("application ghost not found"));
+}
+
+fn today_str() -> String {
+    chrono::Utc::now().format("%Y-%m-%d").to_string()
+}
+
+async fn write_tool_record(
+    state: &AppState,
+    tx: &mut SqliteTransaction<'_>,
+    tool: &str,
+    app_id: &str,
+    observed_rev: i64,
+    payload: serde_json::Value,
+) -> Result<Application, AppError> {
+    let input = input_with_marker(&format!("@@jd-app {app_id} read observed:{observed_rev}"));
+    let out = execute_tool(tx, &state.db_ro, tool, &payload, &input, "conv-test").await?;
+    Ok(serde_json::from_str(out.lines().last().unwrap()).expect("tool output ends with the record JSON"))
+}
+
+#[tokio::test]
+async fn progress_outcome_forces_closed_and_clears_next_action() {
+    let state = seeded_applications_state().await;
+    sqlx::query(
+        "UPDATE applications SET action_state = 'ball_in_our_court', next_action = 'Reply with availability' WHERE id = 'app-1'",
+    )
+    .execute(&state.db)
+    .await
+    .expect("failed to seed the live-state row");
+    let mut tx = tool_tx(&state).await;
+    let today = today_str();
+    let app = write_tool_record(
+        &state,
+        &mut tx,
+        "update_progress",
+        "app-1",
+        1,
+        serde_json::json!({
+            "application_id": "app-1",
+            "note": "Rejection arrived",
+            "action_state": "ball_in_our_court",
+            "outcome": "rejected",
+            "rejection_reason_enum": "automated"
+        }),
+    )
+    .await
+    .expect("valid progress call");
+    assert_eq!(app.action_state, "closed");
+    assert_eq!(app.outcome.as_deref(), Some("rejected"));
+    assert_eq!(app.next_action, None);
+    assert_eq!(app.date_first_response.as_deref(), Some(today.as_str()));
+    assert_eq!(app.revision, 2);
+    let log = app.activity_log.expect("the required note appended a dated line");
+    assert!(log.contains(&format!("[{today}] Rejection arrived")), "{log}");
+    drop(tx);
+}
+
+#[tokio::test]
+async fn progress_reopen_preserves_prior_outcome() {
+    let state = seeded_applications_state().await;
+    sqlx::query("UPDATE applications SET action_state = 'closed', outcome = 'rejected' WHERE id = 'app-1'")
+        .execute(&state.db)
+        .await
+        .expect("failed to seed the closed row");
+    let mut tx = tool_tx(&state).await;
+    let app = write_tool_record(
+        &state,
+        &mut tx,
+        "update_progress",
+        "app-1",
+        1,
+        serde_json::json!({ "application_id": "app-1", "note": "They actually replied", "action_state": "reopened" }),
+    )
+    .await
+    .expect("reopen of a row with an outcome on record");
+    assert_eq!(app.action_state, "reopened");
+    assert_eq!(app.outcome.as_deref(), Some("rejected"));
+    assert_eq!(app.date_first_response, None);
+    assert_eq!(app.revision, 2);
+    drop(tx);
+}
+
+#[tokio::test]
+async fn progress_reopen_without_outcome_is_a_loud_error() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+    let err = write_tool_record(
+        &state,
+        &mut tx,
+        "update_progress",
+        "app-1",
+        1,
+        serde_json::json!({ "application_id": "app-1", "note": "Reopen probe", "action_state": "reopened" }),
+    )
+    .await
+    .unwrap_err();
+    let msg = err.to_string();
+    assert!(matches!(err, AppError::ValidationError(_)));
+    assert!(msg.contains("cannot be reopened"), "{msg}");
+    assert!(msg.contains("outcome is NULL"), "{msg}");
+    drop(tx);
+    let app = fetch_application(&state.db, "app-1").await.unwrap();
+    assert_eq!(app.revision, 1);
+    assert_eq!(app.action_state, "to_apply");
+}
+
+#[tokio::test]
+async fn progress_close_without_outcome_is_a_loud_error() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+    let err = write_tool_record(
+        &state,
+        &mut tx,
+        "update_progress",
+        "app-1",
+        1,
+        serde_json::json!({ "application_id": "app-1", "note": "Close probe", "action_state": "closed" }),
+    )
+    .await
+    .unwrap_err();
+    let msg = err.to_string();
+    assert!(matches!(err, AppError::ValidationError(_)));
+    assert!(msg.contains("no terminal outcome on record"), "{msg}");
+    drop(tx);
+    let app = fetch_application(&state.db, "app-1").await.unwrap();
+    assert_eq!(app.revision, 1);
+    assert_eq!(app.action_state, "to_apply");
+}
+
+#[tokio::test]
+async fn progress_live_state_forces_outcome_null() {
+    let state = seeded_applications_state().await;
+    sqlx::query("UPDATE applications SET action_state = 'closed', outcome = 'rejected' WHERE id = 'app-1'")
+        .execute(&state.db)
+        .await
+        .expect("failed to seed the closed row");
+    let mut tx = tool_tx(&state).await;
+    let app = write_tool_record(
+        &state,
+        &mut tx,
+        "update_progress",
+        "app-1",
+        1,
+        serde_json::json!({ "application_id": "app-1", "note": "They replied after all", "action_state": "ball_in_our_court" }),
+    )
+    .await
+    .expect("live-state transition");
+    assert_eq!(app.action_state, "ball_in_our_court");
+    assert_eq!(app.outcome, None);
+    assert_eq!(app.revision, 2);
+    drop(tx);
+}
+
+#[tokio::test]
+async fn progress_call_without_evidence_does_not_auto_set_first_response() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+    let today = today_str();
+    let app = write_tool_record(
+        &state,
+        &mut tx,
+        "update_progress",
+        "app-1",
+        1,
+        serde_json::json!({ "application_id": "app-1", "note": "Applied today", "date_applied": "2026-12-15" }),
+    )
+    .await
+    .expect("valid progress call");
+    assert_eq!(app.date_first_response, None);
+    assert_eq!(app.date_applied.as_deref(), Some("2026-12-15"));
+    assert_eq!(app.date_last_activity.as_deref(), Some(today.as_str()));
+    assert_eq!(app.revision, 2);
+    drop(tx);
+}
+
+#[tokio::test]
+async fn progress_stage_updates_map_to_tristate_columns_with_last_wins() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+    let today = today_str();
+    let app = write_tool_record(
+        &state,
+        &mut tx,
+        "update_progress",
+        "app-1",
+        1,
+        serde_json::json!({
+            "application_id": "app-1",
+            "note": "Stages updated",
+            "stage_updates": [
+                { "stage": "screen", "status": "scheduled" },
+                { "stage": "interview_1", "status": "passed" },
+                { "stage": "trial", "status": "not_applicable" },
+                { "stage": "screen", "status": "failed" }
+            ]
+        }),
+    )
+    .await
+    .expect("valid stage update");
+    assert_eq!(app.stage_screen, Some(-1));
+    assert_eq!(app.stage_interview_1, Some(2));
+    assert_eq!(app.stage_trial, Some(0));
+    assert_eq!(app.date_first_response.as_deref(), Some(today.as_str()));
+    drop(tx);
+}
+
+#[tokio::test]
+async fn progress_unknown_stage_label_is_a_loud_error() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+    let err = write_tool_record(
+        &state,
+        &mut tx,
+        "update_progress",
+        "app-1",
+        1,
+        serde_json::json!({
+            "application_id": "app-1",
+            "note": "Bad stage probe",
+            "stage_updates": [{ "stage": "phone_screen", "status": "scheduled" }]
+        }),
+    )
+    .await
+    .unwrap_err();
+    let msg = err.to_string();
+    assert!(matches!(err, AppError::ValidationError(_)));
+    assert!(msg.contains("unknown stage `phone_screen`"), "{msg}");
+    drop(tx);
+    let app = fetch_application(&state.db, "app-1").await.unwrap();
+    assert_eq!(app.revision, 1);
+}
+
+#[tokio::test]
+async fn progress_explicit_date_first_response_wins_over_the_predicate() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+    let app = write_tool_record(
+        &state,
+        &mut tx,
+        "update_progress",
+        "app-1",
+        1,
+        serde_json::json!({
+            "application_id": "app-1",
+            "note": "Recruiter replied last week",
+            "stage_updates": [{ "stage": "screen", "status": "scheduled" }],
+            "date_first_response": "2026-12-14"
+        }),
+    )
+    .await
+    .expect("valid progress call");
+    assert_eq!(app.date_first_response.as_deref(), Some("2026-12-14"));
+    assert_ne!(app.date_first_response.as_deref(), Some(today_str().as_str()));
+    drop(tx);
+}
+
+#[tokio::test]
+async fn progress_note_appends_chronologically_across_calls() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+    let today = today_str();
+    write_tool_record(
+        &state,
+        &mut tx,
+        "update_progress",
+        "app-1",
+        1,
+        serde_json::json!({ "application_id": "app-1", "note": "first" }),
+    )
+    .await
+    .expect("first call");
+    let app = write_tool_record(
+        &state,
+        &mut tx,
+        "update_progress",
+        "app-1",
+        2,
+        serde_json::json!({ "application_id": "app-1", "note": "second" }),
+    )
+    .await
+    .expect("second call");
+    assert_eq!(app.activity_log.as_deref(), Some(format!("[{today}] first\n[{today}] second").as_str()));
+    assert_eq!(app.revision, 3);
+    drop(tx);
+}
+
+#[tokio::test]
+async fn progress_sent_nudge_and_trial_increment_are_paired_counters() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+    let today = today_str();
+    let app = write_tool_record(
+        &state,
+        &mut tx,
+        "update_progress",
+        "app-1",
+        1,
+        serde_json::json!({
+            "application_id": "app-1",
+            "note": "Nudged the recruiter",
+            "sent_nudge": true,
+            "trial_minutes_spent": 30
+        }),
+    )
+    .await
+    .expect("valid counter call");
+    assert_eq!(app.nudge_count, Some(1));
+    assert_eq!(app.date_last_nudge.as_deref(), Some(today.as_str()));
+    assert_eq!(app.trial_effort_minutes, Some(30));
+    assert_eq!(app.revision, 2);
+    drop(tx);
+}
+
+#[tokio::test]
+async fn progress_pre_write_validation_rejections_leave_the_row_untouched() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+    let err = write_tool_record(
+        &state,
+        &mut tx,
+        "update_progress",
+        "app-1",
+        1,
+        serde_json::json!({ "application_id": "app-1", "note": "   " }),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("non-empty `note`"), "{err}");
+    let err = write_tool_record(
+        &state,
+        &mut tx,
+        "update_progress",
+        "app-1",
+        1,
+        serde_json::json!({ "application_id": "app-1", "note": "probe", "trial_minutes_spent": -5 }),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("positive increment"), "{err}");
+    drop(tx);
+    let app = fetch_application(&state.db, "app-1").await.unwrap();
+    assert_eq!(app.revision, 1);
+    assert_eq!(app.activity_log, None);
+}
+
+#[tokio::test]
+async fn edit_job_details_sparse_patch_sets_and_clears() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+    let app = write_tool_record(
+        &state,
+        &mut tx,
+        "edit_job_details",
+        "app-1",
+        1,
+        serde_json::json!({ "application_id": "app-1", "location": "Berlin", "seniority": "mid" }),
+    )
+    .await
+    .expect("valid sparse patch");
+    assert_eq!(app.location.as_deref(), Some("Berlin"));
+    assert_eq!(app.seniority.as_deref(), Some("mid"));
+    assert_eq!(app.activity_log, None);
+    assert_eq!(app.date_last_activity, None);
+    assert_eq!(app.revision, 2);
+    let app = write_tool_record(
+        &state,
+        &mut tx,
+        "edit_job_details",
+        "app-1",
+        2,
+        serde_json::json!({ "application_id": "app-1", "employment_type": null }),
+    )
+    .await
+    .expect("explicit-null clear");
+    assert_eq!(app.employment_type, None);
+    assert_eq!(app.revision, 3);
+    drop(tx);
+}
+
+#[tokio::test]
+async fn edit_job_details_no_op_does_not_bump_revision() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+    let app = write_tool_record(
+        &state,
+        &mut tx,
+        "edit_job_details",
+        "app-1",
+        1,
+        serde_json::json!({ "application_id": "app-1" }),
+    )
+    .await
+    .expect("no-op edit still returns the record");
+    assert_eq!(app.revision, 1);
+    drop(tx);
+}
+
+#[tokio::test]
+async fn edit_job_details_note_appends_and_stamps_activity() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+    let today = today_str();
+    let app = write_tool_record(
+        &state,
+        &mut tx,
+        "edit_job_details",
+        "app-1",
+        1,
+        serde_json::json!({ "application_id": "app-1", "note": "corrected the location" }),
+    )
+    .await
+    .expect("note-only edit");
+    let log = app.activity_log.expect("the note appended a dated line");
+    assert!(log.contains(&format!("[{today}] corrected the location")), "{log}");
+    assert_eq!(app.date_last_activity.as_deref(), Some(today.as_str()));
+    assert_eq!(app.revision, 2);
+    drop(tx);
+}
+
+#[tokio::test]
+async fn create_closed_without_outcome_surfaces_the_raw_check_error() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+    let mut payload = dossier_payload();
+    payload["action_state"] = serde_json::json!("closed");
+    let err = execute_tool(&mut tx, &state.db_ro, "create_application", &payload, &[], "conv-test").await.unwrap_err();
+    assert!(matches!(err, AppError::DatabaseError(_)));
+    assert!(err.to_string().contains("CHECK constraint failed"), "{err}");
+
+    let mut payload = dossier_payload();
+    payload["action_state"] = serde_json::json!("closed");
+    payload["outcome"] = serde_json::json!("ghosted");
+    let out = execute_tool(&mut tx, &state.db_ro, "create_application", &payload, &[], "conv-test")
+        .await
+        .expect("closed create with an outcome satisfies the CHECK");
+    let app: Application = serde_json::from_str(out.lines().last().unwrap()).expect("record JSON");
+    assert_eq!(app.action_state, "closed");
+    assert_eq!(app.outcome.as_deref(), Some("ghosted"));
+    assert_eq!(app.revision, 1);
+    drop(tx);
 }

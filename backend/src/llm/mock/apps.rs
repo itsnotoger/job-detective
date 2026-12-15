@@ -13,7 +13,7 @@ pub(crate) async fn apps_gate(
     reasoning: bool,
     first_user: &str,
 ) -> Result<Option<LlmAssistantTurn>, AppError> {
-    if tools.iter().any(|t| t.name == "update_application") {
+    if tools.iter().any(|t| t.name == "update_progress") {
         if let Some(after) = first_user.split("[MOCK_APP_UPDATE:").nth(1) {
             let uuid = after.split(']').next().unwrap_or_default().trim().to_string();
             if !uuid.is_empty() {
@@ -77,12 +77,108 @@ pub(crate) async fn apps_gate(
                     }
                     blocks.push(ContentBlock::ToolUse {
                         id: "mock_tu_1".to_string(),
-                        name: "update_application".to_string(),
-                        input: json!({ "id": uuid, "fields": { "verdict_score": 8 } }),
+                        name: "update_progress".to_string(),
+                        input: json!({ "application_id": uuid, "note": "mock progress note", "verdict_score": 8 }),
                     });
                     return Ok(Some(LlmAssistantTurn::with_derived_stop_reason(blocks)));
                 }
             }
+        }
+    }
+
+    if let Some(after) = first_user.split("[MOCK_APP_WRITE:").nth(1) {
+        let payload = after.split(']').next().unwrap_or_default().trim().to_string();
+        if !payload.is_empty() {
+            let call: serde_json::Value = serde_json::from_str(&payload).map_err(|e| {
+                AppError::InternalError(anyhow::anyhow!(
+                    "[MOCK_APP_WRITE:] payload is not valid JSON: `{payload}` ({e})"
+                ))
+            })?;
+            let tool_name = call
+                .get("tool")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| {
+                    AppError::InternalError(anyhow::anyhow!(
+                        "[MOCK_APP_WRITE:] payload is missing a string `tool`: {payload}"
+                    ))
+                })?
+                .to_string();
+            if !tools.iter().any(|t| t.name == tool_name) {
+                return Err(AppError::InternalError(anyhow::anyhow!(
+                    "[MOCK_APP_WRITE:] payload tool `{tool_name}` is not in the offered set"
+                )));
+            }
+            let input = call.get("input").cloned().ok_or_else(|| {
+                AppError::InternalError(anyhow::anyhow!("[MOCK_APP_WRITE:] payload is missing `input`: {payload}"))
+            })?;
+            let uuid = input
+                .get("application_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| {
+                    AppError::InternalError(anyhow::anyhow!(
+                        "[MOCK_APP_WRITE:] input is missing a string `application_id`: {input}"
+                    ))
+                })?
+                .to_string();
+
+            let mut observed_any = 0i64;
+            for m in messages {
+                for b in m.content.iter() {
+                    if let ContentBlock::ToolResult { content, .. } = b {
+                        for kind in ["read", "write"] {
+                            if let Some(v) =
+                                parse_marker_field(content.as_str().unwrap_or_default(), &uuid, kind, "observed")
+                            {
+                                observed_any = observed_any.max(v);
+                            }
+                        }
+                    }
+                }
+            }
+            let notified_rev = messages
+                .iter()
+                .flat_map(|m| m.content.iter())
+                .filter_map(|b| match b {
+                    ContentBlock::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .filter_map(|t| parse_marker_field(t, &uuid, "notice", "notified"))
+                .max()
+                .unwrap_or(0);
+
+            let run_results = run_tool_results(messages);
+            let blocked_in_run = run_results
+                .iter()
+                .any(|(s, _)| s.contains(&format!("Application {uuid} changed since you last saw it")));
+            let write_stamp_in_run =
+                run_results.iter().any(|(s, _)| marker_lines(std::slice::from_ref(s), &uuid, "write") > 0);
+            let read_stamp_in_run =
+                run_results.iter().any(|(s, _)| marker_lines(std::slice::from_ref(s), &uuid, "read") > 0);
+
+            let mut blocks: Vec<ContentBlock> = Vec::new();
+            if reasoning {
+                blocks.push(mock_reasoning_block());
+            }
+            if run_results.is_empty() {
+                if observed_any == 0 || notified_rev > observed_any {
+                    blocks.push(ContentBlock::ToolUse {
+                        id: "mock_tu_1".to_string(),
+                        name: "get_application".to_string(),
+                        input: json!({ "id": uuid }),
+                    });
+                } else {
+                    blocks.push(ContentBlock::ToolUse { id: "mock_tu_1".to_string(), name: tool_name.clone(), input });
+                }
+            } else if blocked_in_run || write_stamp_in_run || run_results.iter().any(|(_, is_error)| *is_error) {
+                blocks.push(ContentBlock::Text { text: "mock app write: run ended".to_string() });
+            } else if read_stamp_in_run && !write_stamp_in_run {
+                blocks.push(ContentBlock::ToolUse { id: "mock_tu_1".to_string(), name: tool_name.clone(), input });
+            } else {
+                return Err(AppError::InternalError(anyhow::anyhow!(
+                    "[MOCK_APP_WRITE:] reached an unexpected run state for {uuid} (run results: {run_results:?})"
+                )));
+            }
+            return Ok(Some(LlmAssistantTurn::with_derived_stop_reason(blocks)));
         }
     }
 
@@ -246,7 +342,23 @@ pub(crate) async fn apps_gate(
             blocks.push(ContentBlock::ToolUse {
                 id: "mock_tu_1".to_string(),
                 name: "create_application".to_string(),
-                input: json!({ "fields": { "company_name": "Mock Co", "job_title": "Mock Role", "action_state": "to_apply" } }),
+                input: json!({
+                    "company_name": "Mock Co",
+                    "job_title": "Mock Role",
+                    "action_state": "to_apply",
+                    "verdict_score": 5.0,
+                    "company_score": 5.0,
+                    "boilerplate": "medium",
+                    "integrity": "mixed",
+                    "energy_draw": "medium",
+                    "normalized_role": "mock role",
+                    "seniority": "general",
+                    "work_arrangement": "remote",
+                    "employment_type": "full_time",
+                    "location": "Mock City",
+                    "job_description_text": "Mock JD text",
+                    "discovery_source": "other"
+                }),
             });
         } else {
             blocks.push(ContentBlock::Text { text: "mock app create: run ended".to_string() });
@@ -254,7 +366,7 @@ pub(crate) async fn apps_gate(
         return Ok(Some(LlmAssistantTurn::with_derived_stop_reason(blocks)));
     }
 
-    if tools.iter().any(|t| t.name == "get_application") && tools.iter().any(|t| t.name == "update_application") {
+    if tools.iter().any(|t| t.name == "get_application") && tools.iter().any(|t| t.name == "update_progress") {
         if let Some(after) = first_user.split("[MOCK_APP_TOUCH:").nth(1) {
             let uuid = after.split(']').next().unwrap_or_default().trim().to_string();
             if !uuid.is_empty() {
@@ -274,8 +386,8 @@ pub(crate) async fn apps_gate(
                 {
                     blocks.push(ContentBlock::ToolUse {
                         id: "mock_tu_2".to_string(),
-                        name: "update_application".to_string(),
-                        input: json!({ "id": uuid, "fields": { "verdict_score": 8 } }),
+                        name: "update_progress".to_string(),
+                        input: json!({ "application_id": uuid, "note": "mock touch note", "verdict_score": 8 }),
                     });
                 } else {
                     blocks.push(ContentBlock::Text { text: "mock app touch: run ended".to_string() });
@@ -301,12 +413,12 @@ pub(crate) async fn apps_gate(
                         input: json!({ "id": uuid, "take_ownership": true }),
                     });
                 } else if marker_lines(&tool_results, &uuid, "write") == 1
-                    && tools.iter().any(|t| t.name == "update_application")
+                    && tools.iter().any(|t| t.name == "update_progress")
                 {
                     blocks.push(ContentBlock::ToolUse {
                         id: "mock_tu_2".to_string(),
-                        name: "update_application".to_string(),
-                        input: json!({ "id": uuid, "fields": { "verdict_score": 8 } }),
+                        name: "update_progress".to_string(),
+                        input: json!({ "application_id": uuid, "note": "mock take note", "verdict_score": 8 }),
                     });
                 } else {
                     blocks.push(ContentBlock::Text { text: "mock app take: run ended".to_string() });
@@ -391,6 +503,26 @@ fn at_turn_start(messages: &[Message]) -> bool {
             !messages.iter().skip(i + 1).any(|m| m.content.iter().any(|b| matches!(b, ContentBlock::ToolResult { .. })))
         }
         None => false,
+    }
+}
+
+fn run_tool_results(messages: &[Message]) -> Vec<(String, bool)> {
+    let start = messages.iter().rposition(|m| {
+        matches!(m.role, MessageRole::User) && m.content.iter().any(|b| matches!(b, ContentBlock::Text { .. }))
+    });
+    match start {
+        Some(i) => messages
+            .iter()
+            .skip(i + 1)
+            .flat_map(|m| m.content.iter())
+            .filter_map(|b| match b {
+                ContentBlock::ToolResult { content, is_error, .. } => {
+                    Some((content.as_str().unwrap_or_default().to_string(), *is_error))
+                }
+                _ => None,
+            })
+            .collect(),
+        None => Vec::new(),
     }
 }
 

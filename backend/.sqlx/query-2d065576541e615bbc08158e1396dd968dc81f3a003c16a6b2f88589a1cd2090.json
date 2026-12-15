@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO applications (\n            id, company_name, job_title, action_state, outcome,\n            verdict_score, company_score, boilerplate, integrity, energy_draw,\n            normalized_role, seniority, work_arrangement, employment_type, location,\n            job_description_text, discovery_source, industry, company_size, applicants,\n            commute_minutes, compensation_listed, job_posting_url, date_posted, date_applied,\n            next_action, nudge_count, created_at, revision, date_last_activity\n        )\n        VALUES (\n            ?, -- id\n            ?, -- company_name\n            ?, -- job_title\n            ?, -- action_state\n            ?, -- outcome\n            ?, -- verdict_score\n            ?, -- company_score\n            ?, -- boilerplate\n            ?, -- integrity\n            ?, -- energy_draw\n            ?, -- normalized_role\n            ?, -- seniority\n            ?, -- work_arrangement\n            ?, -- employment_type\n            ?, -- location\n            ?, -- job_description_text\n            ?, -- discovery_source\n            ?, -- industry\n            ?, -- company_size\n            ?, -- applicants\n            ?, -- commute_minutes\n            ?, -- compensation_listed\n            ?, -- job_posting_url\n            ?, -- date_posted\n            ?, -- date_applied\n            ?, -- next_action\n            ?, -- nudge_count\n            ?, -- created_at\n            ?, -- revision\n            ?   -- date_last_activity\n        )\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 30
+    },
+    "nullable": []
+  },
+  "hash": "2d065576541e615bbc08158e1396dd968dc81f3a003c16a6b2f88589a1cd2090"
+}

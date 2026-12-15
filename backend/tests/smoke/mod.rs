@@ -12,7 +12,23 @@ async fn post_applications_200() {
     let (status, body) = post_json_status(
         &client,
         &format!("{base_url}/applications"),
-        &serde_json::json!({ "company_name": marker, "job_title": "Smoke Role", "action_state": "to_apply" }),
+        &serde_json::json!({
+            "company_name": marker,
+            "job_title": "Smoke Role",
+            "action_state": "to_apply",
+            "verdict_score": 5.0,
+            "company_score": 5.0,
+            "boilerplate": "medium",
+            "integrity": "mixed",
+            "energy_draw": "medium",
+            "normalized_role": "smoke role",
+            "seniority": "general",
+            "work_arrangement": "remote",
+            "employment_type": "full_time",
+            "location": "Smoke City",
+            "job_description_text": "Smoke JD text",
+            "discovery_source": "other"
+        }),
     )
     .await;
 
@@ -83,10 +99,10 @@ async fn get_tools_200() {
         ),
     );
     let app_tools = applications["tools"].as_array().expect("the Applications bag carries a tools array: {value}");
-    assert_eq!(app_tools.len(), 4, "the Applications bag holds exactly 4 tools: {value}");
+    assert_eq!(app_tools.len(), 5, "the Applications bag holds exactly 5 tools: {value}");
     asserts::field(
         &value,
-        "/bags/0/tools/1",
+        "/bags/0/tools/2",
         &serde_json::json!({
             "name": "get_application",
             "continues": false,
@@ -107,34 +123,84 @@ async fn get_tools_200() {
     );
     asserts::field(
         &value,
-        "/bags/0/tools/3",
+        "/bags/0/tools/1",
         &serde_json::json!({
-            "name": "update_application",
+            "name": "edit_job_details",
             "continues": false,
             "records_calibration": false,
-            "description": "Partially updates an existing application. Only the fields present in `fields` are changed: an absent field is untouched, a value sets the column, and an explicit null on a numeric field clears the column to NULL (on the other fields, null behaves like absent). Any real change — including a clear — bumps the application's revision, a no-op does not. Returns the updated record. Updating an application also links it to this conversation.",
+            "description": "Corrects rare static facts about the job posting itself — what the job IS, not what happened to it. Use when a recorded fact about the posting is wrong or better information arrives: role classification, industry, company size, seniority, work arrangement, location, employment type, commute, listed compensation, applicant count (birth snapshot), the archived JD text, and the posting URL. This tool structurally cannot touch lifecycle state, stages, outcomes, scores, verdicts, identity fields (company_name/job_title are owned solely by create_application), sourcing/application-input fields, or date_posted (immutable, create-only) — anything that *happened* belongs in update_progress. Sparse patch: only params you pass are changed; an explicit null clears a nullable column to NULL; an absent param is untouched. An optional `note` is appended to the activity log like everywhere else and stamps date_last_activity when supplied. Bumps the application's revision when anything actually changed; a no-op does not. You must have observed the application at its current revision first (query_applications or get_application stamps that observation); a stale write is rejected with 'call get_application first'. Updating links the application to this conversation.",
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "id": { "type": "string", "description": "The application id (UUID) to update." },
-                    "fields": {
-                        "type": "object",
-                        "description": "The fields to set; only listed fields are changed.",
-                        "properties": {
-                            "company_name": { "type": "string" },
-                            "job_title": { "type": "string" },
-                            "company_score": { "type": ["number", "null"], "description": "Your score for the company, 1.0-10.0; null clears." },
-                            "verdict_score": { "type": ["number", "null"], "description": "LLM verdict score, 1.0-10.0; null clears." },
-                            "discovery_source": { "type": ["string", "null"], "enum": ["linkedin", "indeed", "company_site", "referral", "agency", "walk_in", "other", null] },
-                            "resume_version": { "type": ["string", "null"] },
-                            "job_description_text": { "type": ["string", "null"] },
-                            "applicants": { "type": ["integer", "null"] },
-                            "cover_letter_type": { "type": ["string", "null"], "enum": ["none", "template", "light_edit", "tailored", null] },
-                            "date_applied": { "type": ["string", "null"], "description": "YYYY-MM-DD, optionally with HH:MM:SS, UTC." }
-                        }
-                    }
+                    "application_id": { "type": "string", "description": "The application id (UUID) to correct." },
+                    "note": { "type": ["string", "null"], "description": "Optional; when supplied, appended to the activity log as '[YYYY-MM-DD] <note>' and date_last_activity is stamped." },
+                    "normalized_role": { "type": ["string", "null"], "description": "Standardized category for analytics GROUP BY. Null clears." },
+                    "industry": { "type": ["string", "null"], "description": "Inferred industry of the company. Null clears." },
+                    "company_size": { "type": ["string", "null"], "enum": ["1-10", "11-50", "51-250", "251-1000", "1000+", "unknown", null] },
+                    "seniority": { "type": ["string", "null"], "enum": ["entry", "mid", "senior", "lead_mgmt", "general", null] },
+                    "work_arrangement": { "type": ["string", "null"], "enum": ["onsite", "hybrid", "remote", null] },
+                    "location": { "type": ["string", "null"], "description": "City/region. Null clears." },
+                    "employment_type": { "type": ["string", "null"], "enum": ["full_time", "part_time", "contract", "shift_temp", null] },
+                    "commute_minutes": { "type": ["integer", "null"], "description": "One-way estimated commute in minutes. Null clears." },
+                    "compensation_listed": { "type": ["string", "null"], "description": "Raw salary/hourly string or range. Null clears." },
+                    "applicants": { "type": ["integer", "null"], "description": "Applicant count as listed (birth snapshot, correction-only). Null clears." },
+                    "job_description_text": { "type": ["string", "null"], "description": "Full archived JD text. Null clears." },
+                    "job_posting_url": { "type": ["string", "null"], "description": "Link to live or archived posting. Null clears." }
                 },
-                "required": ["id", "fields"]
+                "required": ["application_id"]
+            }
+        }),
+    );
+    asserts::field(
+        &value,
+        "/bags/0/tools/4",
+        &serde_json::json!({
+            "name": "update_progress",
+            "continues": false,
+            "records_calibration": false,
+            "description": "Records that something happened to an existing application: a reply arrived, an interview was scheduled/held/failed, a trial or code challenge was completed, a follow-up was sent, a verdict was formed or revised, or the application reached a terminal outcome. `note` is required on every call and is appended to the activity log as '[YYYY-MM-DD] <note>' — every call leaves a dated trail. All other params are optional: pass only what this event establishes; absent params stay untouched (an explicit null behaves like absent). The backend owns the lifecycle invariants: passing `outcome` forces action_state='closed' and clears next_action even if you omit them; a live (non-closed, non-reopened) action_state forces outcome NULL; 'reopened' preserves the last terminal outcome on record — reopening an application whose outcome is NULL is rejected loudly (it never reached one), and closing without an outcome on record is likewise rejected. `date_first_response` auto-fills with today when it is still NULL and this call carries employer-side evidence (a stage status other than not_applicable, an outcome, rejection fields, or offer details); an explicit value always wins. date_last_activity is stamped on every call. Counters are increments, never absolute values (`sent_nudge` bumps nudge_count and stamps date_last_nudge; `trial_minutes_spent` adds to trial_effort_minutes). Stage labels map for you: not_applicable→0, scheduled→1, passed→2, failed→-1 (0 is settable — a stage that never existed for this application). You must have observed the application at its current revision first (query_applications or get_application stamps that observation; your own writes count too); a stale write is rejected with 'call get_application first'. Updating links the application to this conversation.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "application_id": { "type": "string", "description": "The application id (UUID) to update." },
+                    "note": { "type": "string", "description": "Required on every call; appended to the activity log as '[YYYY-MM-DD] <note>'." },
+                    "action_state": { "type": ["string", "null"], "enum": ["to_apply", "ball_in_our_court", "awaiting_reply", "closed", "reopened", null], "description": "The lifecycle state this event establishes. 'reopened' carries history: the prior terminal outcome is preserved." },
+                    "next_action": { "type": ["string", "null"], "description": "Specific pending task when action_state requires user action. Forced NULL when the resulting state is 'awaiting_reply' or 'closed'." },
+                    "date_applied": { "type": ["string", "null"], "description": "YYYY-MM-DD, optionally with HH:MM:SS, UTC — correction path for the application date." },
+                    "date_first_response": { "type": ["string", "null"], "description": "YYYY-MM-DD of the first non-automated response from them. Explicit value always wins over the auto-set predicate." },
+                    "stage_updates": {
+                        "type": ["array", "null"],
+                        "description": "Stage movements this event establishes; entries apply in order and a later entry for the same stage wins.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "stage": { "type": "string", "enum": ["screen", "interview_1", "interview_2", "interview_3", "trial"] },
+                                "status": { "type": "string", "enum": ["not_applicable", "scheduled", "passed", "failed"], "description": "Maps to the tristate column: not_applicable→0, scheduled→1, passed→2, failed→-1." }
+                            },
+                            "required": ["stage", "status"]
+                        }
+                    },
+                    "sent_nudge": { "type": ["boolean", "null"], "description": "True records a follow-up nudge: the backend increments nudge_count and stamps date_last_nudge with today." },
+                    "trial_minutes_spent": { "type": ["integer", "null"], "description": "Minutes added to trial_effort_minutes by this event (increment, must be positive)." },
+                    "outcome": { "type": ["string", "null"], "enum": ["offer_accepted", "offer_declined", "rejected", "withdrawn", "ghosted", null], "description": "Terminal outcome reached. Passing it forces action_state='closed' and clears next_action." },
+                    "rejection_reason_enum": { "type": ["string", "null"], "enum": ["automated", "filled_internally", "underqualified", "overqualified", "salary_mismatch", "location_schedule", "cancelled", "unknown", null] },
+                    "rejection_wording": { "type": ["string", "null"], "description": "Verbatim snippet/text from the rejection message." },
+                    "offer_details": { "type": ["string", "null"], "description": "Final compensation, terms, and reason if declined. An offer *received* is not an outcome — record it with action_state='ball_in_our_court' + next_action instead." },
+                    "interview_key_takeaway": { "type": ["string", "null"], "description": "High-signal summary of core questions/friction (1-2 sentences)." },
+                    "vibe_user_to_company_score": { "type": ["number", "null"], "description": "How much you wanted to work with them after talking, 1.0-10.0." },
+                    "vibe_company_to_user_score": { "type": ["number", "null"], "description": "How engaged/receptive they seemed toward you, 1.0-10.0." },
+                    "verdict_score": { "type": ["number", "null"], "description": "Aggregate verdict score, 1.0-10.0 — forming or revising the verdict is an event; it flows through this trail." },
+                    "boilerplate": { "type": ["string", "null"], "enum": ["low", "medium", "high", null], "description": "Information density of the listing read (Part A)." },
+                    "integrity": { "type": ["string", "null"], "enum": ["performed", "mixed", "substantiated", null], "description": "Substantiated-vs-performed values in the posting (Part B)." },
+                    "energy_draw": { "type": ["string", "null"], "enum": ["low", "medium", "high", null], "description": "Cognitive-load draw of the role vs your background." },
+                    "application_method": { "type": ["string", "null"], "enum": ["easy_apply", "ats_portal", "direct_email", "in_person", null] },
+                    "referral_contact": { "type": ["string", "null"], "description": "Name/role if referred, else leave unset." },
+                    "resume_version": { "type": ["string", "null"], "description": "e.g. 'v2.1-general', 'v3.0-ops'." },
+                    "cover_letter_type": { "type": ["string", "null"], "enum": ["none", "template", "light_edit", "tailored", null] },
+                    "work_sample_sent": { "type": ["string", "null"], "description": "Description/link of portfolio or proof-of-work." },
+                    "prep_time_minutes": { "type": ["integer", "null"], "description": "Total minutes spent preparing/submitting." }
+                },
+                "required": ["application_id", "note"]
             }
         }),
     );
@@ -145,37 +211,59 @@ async fn get_tools_200() {
             "name": "create_application",
             "continues": false,
             "records_calibration": false,
-            "description": "Creates a new application record from the given fields, links it to this conversation, and returns the created record. Linking is a user convenience: it lets the user find, from an application, the conversations about it (a conversation's links are listed by query_applications with linked_only). Linking is non-authoritative — it does not track the application or deliver updates; the application's revision and your own observations govern. Links can also be removed by the user from the UI at any time; a missing link is not an error.",
+            "description": "Creates a new application record and links it to this conversation. Use once per job, when a new opportunity enters tracking: the facts about the posting plus its lifecycle origin. Everything that *happens* afterwards — replies, interviews, outcomes, verdict revisions — is logged through update_progress; rare corrections to static posting facts go through edit_job_details. The dossier is a quality contract (rows exist only for apply-worthy applications): the assessment fields (verdict_score, company_score, boilerplate, integrity, energy_draw), the classification fields (normalized_role, seniority, work_arrangement, employment_type, location), job_description_text, and discovery_source are all required — fetch or ask rather than fabricate. action_state is required with the full lifecycle enum; creating as 'closed'/'reopened' additionally requires `outcome` (the database enforces this). The backend generates the id, initializes stage columns to NULL ('not yet reached'), nudge_count to 0, revision to 1, and stamps created_at and date_last_activity. Linking is a user convenience: it lets the user find, from an application, the conversations about it (a conversation's links are listed by query_applications with linked_only). Linking is non-authoritative — it does not track the application or deliver updates; the application's revision and your own observations govern. Links can also be removed by the user from the UI at any time; a missing link is not an error.",
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "fields": {
-                        "type": "object",
-                        "description": "The application fields to create.",
-                        "properties": {
-                            "company_name": { "type": "string" },
-                            "job_title": { "type": "string" },
-                            "action_state": { "type": "string", "enum": ["to_apply", "ball_in_our_court", "awaiting_reply", "closed", "reopened"] },
-                            "outcome": { "type": ["string", "null"], "enum": ["offer_accepted", "offer_declined", "rejected", "withdrawn", "ghosted", null] },
-                            "company_score": { "type": ["number", "null"], "description": "Your score for the company, 1.0-10.0." },
-                            "verdict_score": { "type": ["number", "null"], "description": "LLM verdict score, 1.0-10.0." },
-                            "discovery_source": { "type": ["string", "null"], "enum": ["linkedin", "indeed", "company_site", "referral", "agency", "walk_in", "other", null] },
-                            "resume_version": { "type": ["string", "null"] },
-                            "job_description_text": { "type": ["string", "null"] },
-                            "applicants": { "type": ["integer", "null"] },
-                            "cover_letter_type": { "type": ["string", "null"], "enum": ["none", "template", "light_edit", "tailored", null] },
-                            "date_applied": { "type": ["string", "null"], "description": "YYYY-MM-DD, optionally with HH:MM:SS, UTC." }
-                        },
-                        "required": ["company_name", "job_title", "action_state"]
-                    }
+                    "company_name": { "type": "string" },
+                    "job_title": { "type": "string" },
+                    "action_state": { "type": "string", "enum": ["to_apply", "ball_in_our_court", "awaiting_reply", "closed", "reopened"], "description": "The lifecycle origin state. 'closed'/'reopened' require `outcome` in the same call." },
+                    "outcome": { "type": ["string", "null"], "enum": ["offer_accepted", "offer_declined", "rejected", "withdrawn", "ghosted", null], "description": "Required when action_state is 'closed'/'reopened'; otherwise leave unset for a live application." },
+                    "verdict_score": { "type": "number", "description": "Your aggregate apply-worthy verdict, 1.0-10.0 (one decimal convention). Revisable via update_progress." },
+                    "company_score": { "type": "number", "description": "Rating of the company itself (rating site or LLM estimate), 1.0-10.0. Create-only: no tool revises it later." },
+                    "boilerplate": { "type": "string", "enum": ["low", "medium", "high"], "description": "Information density of the listing read (Part A): high = mostly boilerplate." },
+                    "integrity": { "type": "string", "enum": ["performed", "mixed", "substantiated"], "description": "Substantiated-vs-performed values in the posting (Part B)." },
+                    "energy_draw": { "type": "string", "enum": ["low", "medium", "high"], "description": "Cognitive-load draw of the role vs your background." },
+                    "normalized_role": { "type": "string", "description": "Standardized category for analytics GROUP BY, e.g. 'backend_engineer'." },
+                    "seniority": { "type": "string", "enum": ["entry", "mid", "senior", "lead_mgmt", "general"] },
+                    "work_arrangement": { "type": "string", "enum": ["onsite", "hybrid", "remote"] },
+                    "employment_type": { "type": "string", "enum": ["full_time", "part_time", "contract", "shift_temp"] },
+                    "location": { "type": "string", "description": "City/region of the role." },
+                    "job_description_text": { "type": "string", "description": "The full archived JD text — fetch or ask before creating; title-only tracking is impossible by design." },
+                    "discovery_source": { "type": "string", "enum": ["linkedin", "indeed", "company_site", "referral", "agency", "walk_in", "other"] },
+                    "industry": { "type": ["string", "null"], "description": "Inferred industry of the company." },
+                    "company_size": { "type": ["string", "null"], "enum": ["1-10", "11-50", "51-250", "251-1000", "1000+", "unknown", null] },
+                    "applicants": { "type": ["integer", "null"], "description": "Applicant count as listed at discovery (birth snapshot)." },
+                    "commute_minutes": { "type": ["integer", "null"], "description": "One-way estimated commute in minutes." },
+                    "compensation_listed": { "type": ["string", "null"], "description": "Raw salary/hourly string or range as listed." },
+                    "job_posting_url": { "type": ["string", "null"] },
+                    "date_posted": { "type": ["string", "null"], "description": "YYYY-MM-DD the posting went live. Create-only: immutable afterwards." },
+                    "date_applied": { "type": ["string", "null"], "description": "YYYY-MM-DD, optionally with HH:MM:SS, UTC — set only if already applied; otherwise update_progress owns the timeline." },
+                    "next_action": { "type": ["string", "null"], "description": "Specific pending task when action_state requires user action ('ball_in_our_court'). Forced NULL for 'awaiting_reply' (a state that waits on them has no pending task of ours)." }
                 },
-                "required": ["fields"]
+                "required": [
+                    "company_name",
+                    "job_title",
+                    "action_state",
+                    "verdict_score",
+                    "company_score",
+                    "boilerplate",
+                    "integrity",
+                    "energy_draw",
+                    "normalized_role",
+                    "seniority",
+                    "work_arrangement",
+                    "employment_type",
+                    "location",
+                    "job_description_text",
+                    "discovery_source"
+                ]
             }
         }),
     );
     asserts::field(
         &value,
-        "/bags/0/tools/2",
+        "/bags/0/tools/3",
         &serde_json::json!({
             "name": "query_applications",
             "continues": false,

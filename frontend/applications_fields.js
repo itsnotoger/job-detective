@@ -1,15 +1,13 @@
 /// <reference path="./global.d.ts" />
 /**
  * Shared Application field sets + display formatters (mirrors the backend wire
- * format: ApplicationInput for create, ApplicationUpdate for edit, migration
- * 0034's 51-column record for display).
+ * format: the full ApplicationInput dossier for create, ApplicationUpdate for
+ * edit, migration 0034's 51-column record for display).
  *
  * Rule: the UI offers exactly the fields the backend accepts. Fields the
  * backend ignores (serde drops unknown keys) are not offered, so nothing in
  * the UI is a silent no-op.
  */
-
-// Enum vocabularies mirroring the SQL CHECK sets (migration 0034).
 
 /** @type {Array<string>} */
 const APPS_ACTION_STATES = [
@@ -43,31 +41,57 @@ const APPS_DISCOVERY_SOURCES = [
 /** @type {Array<string>} */
 const APPS_COVER_LETTER_TYPES = ["none", "template", "light_edit", "tailored"];
 
-// Create form (POST /applications)
-
 /** @type {Array<keyof Application>} */
-const APPS_CREATE_REQUIRED_TEXT = ["company_name", "job_title"];
-
-/** @type {Array<keyof Application>} */
-const APPS_CREATE_OPTIONAL_TEXT = [
-	"resume_version",
-	"date_applied",
+const APPS_CREATE_REQUIRED_TEXT = [
+	"company_name",
+	"job_title",
+	"normalized_role",
+	"location",
 	"job_description_text",
 ];
 
 /** @type {Array<keyof Application>} */
-const APPS_CREATE_SELECTS = [
-	"action_state",
-	"outcome",
-	"discovery_source",
-	"cover_letter_type",
+const APPS_CREATE_OPTIONAL_TEXT = [
+	"industry",
+	"compensation_listed",
+	"job_posting_url",
+	"date_posted",
+	"date_applied",
+	"next_action",
 ];
 
-/** @type {Array<keyof Application>} */
-const APPS_CREATE_SCORE_FIELDS = ["company_score", "verdict_score"];
+/**
+ * @type {Array<keyof Application>}
+ */
+const APPS_CREATE_LIFECYCLE_SELECTS = ["action_state", "outcome"];
 
-/** @type {Array<keyof Application>} */
-const APPS_CREATE_COUNT_FIELDS = ["applicants"];
+/**
+ * @type {Array<keyof Application>}
+ */
+const APPS_CREATE_REQUIRED_SELECTS = [
+	"discovery_source",
+	"boilerplate",
+	"integrity",
+	"energy_draw",
+	"seniority",
+	"work_arrangement",
+	"employment_type",
+];
+
+/**
+ * @type {Array<keyof Application>}
+ */
+const APPS_CREATE_OPTIONAL_SELECTS = ["company_size"];
+
+/**
+ * @type {Array<keyof Application>}
+ */
+const APPS_CREATE_SCORE_FIELDS = ["verdict_score", "company_score"];
+
+/**
+ * @type {Array<keyof Application>}
+ */
+const APPS_CREATE_COUNT_FIELDS = ["applicants", "commute_minutes"];
 
 // Edit form (PUT /applications/:id)
 
@@ -329,7 +353,9 @@ window.APPS_DISCOVERY_SOURCES = APPS_DISCOVERY_SOURCES;
 window.APPS_COVER_LETTER_TYPES = APPS_COVER_LETTER_TYPES;
 window.APPS_CREATE_REQUIRED_TEXT = APPS_CREATE_REQUIRED_TEXT;
 window.APPS_CREATE_OPTIONAL_TEXT = APPS_CREATE_OPTIONAL_TEXT;
-window.APPS_CREATE_SELECTS = APPS_CREATE_SELECTS;
+window.APPS_CREATE_LIFECYCLE_SELECTS = APPS_CREATE_LIFECYCLE_SELECTS;
+window.APPS_CREATE_REQUIRED_SELECTS = APPS_CREATE_REQUIRED_SELECTS;
+window.APPS_CREATE_OPTIONAL_SELECTS = APPS_CREATE_OPTIONAL_SELECTS;
 window.APPS_CREATE_SCORE_FIELDS = APPS_CREATE_SCORE_FIELDS;
 window.APPS_CREATE_COUNT_FIELDS = APPS_CREATE_COUNT_FIELDS;
 window.APPS_EDIT_TEXT_FIELDS = APPS_EDIT_TEXT_FIELDS;

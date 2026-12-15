@@ -11,6 +11,9 @@ use std::sync::Arc;
 mod messages;
 pub use messages::{delete_message, delete_run, update_message};
 
+mod tool_writes;
+pub use tool_writes::{apply_job_details_edit, apply_progress_update};
+
 pub async fn create_application(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<ApplicationInput>,
@@ -26,14 +29,18 @@ pub async fn create_application_row<'e, E: Executor<'e, Database = sqlx::Sqlite>
     let app_id = uuid::Uuid::new_v4().to_string();
 
     let created_at = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    let date_last_activity = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let next_action = if fields.action_state == "awaiting_reply" { None } else { fields.next_action.clone() };
 
     sqlx::query!(
         r#"
         INSERT INTO applications (
             id, company_name, job_title, action_state, outcome,
-            company_score, verdict_score, discovery_source, resume_version,
-            job_description_text, applicants, cover_letter_type, date_applied,
-            nudge_count, created_at, revision
+            verdict_score, company_score, boilerplate, integrity, energy_draw,
+            normalized_role, seniority, work_arrangement, employment_type, location,
+            job_description_text, discovery_source, industry, company_size, applicants,
+            commute_minutes, compensation_listed, job_posting_url, date_posted, date_applied,
+            next_action, nudge_count, created_at, revision, date_last_activity
         )
         VALUES (
             ?, -- id
@@ -41,17 +48,31 @@ pub async fn create_application_row<'e, E: Executor<'e, Database = sqlx::Sqlite>
             ?, -- job_title
             ?, -- action_state
             ?, -- outcome
-            ?, -- company_score
             ?, -- verdict_score
-            ?, -- discovery_source
-            ?, -- resume_version
+            ?, -- company_score
+            ?, -- boilerplate
+            ?, -- integrity
+            ?, -- energy_draw
+            ?, -- normalized_role
+            ?, -- seniority
+            ?, -- work_arrangement
+            ?, -- employment_type
+            ?, -- location
             ?, -- job_description_text
+            ?, -- discovery_source
+            ?, -- industry
+            ?, -- company_size
             ?, -- applicants
-            ?, -- cover_letter_type
+            ?, -- commute_minutes
+            ?, -- compensation_listed
+            ?, -- job_posting_url
+            ?, -- date_posted
             ?, -- date_applied
+            ?, -- next_action
             ?, -- nudge_count
             ?, -- created_at
-            ?  -- revision
+            ?, -- revision
+            ?   -- date_last_activity
         )
         "#,
         app_id,
@@ -59,17 +80,31 @@ pub async fn create_application_row<'e, E: Executor<'e, Database = sqlx::Sqlite>
         fields.job_title,
         fields.action_state,
         fields.outcome,
-        fields.company_score,
         fields.verdict_score,
-        fields.discovery_source,
-        fields.resume_version,
+        fields.company_score,
+        fields.boilerplate,
+        fields.integrity,
+        fields.energy_draw,
+        fields.normalized_role,
+        fields.seniority,
+        fields.work_arrangement,
+        fields.employment_type,
+        fields.location,
         fields.job_description_text,
+        fields.discovery_source,
+        fields.industry,
+        fields.company_size,
         fields.applicants,
-        fields.cover_letter_type,
+        fields.commute_minutes,
+        fields.compensation_listed,
+        fields.job_posting_url,
+        fields.date_posted,
         fields.date_applied,
+        next_action,
         0i64,
         created_at,
-        1i64
+        1i64,
+        date_last_activity
     )
     .execute(db)
     .await?;
@@ -140,17 +175,6 @@ pub async fn fetch_application<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
     .map_err(crate::error::AppError::DatabaseError)?;
 
     row.ok_or_else(|| crate::error::AppError::NotFound(format!("application {id} not found")))
-}
-
-pub async fn fetch_application_revision<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
-    db: E,
-    id: &str,
-) -> AppResult<Option<i64>> {
-    let revision: Option<i64> = sqlx::query_scalar!("SELECT revision FROM applications WHERE id = ?", id)
-        .fetch_optional(db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-    Ok(revision)
 }
 
 pub async fn get_application(
