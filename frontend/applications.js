@@ -57,14 +57,14 @@ function buildAppStateBadge(state) {
 }
 
 /**
- * @param {number | null} value
+ * @param {string | null} value
  * @returns {string}
  */
 function appStageCellClass(value) {
-	if (value === 1) return " apps-stage-scheduled";
-	if (value === 2) return " apps-stage-passed";
-	if (value === -1) return " apps-stage-failed";
-	if (value === 0) return " apps-stage-na";
+	if (value === "scheduled") return " apps-stage-scheduled";
+	if (value === "passed") return " apps-stage-passed";
+	if (value === "failed") return " apps-stage-failed";
+	if (value === "not_applicable") return " apps-stage-na";
 	return "";
 }
 
@@ -76,7 +76,7 @@ function buildAppStageStrip(app) {
 	const wrap = document.createElement("span");
 	wrap.className = "apps-stages";
 	for (const field of APPS_STAGE_COLUMNS) {
-		const value = /** @type {number | null} */ (app[field]);
+		const value = /** @type {string | null} */ (app[field]);
 		const cell = document.createElement("span");
 		cell.className = `apps-stage-cell${appStageCellClass(value)}`;
 		cell.innerText = formatAppStageGlyph(value);
@@ -98,7 +98,7 @@ function appDetailValue(app, field) {
 		return formatAppScore(/** @type {number | null} */ (value));
 	}
 	if (APPS_STAGE_COLUMNS.includes(field)) {
-		return formatAppStage(/** @type {number | null} */ (value));
+		return formatAppStage(/** @type {string | null} */ (value));
 	}
 	return formatAppFieldValue(value);
 }

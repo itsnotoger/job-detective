@@ -21,8 +21,8 @@ declare const APPS_LIST_COLUMNS: Array<string>;
 declare const APPS_STAGE_COLUMNS: Array<keyof Application>;
 declare function formatAppFieldValue(value: unknown): string;
 declare function formatAppScore(value: number | null): string;
-declare function formatAppStage(value: number | null): string;
-declare function formatAppStageGlyph(value: number | null): string;
+declare function formatAppStage(value: string | null): string;
+declare function formatAppStageGlyph(value: string | null): string;
 declare function formatAppDateTime(value: string | null): string;
 declare function readAppFieldText(form: HTMLFormElement, name: string): string;
 declare function readAppFieldSelect(
@@ -60,8 +60,8 @@ declare interface Window {
 	APPS_STAGE_COLUMNS: Array<keyof Application>;
 	formatAppFieldValue(value: unknown): string;
 	formatAppScore(value: number | null): string;
-	formatAppStage(value: number | null): string;
-	formatAppStageGlyph(value: number | null): string;
+	formatAppStage(value: string | null): string;
+	formatAppStageGlyph(value: string | null): string;
 	formatAppDateTime(value: string | null): string;
 	readAppFieldText(form: HTMLFormElement, name: string): string;
 	readAppFieldSelect(form: HTMLFormElement, name: string): string;

@@ -210,11 +210,11 @@ pub struct ApplicationListItem {
     pub next_action: Option<String>,
     pub nudge_count: Option<i64>,
     pub date_last_nudge: Option<String>,
-    pub stage_screen: Option<i64>,
-    pub stage_interview_1: Option<i64>,
-    pub stage_interview_2: Option<i64>,
-    pub stage_interview_3: Option<i64>,
-    pub stage_trial: Option<i64>,
+    pub stage_screen: Option<String>,
+    pub stage_interview_1: Option<String>,
+    pub stage_interview_2: Option<String>,
+    pub stage_interview_3: Option<String>,
+    pub stage_trial: Option<String>,
     pub trial_effort_minutes: Option<i64>,
     pub revision: i64,
     pub outcome: Option<String>,
@@ -264,11 +264,11 @@ pub struct Application {
     pub next_action: Option<String>,
     pub nudge_count: Option<i64>,
     pub date_last_nudge: Option<String>,
-    pub stage_screen: Option<i64>,
-    pub stage_interview_1: Option<i64>,
-    pub stage_interview_2: Option<i64>,
-    pub stage_interview_3: Option<i64>,
-    pub stage_trial: Option<i64>,
+    pub stage_screen: Option<String>,
+    pub stage_interview_1: Option<String>,
+    pub stage_interview_2: Option<String>,
+    pub stage_interview_3: Option<String>,
+    pub stage_trial: Option<String>,
     pub trial_effort_minutes: Option<i64>,
     pub revision: i64,
     pub outcome: Option<String>,
@@ -339,20 +339,7 @@ impl StringFilter {
     }
 }
 
-/// Maps a wire stage label to its stored tristate integer, mirroring update_progress's StageUpdate
-/// mapping (not_applicable→0, scheduled→1, passed→2, failed→-1). Unknown labels are loud errors —
-/// no silent fallback.
-pub fn stage_label_to_value(label: &str) -> Result<i64, String> {
-    match label {
-        "not_applicable" => Ok(0),
-        "scheduled" => Ok(1),
-        "passed" => Ok(2),
-        "failed" => Ok(-1),
-        other => Err(format!(
-            "stage filter value `{other}` is not a valid stage label — valid labels: not_applicable, scheduled, passed, failed"
-        )),
-    }
-}
+pub const STAGE_LABELS: [&str; 4] = ["not_applicable", "scheduled", "passed", "failed"];
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -409,7 +396,11 @@ impl ApplicationQuery {
         for (field, filter) in stage_filters {
             if let Some(f) = filter {
                 for v in f.values() {
-                    stage_label_to_value(&v).map_err(|e| format!("filter `{field}`: {e}"))?;
+                    if !STAGE_LABELS.contains(&v.as_str()) {
+                        return Err(format!(
+                            "filter `{field}`: stage value `{v}` is not a valid stage label — valid labels: not_applicable, scheduled, passed, failed"
+                        ));
+                    }
                 }
             }
         }
@@ -517,11 +508,11 @@ pub struct ApplicationQueryRow {
     pub next_action: Option<String>,
     pub verdict_score: Option<f64>,
     pub company_score: Option<f64>,
-    pub stage_screen: Option<i64>,
-    pub stage_interview_1: Option<i64>,
-    pub stage_interview_2: Option<i64>,
-    pub stage_interview_3: Option<i64>,
-    pub stage_trial: Option<i64>,
+    pub stage_screen: Option<String>,
+    pub stage_interview_1: Option<String>,
+    pub stage_interview_2: Option<String>,
+    pub stage_interview_3: Option<String>,
+    pub stage_trial: Option<String>,
     pub date_posted: Option<String>,
     pub date_applied: Option<String>,
     pub date_first_response: Option<String>,

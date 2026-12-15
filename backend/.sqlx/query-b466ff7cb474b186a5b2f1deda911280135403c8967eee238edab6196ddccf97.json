@@ -347,7 +347,7 @@
       {
         "name": "stage_screen",
         "ordinal": 31,
-        "type_info": "Integer",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "applications",
@@ -358,7 +358,7 @@
       {
         "name": "stage_interview_1",
         "ordinal": 32,
-        "type_info": "Integer",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "applications",
@@ -369,7 +369,7 @@
       {
         "name": "stage_interview_2",
         "ordinal": 33,
-        "type_info": "Integer",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "applications",
@@ -380,7 +380,7 @@
       {
         "name": "stage_interview_3",
         "ordinal": 34,
-        "type_info": "Integer",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "applications",
@@ -391,7 +391,7 @@
       {
         "name": "stage_trial",
         "ordinal": 35,
-        "type_info": "Integer",
+        "type_info": "Text",
         "origin": {
           "Table": {
             "table": "applications",
