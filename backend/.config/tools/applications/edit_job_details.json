@@ -1,0 +1,23 @@
+{
+  "description": "Corrects rare static facts about the job posting itself — what the job IS, not what happened to it. Use when a recorded fact about the posting is wrong or better information arrives: role classification, industry, company size, seniority, work arrangement, location, employment type, commute, listed compensation, applicant count (birth snapshot), the archived JD text, and the posting URL. This tool structurally cannot touch lifecycle state, stages, outcomes, scores, verdicts, identity fields (company_name/job_title are owned solely by create_application), sourcing/application-input fields, or date_posted (immutable, create-only) — anything that *happened* belongs in update_progress. Sparse patch: only params you pass are changed; an explicit null clears a nullable column to NULL; an absent param is untouched. An optional `note` is appended to the activity log like everywhere else and stamps date_last_activity when supplied. Bumps the application's revision when anything actually changed; a no-op does not. You must have observed the application at its current revision first (query_applications or get_application stamps that observation); a stale write is rejected with 'call get_application first'. Updating links the application to this conversation.",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "application_id": { "type": "string", "description": "The application id (UUID) to correct." },
+      "note": { "type": ["string", "null"], "description": "Optional; when supplied, appended to the activity log as '[YYYY-MM-DD] <note>' and date_last_activity is stamped." },
+      "normalized_role": { "type": ["string", "null"], "description": "Standardized category for analytics GROUP BY. Null clears." },
+      "industry": { "type": ["string", "null"], "description": "Inferred industry of the company. Null clears." },
+      "company_size": { "type": ["string", "null"], "enum": ["1-10", "11-50", "51-250", "251-1000", "1000+", "unknown", null] },
+      "seniority": { "type": ["string", "null"], "enum": ["entry", "mid", "senior", "lead_mgmt", "general", null] },
+      "work_arrangement": { "type": ["string", "null"], "enum": ["onsite", "hybrid", "remote", null] },
+      "location": { "type": ["string", "null"], "description": "City/region. Null clears." },
+      "employment_type": { "type": ["string", "null"], "enum": ["full_time", "part_time", "contract", "shift_temp", null] },
+      "commute_minutes": { "type": ["integer", "null"], "description": "One-way estimated commute in minutes. Null clears." },
+      "compensation_listed": { "type": ["string", "null"], "description": "Raw salary/hourly string or range. Null clears." },
+      "applicants": { "type": ["integer", "null"], "description": "Applicant count as listed (birth snapshot, correction-only). Null clears." },
+      "job_description_text": { "type": ["string", "null"], "description": "Full archived JD text. Null clears." },
+      "job_posting_url": { "type": ["string", "null"], "description": "Link to live or archived posting. Null clears." }
+    },
+    "required": ["application_id"]
+  }
+}

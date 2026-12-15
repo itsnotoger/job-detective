@@ -1,28 +1,50 @@
 {
-  "description": "Creates a new application record from the given fields, links it to this conversation, and returns the created record. Linking is a user convenience: it lets the user find, from an application, the conversations about it (a conversation's links are listed by query_applications with linked_only). Linking is non-authoritative — it does not track the application or deliver updates; the application's revision and your own observations govern. Links can also be removed by the user from the UI at any time; a missing link is not an error.",
+  "description": "Creates a new application record and links it to this conversation. Use once per job, when a new opportunity enters tracking: the facts about the posting plus its lifecycle origin. Everything that *happens* afterwards — replies, interviews, outcomes, verdict revisions — is logged through update_progress; rare corrections to static posting facts go through edit_job_details. The dossier is a quality contract (rows exist only for apply-worthy applications): the assessment fields (verdict_score, company_score, boilerplate, integrity, energy_draw), the classification fields (normalized_role, seniority, work_arrangement, employment_type, location), job_description_text, and discovery_source are all required — fetch or ask rather than fabricate. action_state is required with the full lifecycle enum; creating as 'closed'/'reopened' additionally requires `outcome` (the database enforces this). The backend generates the id, initializes stage columns to NULL ('not yet reached'), nudge_count to 0, revision to 1, and stamps created_at and date_last_activity. Linking is a user convenience: it lets the user find, from an application, the conversations about it (a conversation's links are listed by query_applications with linked_only). Linking is non-authoritative — it does not track the application or deliver updates; the application's revision and your own observations govern. Links can also be removed by the user from the UI at any time; a missing link is not an error.",
   "input_schema": {
     "type": "object",
     "properties": {
-      "fields": {
-        "type": "object",
-        "description": "The application fields to create.",
-        "properties": {
-          "company_name": { "type": "string" },
-          "job_title": { "type": "string" },
-          "action_state": { "type": "string", "enum": ["to_apply", "ball_in_our_court", "awaiting_reply", "closed", "reopened"] },
-          "outcome": { "type": ["string", "null"], "enum": ["offer_accepted", "offer_declined", "rejected", "withdrawn", "ghosted", null] },
-          "company_score": { "type": ["number", "null"], "description": "Your score for the company, 1.0-10.0." },
-          "verdict_score": { "type": ["number", "null"], "description": "LLM verdict score, 1.0-10.0." },
-          "discovery_source": { "type": ["string", "null"], "enum": ["linkedin", "indeed", "company_site", "referral", "agency", "walk_in", "other", null] },
-          "resume_version": { "type": ["string", "null"] },
-          "job_description_text": { "type": ["string", "null"] },
-          "applicants": { "type": ["integer", "null"] },
-          "cover_letter_type": { "type": ["string", "null"], "enum": ["none", "template", "light_edit", "tailored", null] },
-          "date_applied": { "type": ["string", "null"], "description": "YYYY-MM-DD, optionally with HH:MM:SS, UTC." }
-        },
-        "required": ["company_name", "job_title", "action_state"]
-      }
+      "company_name": { "type": "string" },
+      "job_title": { "type": "string" },
+      "action_state": { "type": "string", "enum": ["to_apply", "ball_in_our_court", "awaiting_reply", "closed", "reopened"], "description": "The lifecycle origin state. 'closed'/'reopened' require `outcome` in the same call." },
+      "outcome": { "type": ["string", "null"], "enum": ["offer_accepted", "offer_declined", "rejected", "withdrawn", "ghosted", null], "description": "Required when action_state is 'closed'/'reopened'; otherwise leave unset for a live application." },
+      "verdict_score": { "type": "number", "description": "Your aggregate apply-worthy verdict, 1.0-10.0 (one decimal convention). Revisable via update_progress." },
+      "company_score": { "type": "number", "description": "Rating of the company itself (rating site or LLM estimate), 1.0-10.0. Create-only: no tool revises it later." },
+      "boilerplate": { "type": "string", "enum": ["low", "medium", "high"], "description": "Information density of the listing read (Part A): high = mostly boilerplate." },
+      "integrity": { "type": "string", "enum": ["performed", "mixed", "substantiated"], "description": "Substantiated-vs-performed values in the posting (Part B)." },
+      "energy_draw": { "type": "string", "enum": ["low", "medium", "high"], "description": "Cognitive-load draw of the role vs your background." },
+      "normalized_role": { "type": "string", "description": "Standardized category for analytics GROUP BY, e.g. 'backend_engineer'." },
+      "seniority": { "type": "string", "enum": ["entry", "mid", "senior", "lead_mgmt", "general"] },
+      "work_arrangement": { "type": "string", "enum": ["onsite", "hybrid", "remote"] },
+      "employment_type": { "type": "string", "enum": ["full_time", "part_time", "contract", "shift_temp"] },
+      "location": { "type": "string", "description": "City/region of the role." },
+      "job_description_text": { "type": "string", "description": "The full archived JD text — fetch or ask before creating; title-only tracking is impossible by design." },
+      "discovery_source": { "type": "string", "enum": ["linkedin", "indeed", "company_site", "referral", "agency", "walk_in", "other"] },
+      "industry": { "type": ["string", "null"], "description": "Inferred industry of the company." },
+      "company_size": { "type": ["string", "null"], "enum": ["1-10", "11-50", "51-250", "251-1000", "1000+", "unknown", null] },
+      "applicants": { "type": ["integer", "null"], "description": "Applicant count as listed at discovery (birth snapshot)." },
+      "commute_minutes": { "type": ["integer", "null"], "description": "One-way estimated commute in minutes." },
+      "compensation_listed": { "type": ["string", "null"], "description": "Raw salary/hourly string or range as listed." },
+      "job_posting_url": { "type": ["string", "null"] },
+      "date_posted": { "type": ["string", "null"], "description": "YYYY-MM-DD the posting went live. Create-only: immutable afterwards." },
+      "date_applied": { "type": ["string", "null"], "description": "YYYY-MM-DD, optionally with HH:MM:SS, UTC — set only if already applied; otherwise update_progress owns the timeline." },
+      "next_action": { "type": ["string", "null"], "description": "Specific pending task when action_state requires user action ('ball_in_our_court'). Forced NULL for 'awaiting_reply' (a state that waits on them has no pending task of ours)." }
     },
-    "required": ["fields"]
+    "required": [
+      "company_name",
+      "job_title",
+      "action_state",
+      "verdict_score",
+      "company_score",
+      "boilerplate",
+      "integrity",
+      "energy_draw",
+      "normalized_role",
+      "seniority",
+      "work_arrangement",
+      "employment_type",
+      "location",
+      "job_description_text",
+      "discovery_source"
+    ]
   }
 }

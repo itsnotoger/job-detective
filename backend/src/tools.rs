@@ -4,11 +4,11 @@ use std::collections::HashSet;
 use crate::content::ContentBlock;
 use crate::error::AppError;
 use crate::handlers::apps::{
-    apply_application_update, assert_application_exists, create_application_row, escape_like, fetch_application,
-    fetch_application_revision, link_conversation_application, query_applications,
+    apply_job_details_edit, apply_progress_update, create_application_row, escape_like, fetch_application,
+    link_conversation_application, query_applications,
 };
 use crate::llm::Message;
-use crate::models::{Application, ApplicationQuery};
+use crate::models::{Application, ApplicationQuery, JobDetailsEdit, ProgressUpdate};
 use crate::staleness::scan_block_lists;
 use sqlx::sqlite::{SqliteConnection, SqlitePool};
 
@@ -182,6 +182,17 @@ struct QuestionAnswer {
     created_by: Option<String>,
 }
 
+async fn check_write_guard(messages: &[Message], app_id: &str, live_revision: i64) -> Result<(), AppError> {
+    let block_lists: Vec<&[ContentBlock]> = messages.iter().map(|m| m.content.as_slice()).collect();
+    let observed = scan_block_lists(&block_lists).get(app_id).map(|rec| rec.observed).unwrap_or(0);
+    if observed < live_revision {
+        return Err(AppError::ValidationError(format!(
+            "Application {app_id} changed since you last saw it (you observed revision {observed}, live is {live_revision}) — call get_application first."
+        )));
+    }
+    Ok(())
+}
+
 pub async fn execute_tool(
     db: &mut SqliteConnection,
     db_ro: &SqlitePool,
@@ -208,11 +219,8 @@ pub async fn execute_tool(
             Ok(format!("{marker}\n{detail}"))
         }
         "create_application" => {
-            let fields_value = input.get("fields").filter(|v| v.is_object()).ok_or_else(|| {
-                AppError::ValidationError("create_application requires an object `fields`".to_string())
-            })?;
-            let fields: crate::models::ApplicationInput = serde_json::from_value(fields_value.clone())
-                .map_err(|e| AppError::ValidationError(format!("create_application: invalid `fields`: {e}")))?;
+            let fields: crate::models::ApplicationInput = serde_json::from_value(input.clone())
+                .map_err(|e| AppError::ValidationError(format!("create_application: invalid input: {e}")))?;
             let app_id = create_application_row(&mut *db, &fields).await?;
             link_conversation_application(&mut *db, conversation_id, &app_id).await?;
             let app = fetch_application(&mut *db, &app_id).await?;
@@ -221,28 +229,27 @@ pub async fn execute_tool(
                 .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize application: {e}")))?;
             Ok(format!("{marker}\n{detail}"))
         }
-        "update_application" => {
-            let id = input
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| AppError::ValidationError("update_application requires a string `id`".to_string()))?;
-            let fields_value =
-                input.get("fields").cloned().unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
-            let fields: crate::models::ApplicationUpdate = serde_json::from_value(fields_value)
-                .map_err(|e| AppError::ValidationError(format!("update_application: invalid `fields`: {e}")))?;
-            if let Some(live) = fetch_application_revision(&mut *db, id).await? {
-                let block_lists: Vec<&[ContentBlock]> = messages.iter().map(|m| m.content.as_slice()).collect();
-                let observed = scan_block_lists(&block_lists).get(id).map(|rec| rec.observed).unwrap_or(0);
-                if observed < live {
-                    return Err(AppError::ValidationError(format!(
-                        "Application {id} changed since you last saw it (you observed revision {observed}, live is {live}) — call get_application first."
-                    )));
-                }
-            }
-            assert_application_exists(&mut *db, id).await?;
-            apply_application_update(&mut *db, id, &fields).await?;
-            link_conversation_application(&mut *db, conversation_id, id).await?;
-            let app = fetch_application(&mut *db, id).await?;
+        "update_progress" => {
+            let update: ProgressUpdate = serde_json::from_value(input.clone())
+                .map_err(|e| AppError::ValidationError(format!("update_progress: invalid input: {e}")))?;
+            let row = fetch_application(&mut *db, &update.application_id).await?;
+            check_write_guard(messages, &row.id, row.revision).await?;
+            apply_progress_update(&mut *db, &row.id, &row, &update).await?;
+            link_conversation_application(&mut *db, conversation_id, &row.id).await?;
+            let app = fetch_application(&mut *db, &row.id).await?;
+            let marker = format!("@@jd-app {} write observed:{}", app.id, app.revision);
+            let detail = serde_json::to_string(&app)
+                .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize application: {e}")))?;
+            Ok(format!("{marker}\n{detail}"))
+        }
+        "edit_job_details" => {
+            let edit: JobDetailsEdit = serde_json::from_value(input.clone())
+                .map_err(|e| AppError::ValidationError(format!("edit_job_details: invalid input: {e}")))?;
+            let row = fetch_application(&mut *db, &edit.application_id).await?;
+            check_write_guard(messages, &row.id, row.revision).await?;
+            apply_job_details_edit(&mut *db, &row.id, &row, &edit).await?;
+            link_conversation_application(&mut *db, conversation_id, &row.id).await?;
+            let app = fetch_application(&mut *db, &row.id).await?;
             let marker = format!("@@jd-app {} write observed:{}", app.id, app.revision);
             let detail = serde_json::to_string(&app)
                 .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize application: {e}")))?;

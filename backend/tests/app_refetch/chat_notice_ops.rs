@@ -126,14 +126,14 @@ async fn update_guard_blocks_blind_write() {
     let spec = TreeSpec::new("update_guard_blocks")
         .root_user(format!("{} keep this application fresh", mock::app_update(&app_id)))
         .root_assy("mock: hi")
-        .root_tools(["get_application", "update_application"])
+        .root_tools(["get_application", "update_progress"])
         .bump_app(app_id.clone(), json!({ "job_title": "Senior Backend Engineer" }))
         .chat(ChatOp {
             target: "$root_assistant",
             message: "now bump its score",
             user: "",
             assy: "",
-            tools: vec!["get_application".into(), "update_application".into()],
+            tools: vec!["get_application".into(), "update_progress".into()],
         });
     let forest = forest.grow(spec).await;
 
@@ -184,14 +184,10 @@ async fn update_guard_blocks_blind_write() {
         .expect("turn 2 tool_use node has a content array")
         .first()
         .expect("turn 2 tool_use node has a first content block");
-    assert_eq!(
-        tu2_block["name"],
-        json!("update_application"),
-        "the stale model writes without re-fetching: {tu2_block}"
-    );
+    assert_eq!(tu2_block["name"], json!("update_progress"), "the stale model writes without re-fetching: {tu2_block}");
     assert_eq!(
         tu2_block["input"],
-        json!({ "id": app_id, "fields": { "verdict_score": 8 } }),
+        json!({ "application_id": app_id, "note": "mock progress note", "verdict_score": 8 }),
         "the blind write targets the stale application: {tu2_block}"
     );
     let tu2_id = tu2_block["id"].as_str().expect("the ToolUse block carries an id").to_string();
@@ -221,7 +217,7 @@ async fn update_guard_blocks_blind_write() {
     let (status, row) = get_parsed(&forest.client, &format!("{}/applications/{app_id}", forest.base_url)).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&row, "/revision", &json!(2));
-    assert_eq!(row["verdict_score"], Value::Null, "the blocked write must not change the verdict score: {row}");
+    asserts::field(&row, "/verdict_score", &json!(5.0));
 
     let del = delete_app(&forest.client, &forest.base_url, &app_id).await;
     asserts::field(&del, "/links_removed", &json!(0));
@@ -243,14 +239,14 @@ async fn update_guard_passes_after_refetch() {
             mock::app_update(&app_id)
         ))
         .root_assy("mock: hi")
-        .root_tools(["get_application", "update_application"])
+        .root_tools(["get_application", "update_progress"])
         .bump_app(app_id.clone(), json!({ "job_title": "Senior Backend Engineer" }))
         .chat(ChatOp {
             target: "$root_assistant",
             message: "update the score to match the new title",
             user: "",
             assy: "",
-            tools: vec!["get_application".into(), "update_application".into()],
+            tools: vec!["get_application".into(), "update_progress".into()],
         });
     let forest = forest.grow(spec).await;
 
@@ -316,10 +312,10 @@ async fn update_guard_passes_after_refetch() {
         .first()
         .expect("the write tool_use node has a first content block")
         .clone();
-    assert_eq!(write_tu["name"], json!("update_application"), "the second tool call is the write: {write_tu}");
+    assert_eq!(write_tu["name"], json!("update_progress"), "the second tool call is the write: {write_tu}");
     assert_eq!(
         write_tu["input"],
-        json!({ "id": app_id, "fields": { "verdict_score": 8 } }),
+        json!({ "application_id": app_id, "note": "mock progress note", "verdict_score": 8 }),
         "the write targets the application with the intended field: {write_tu}"
     );
 

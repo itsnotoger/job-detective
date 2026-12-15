@@ -47,6 +47,7 @@ const RECOGNIZED_MOCK_STEMS: &[&str] = &[
     "REDACTED",
     // mock/apps.rs
     "APP_UPDATE",
+    "APP_WRITE",
     "APP_REFETCH",
     "APP_QUERY",
     "QUERY_SQL",

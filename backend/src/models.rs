@@ -78,23 +78,103 @@ pub struct ChatResponse {
     pub new_messages: Vec<ApiConversationMessage>,
 }
 
-/// Create payload for `create_application`. Required: company_name, job_title, action_state;
-/// outcome is effectively required when action_state is 'closed'/'reopened' (table lifecycle
-/// CHECK binds state to outcome). Enum columns are plain strings enforced by DB CHECKs.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ApplicationInput {
     pub company_name: String,
     pub job_title: String,
     pub action_state: String,
+    pub verdict_score: f64,
+    pub company_score: f64,
+    pub boilerplate: String,
+    pub integrity: String,
+    pub energy_draw: String,
+    pub normalized_role: String,
+    pub seniority: String,
+    pub work_arrangement: String,
+    pub employment_type: String,
+    pub location: String,
+    pub job_description_text: String,
+    pub discovery_source: String,
     pub outcome: Option<String>,
-    pub company_score: Option<f64>,
-    pub verdict_score: Option<f64>,
-    pub discovery_source: Option<String>,
-    pub resume_version: Option<String>,
-    pub job_description_text: Option<String>,
-    pub applicants: Option<i32>,
-    pub cover_letter_type: Option<String>,
+    pub industry: Option<String>,
+    pub company_size: Option<String>,
+    pub applicants: Option<i64>,
+    pub commute_minutes: Option<i64>,
+    pub compensation_listed: Option<String>,
+    pub job_posting_url: Option<String>,
+    pub date_posted: Option<String>,
     pub date_applied: Option<String>,
+    pub next_action: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StageUpdate {
+    pub stage: String,
+    pub status: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProgressUpdate {
+    pub application_id: String,
+    pub note: String,
+    pub action_state: Option<String>,
+    pub next_action: Option<String>,
+    pub date_applied: Option<String>,
+    pub date_first_response: Option<String>,
+    pub stage_updates: Option<Vec<StageUpdate>>,
+    pub sent_nudge: Option<bool>,
+    pub trial_minutes_spent: Option<i64>,
+    pub outcome: Option<String>,
+    pub rejection_reason_enum: Option<String>,
+    pub rejection_wording: Option<String>,
+    pub offer_details: Option<String>,
+    pub interview_key_takeaway: Option<String>,
+    pub vibe_user_to_company_score: Option<f64>,
+    pub vibe_company_to_user_score: Option<f64>,
+    pub verdict_score: Option<f64>,
+    pub boilerplate: Option<String>,
+    pub integrity: Option<String>,
+    pub energy_draw: Option<String>,
+    pub application_method: Option<String>,
+    pub referral_contact: Option<String>,
+    pub resume_version: Option<String>,
+    pub cover_letter_type: Option<String>,
+    pub work_sample_sent: Option<String>,
+    pub prep_time_minutes: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobDetailsEdit {
+    pub application_id: String,
+    pub note: Option<String>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub normalized_role: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub industry: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub company_size: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub seniority: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub work_arrangement: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub location: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub employment_type: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub commute_minutes: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub compensation_listed: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub applicants: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub job_description_text: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub job_posting_url: Option<Option<String>>,
 }
 
 #[derive(FromRow, Serialize)]
@@ -152,8 +232,7 @@ pub struct ApplicationListItem {
     pub energy_draw: Option<String>,
 }
 
-/// Full record; field order must match the literal SELECT column lists in handlers/apps (sqlx::query_as! requires literal SQL).
-#[derive(FromRow, Serialize, Deserialize)]
+#[derive(Debug, FromRow, Serialize, Deserialize)]
 pub struct Application {
     pub id: String,
     pub company_name: String,
@@ -212,6 +291,9 @@ pub struct MostRecentConversationResponse {
     pub conversation_id: Option<String>,
 }
 
+/// HTTP PUT /applications/:id payload (frontend edit form). Unknown keys are silently ignored here —
+/// an honest `fields_updated: 0` response pinned by integration tests; the strict LLM-tool update
+/// surface lives in ProgressUpdate/JobDetailsEdit.
 #[derive(Deserialize)]
 pub struct ApplicationUpdate {
     pub company_name: Option<String>,

@@ -404,7 +404,11 @@ function isAppsCreateFormDirty() {
 	]) {
 		if (readAppFieldText(form, f).trim() !== "") return true;
 	}
-	for (const f of APPS_CREATE_SELECTS) {
+	for (const f of [
+		...APPS_CREATE_LIFECYCLE_SELECTS,
+		...APPS_CREATE_REQUIRED_SELECTS,
+		...APPS_CREATE_OPTIONAL_SELECTS,
+	]) {
 		if (readAppFieldSelect(form, f) !== "") return true;
 	}
 	return false;
@@ -465,23 +469,44 @@ async function handleAppsCreate(e) {
 		return;
 	}
 	if (outcome !== "") body.outcome = outcome;
-	for (const f of APPS_CREATE_OPTIONAL_TEXT) {
-		const value = readAppFieldText(form, f).trim();
-		if (value !== "") body[f] = value;
+	// Backend forces next_action to NULL at insert when action_state is 'awaiting_reply'; refuse
+	// loudly instead of letting the input vanish silently.
+	if (
+		actionState === "awaiting_reply" &&
+		readAppFieldText(form, "next_action").trim() !== ""
+	) {
+		slot.createError =
+			"next_action is not stored when action_state is 'awaiting_reply' - the backend forces it to NULL at insert. Clear the field or choose a different state.";
+		renderApplicationsView();
+		return;
 	}
-	for (const f of APPS_CREATE_SELECTS) {
+	for (const f of APPS_CREATE_REQUIRED_SELECTS) {
+		const value = readAppFieldSelect(form, f);
+		if (value === "") {
+			slot.createError = `${f} is required.`;
+			renderApplicationsView();
+			return;
+		}
+		body[f] = value;
+	}
+	for (const f of APPS_CREATE_OPTIONAL_SELECTS) {
 		const value = readAppFieldSelect(form, f);
 		if (value !== "") body[f] = value;
 	}
 	for (const f of APPS_CREATE_SCORE_FIELDS) {
 		const raw = readAppFieldText(form, f).trim();
+		if (raw === "") {
+			slot.createError = `${f} is required.`;
+			renderApplicationsView();
+			return;
+		}
 		const err = appScoreValidationError(raw);
 		if (err !== "") {
 			slot.createError = `Invalid ${f}: ${err}.`;
 			renderApplicationsView();
 			return;
 		}
-		if (raw !== "") body[f] = Number(raw);
+		body[f] = Number(raw);
 	}
 	for (const f of APPS_CREATE_COUNT_FIELDS) {
 		const raw = readAppFieldText(form, f).trim();
@@ -492,6 +517,10 @@ async function handleAppsCreate(e) {
 			return;
 		}
 		if (raw !== "") body[f] = Number(raw);
+	}
+	for (const f of APPS_CREATE_OPTIONAL_TEXT) {
+		const value = readAppFieldText(form, f).trim();
+		if (value !== "") body[f] = value;
 	}
 
 	slot.createError = "";

@@ -178,6 +178,7 @@
 .apps-detail-dl dd {
 	margin: 0;
 	color: var(--jd-gray-800);
+	white-space: pre-wrap;
 }
 
 .apps-field-group {
@@ -209,7 +210,8 @@
 	color: var(--jd-red);
 }
 
-.apps-edit-hint {
+.apps-edit-hint,
+.apps-form-hint {
 	font-size: var(--jd-fs-sm);
 	color: var(--jd-gray-500);
 	line-height: 1.5;

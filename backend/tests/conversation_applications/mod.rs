@@ -135,7 +135,7 @@ async fn create_application_tool_links_the_conversation() {
 }
 
 #[tokio::test]
-async fn update_application_tool_links_the_conversation() {
+async fn update_progress_tool_links_the_conversation() {
     let client = Client::new();
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
@@ -145,10 +145,10 @@ async fn update_application_tool_links_the_conversation() {
     let mut forest = Forest::fresh()
         .await
         .grow(
-            TreeSpec::new("Update Application Tool Links The Conversation")
+            TreeSpec::new("Update Progress Tool Links The Conversation")
                 .root_user(mock::app_touch(&app_id))
                 .root_assy("mock app touch: run ended")
-                .root_tools(["get_application", "update_application"]),
+                .root_tools(["get_application", "update_progress"]),
         )
         .await;
     let conv_id = forest.first_conv_id();
@@ -156,15 +156,15 @@ async fn update_application_tool_links_the_conversation() {
     let conv = conversation_value(&client, &base_url, &conv_id).await;
     let names = tool_use_names(&conv);
     assert!(
-        names.contains(&"update_application".to_string()),
-        "the run must have executed update_application (the update arm); tool_use sequence: {names:?}"
+        names.contains(&"update_progress".to_string()),
+        "the run must have executed update_progress (the progress arm); tool_use sequence: {names:?}"
     );
 
-    let linked = forest.linked_apps("Update Application Tool Links The Conversation").await;
+    let linked = forest.linked_apps("Update Progress Tool Links The Conversation").await;
     assert_eq!(
         linked,
         vec![app_id.clone()],
-        "the update_application arm must link exactly the touched app; linked: {linked:?}, app: {app_id}"
+        "the update_progress arm must link exactly the touched app; linked: {linked:?}, app: {app_id}"
     );
 
     forest.delete_app(&app_id).await;
@@ -185,7 +185,7 @@ async fn take_ownership_links_and_writes_without_refetch() {
             TreeSpec::new("Take Ownership Links And Writes Without Refetch")
                 .root_user(mock::app_take(&app_id))
                 .root_assy("mock app take: run ended")
-                .root_tools(["get_application", "update_application"]),
+                .root_tools(["get_application", "update_progress"]),
         )
         .await;
     let conv_id = forest.first_conv_id();
@@ -194,7 +194,7 @@ async fn take_ownership_links_and_writes_without_refetch() {
     let names = tool_use_names(&conv);
     assert_eq!(
         names,
-        vec!["get_application".to_string(), "update_application".to_string()],
+        vec!["get_application".to_string(), "update_progress".to_string()],
         "the take must unlock the update with NO re-fetch (exactly one get, then the update); tool_use sequence: {names:?}"
     );
 

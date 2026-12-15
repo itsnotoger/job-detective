@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 
 use crate::testkit::{
     asserts, check_backend, delete_json_status, get_backend_url, get_json_status, get_parsed, post_json_status,
-    put_json_status, Forest, ForestGrow, TreeSpec,
+    put_json_status, AppSeed, Forest, ForestGrow, TreeSpec,
 };
 
 async fn query_rows(client: &Client, base_url: &str, sql: &str) -> Vec<Value> {
@@ -74,19 +74,12 @@ async fn applications_list_returns_full_projection() {
     let client = Client::new();
     let base_url = get_backend_url();
 
-    let (status, create_text) = post_json_status(
-        &client,
-        &format!("{base_url}/applications"),
-        &json!({
-            "company_name": "FullProj Co",
-            "job_title": "Senior Engineer",
-            "action_state": "to_apply",
-            "company_score": 8.0,
-            "verdict_score": 7.0,
-            "discovery_source": "referral",
-        }),
-    )
-    .await;
+    let seed = AppSeed::new("FullProj Co")
+        .job_title("Senior Engineer")
+        .company_score(8.0)
+        .verdict_score(7.0)
+        .discovery_source("referral");
+    let (status, create_text) = post_json_status(&client, &format!("{base_url}/applications"), &seed.body()).await;
     asserts::status(status, StatusCode::OK);
     let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
     let created_id = created["id"].as_str().expect("the create response carries an id");
@@ -176,12 +169,8 @@ async fn applications_revision_bumps_on_write() {
     let base_url = get_backend_url();
 
     let company = format!("RevBump Co-{}", uuid::Uuid::new_v4().simple());
-    let (status, create_text) = post_json_status(
-        &client,
-        &format!("{base_url}/applications"),
-        &json!({ "company_name": company, "job_title": "Seed Role", "action_state": "to_apply" }),
-    )
-    .await;
+    let seed = AppSeed::new(company).job_title("Seed Role");
+    let (status, create_text) = post_json_status(&client, &format!("{base_url}/applications"), &seed.body()).await;
     asserts::status(status, StatusCode::OK);
     let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
     let created_id = created["id"].as_str().expect("the create response carries an id");
@@ -224,18 +213,8 @@ async fn applications_numeric_tri_state_clear_and_omit() {
     let base_url = get_backend_url();
 
     let company = format!("TriState Co-{}", uuid::Uuid::new_v4().simple());
-    let (status, create_text) = post_json_status(
-        &client,
-        &format!("{base_url}/applications"),
-        &json!({
-            "company_name": company,
-            "job_title": "Seed Role",
-            "action_state": "to_apply",
-            "verdict_score": 8.5,
-            "applicants": 12,
-        }),
-    )
-    .await;
+    let seed = AppSeed::new(company).job_title("Seed Role").verdict_score(8.5).applicants(12);
+    let (status, create_text) = post_json_status(&client, &format!("{base_url}/applications"), &seed.body()).await;
     asserts::status(status, StatusCode::OK);
     let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
     let created_id = created["id"].as_str().expect("the create response carries an id");
