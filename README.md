@@ -1,79 +1,84 @@
-## 🛠 Developer Guide
-*Use this section to set up your local development environment and contribute.*
+![noir-detective-office](frontend/img/noir-detective-office.svg)
 
-### 1. System Requirements & Prerequisites
-To develop for Job Detective, ensure you have the following installed:
+#### AI harness for your job search. Learns your preferences, helps you identify positions worth applying to, guides, tracks your applications, finds patterns.
 
-- **Rust**: The latest stable toolchain installed via [rustup](https://rustup.rs/).
-- **Visual Studio C++ Build Tools**: **(Required for Windows)**. You must have the "Desktop development with C++" workload installed for the Rust compiler and `rust-analyzer` to work correctly.
-- **SQLite**: The application uses SQLite for local persistence.
-- **A Web Browser**: For testing the vanilla JS/CSS frontend.
+> Finding a job nowadays can take hundreds of applications.
+> The deck is stacked against you.
+> Employers keep their cards close to their chest, and you can consider yourself lucky if you receive a reason for a rejection.
+> Was it your résumé, your skills, or how you presented yourself? Making the employer happy is expected, but who looks out for you?
 
-### 2. Quick Start
+This app was built to fill that gap. You shouldn't have to go through this process blind and alone.
+
+If you ever chatted with an AI, you know how this works.
+This app provides tools, guidance and user interface tailored for job hunting, in a familiar web interface.
+It is built privacy-first, you own the data. When you self-host, no data leaves your system.
+
+## 🛠 Beta Overview
+
+This app is now in open **beta release**. 
+At the moment only the "developer" flow is supported, meaning you need to at least install `rust` to use this. 
+You also need to bring your own AI. Any local or cloud AI with anthropic-compatible or openai-compatible endpoint can be plugged in.
+Mobile layout for the web interface is not yet supported. 
+Languages are not yet supported (interface is English, but you can chat in any language you like).
+Stay tuned for future developments!
+
+### Requirements
+
+* **Rust**: Recommended installation via [rustup](https://rustup.rs/).
+  * On Windows (without WSL), make sure to follow Visual Studio prerequisites.
+* **Cloud AI**: Bring your API key from a provider like Claude, ChatGPT, or Gemini.
+* **Local AI**: Host your own AI with a project like LM Studio, Strata, or vLLM.
+  * The model must be proficient at tool calling, >15B model recommended.
+
+### Quick Start
 
 ```bash
-# 1. Clone and enter the project
 git clone <repository-url>
+
 cd job-detective
 
-# 2. Run the setup script (creates .env, provisions DB, opens browser)
-./setup.sh          # macOS / Linux
-.\setup.ps1         # Windows
-
-# 3. Put your real API key in backend/.env.local (setup creates a skeleton
-#    once and never touches it again; setup prompts for provider choice and port)
-
-# 4. Start the backend
-cd backend && cargo run
-
-# 5. Open frontend in your browser
-#    The setup script opens it automatically with the correct port.
-#    For manual access: http://localhost:3000/?p=<BACKEND_PORT>
+./setup.sh          # macOS / Linux / WSL / Git Bash
+.\setup.ps1         # Windows PowerShell
 ```
 
-### 3. Environment Setup
+### Configuration
 
-Configuration is layered across two files in `backend/` (first loader wins: terminal env > `.env.local` > `.env`):
+Most users need only configure the AI provider one time, by editing `backend/.env.local`.
 
-- **`backend/.env`**: provisioner-managed. Regenerated on every setup run, so hand edits are lost. Holds the active `DATABASE_URL`, `BACKEND_PORT`, and `LLM_TIMEOUT_SECS`, plus commented documentation lines for the provider settings.
-- **`backend/.env.local`**: user-owned. Setup creates a skeleton once and never touches it again. This is where your `API_KEY`, `BASE_URL`, and `PROVIDER_TYPE` live.
+For advanced configuration options, see `backend/.env`.
+Configuration is layered, first loader wins:
 
-The API key is essential: the skeleton ships with a placeholder, and until you replace it the first generation fails with a raw provider auth error.
+- **env var**: temporary configuration
+- `backend/.env.local`: user-owned, permanent
+- `backend/.env`: app-owned, replaced on updates
 
-Coming from an older single-`backend/.env` setup? Migrate any hand-edited values you want to keep into `.env.local` manually, once.
+For experienced users, system prompts and tool descriptions can be customized, see `backend/.config/`.
 
-### 4. Development Workflow
-- **Backend**: Run the backend using `cargo run`. Use `cargo check` frequently to ensure compile-time safety of your SQL queries.
-- **Frontend**: The frontend is vanilla HTML/JS/CSS. It is served directly by the browser. Pass the backend port via `?p=PORT` (e.g., `frontend/index.html?p=3000`). Setup scripts include this param automatically.
-- **Architecture**:
-    - **Local-First**: Prioritize local data and processing.
-    - **Modular Backend**: Logic is split into `models.rs`, `db.rs`, and `handlers/` for better maintainability.
-    - **Query Guard**: We use a custom validator to ensure LLM-generated SQL stays within safe bounds (no `DROP`, `DELETE`, etc.).
-- **Standards**:
-    - Refer to `CLAUDE.md` for the project-specific development standards, including our planning process and commit conventions.
-    - **Commit Atomicity**: Every completed task or plan must end with a single, logical commit.
-    - **Branching Strategy**: Use feature branches for non-trivial changes; merge to `main` via PRs.
+### Updates
 
-### 5. Provisioning & Testing
+The developer flow requires manual updating. At your convenience, try to frequently run:
 
-**After cloning or pulling:**
 ```bash
-./setup.sh        # or .\setup.ps1
+git pull            # If this fails, see Troubleshooting below
+
+./setup.sh          # macOS / Linux / WSL / Git Bash
+.\setup.ps1         # Windows PowerShell
 ```
 
-**Run all tests:**
+## Philosophy
+
+* **Ethical AI usage**: We are not trying to fully automate the job hunt process. While some employers reject candidates fully with AI, not all of them do. It would be unfair for a human reviewer to be swarmed with countless AI-generated applications, forcing them to also use AI, and further push a world in which no humans talk to each other.
+* **AI Slop**: You can use AI to author texts for you, such as  cover letters. While this may initially impress a reader, the soulless nature of the text will soon become apparent to readers. AI is best used to enable creative works, not to replace them; to remove boring work. We encourage you to invest efficiency gains into learning how to improve your own writing, rather than outsourcing it to AI.
+* **Privacy first**: Not everyone has the ability to self-host an AI stack. But privacy is still worth striving for. Many people are unaware of the world they create in which every detail of their life is public. For power users and developers, we offer to own the entire stack yourself. For nontechnical users, we aim for cloud AI usage with more ownership and in regions with better data privacy laws.
+* **Benefit humans, not economy**: Finding a job shouldn't focus on economic gains. A country with a booming economy can still have an unhappy population. We value the perspective of the jobseeker, both on and off the clock.
+
+## Troubleshooting
+
+When `git pull` fails, you may have unstaged changes. You can stash the changes like so:
+
 ```bash
-./data/test-setup.sh
+git fetch origin
+git add -A
+git stash push -u -m "local-backup ($(date))"
+git pull --ff-only
 ```
-
-**Run a single test:**
-```bash
-./data/test-setup.sh test_migration_update
-```
-
-The provisioner (`data/provisioner/`) creates and migrates the SQLite database. It resolves the DB path relative to its own binary location — no `.env` required.
-
-### 6. Troubleshooting
-- **LSP / rust-analyzer Crashes**: If the analyzer fails to start on Windows, ensure the MSVC Build Tools are installed and then run the `rustup component add` commands listed in the Environment Setup section.
-- **Database Issues**: If you see migration errors, ensure your `DATABASE_URL` in `.env` points to a valid file path.
-- **Models endpoint fails**: Check that `BASE_URL` is reachable and `API_KEY` is valid in `backend/.env.local`. The UI shows an error message if the provider is unreachable.
