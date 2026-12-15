@@ -24,6 +24,7 @@ Stay tuned for future developments!
 
 ### Requirements
 
+* **Git**: Recommended [git CLI](https://git-scm.com/install/), or any git client of your choice.
 * **Rust**: Recommended installation via [rustup](https://rustup.rs/).
   * On Windows (without WSL), make sure to follow Visual Studio prerequisites.
 * **Cloud AI**: Bring your API key from a provider like Claude, ChatGPT, or Gemini.
