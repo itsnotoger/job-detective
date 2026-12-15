@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT OR IGNORE INTO applications (id, company_name, job_title, action_state, revision) VALUES (?, ?, 'seed role', 'to_apply', 0)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "409d54058ef7e9d32d1b353a96376c932d5f0507a0137471a36bac06e1799e27"
+}

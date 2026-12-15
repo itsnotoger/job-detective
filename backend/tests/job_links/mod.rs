@@ -41,7 +41,11 @@ async fn link_round_trips_through_both_list_endpoints() {
         .iter()
         .find(|j| j["id"] == json!(app_id))
         .unwrap_or_else(|| panic!("the linked app must appear in the conversation's jobs: {jobs}"));
-    assert_eq!(app_row["company"], json!("Round Trip Co"), "the entry must be the app's FULL row (not a stub): {jobs}");
+    assert_eq!(
+        app_row["company_name"],
+        json!("Round Trip Co"),
+        "the entry must be the app's FULL row (not a stub): {jobs}"
+    );
 
     let (status, convs) = get_parsed(&client, &format!("{base_url}/applications/{app_id}/conversations")).await;
     asserts::status(status, StatusCode::OK);

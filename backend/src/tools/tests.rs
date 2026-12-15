@@ -307,11 +307,11 @@ async fn execute_tool_query_applications_requires_at_least_one_filter() {
         "query_applications",
         &serde_json::json!({
             "filters": {
-                "company": null, "job_title": null, "job_type": null, "source": null,
-                "score_min": null, "score_max": null,
-                "apply_date_from": null, "apply_date_to": null,
-                "interview_invite": null, "code_challenge": null,
-                "first_interview": null, "tech_interview": null, "declined_referred": null
+                "company_name": null, "job_title": null, "employment_type": null,
+                "discovery_source": null, "score_min": null, "score_max": null,
+                "date_applied_from": null, "date_applied_to": null,
+                "stage_screen": null, "stage_interview_1": null, "stage_interview_2": null,
+                "stage_interview_3": null, "stage_trial": null, "outcome": null
             }
         }),
         &[],
@@ -326,27 +326,55 @@ async fn execute_tool_query_applications_requires_at_least_one_filter() {
 fn sample_app(id: &str, score: i64, revision: i64) -> Application {
     Application {
         id: id.to_string(),
-        company: format!("company-{id}"),
-        company_score: None,
-        llm_score: None,
-        source: None,
-        resume_version: None,
-        job_title: None,
-        job_description: None,
+        company_name: format!("company-{id}"),
+        company_size: None,
         applicants: None,
-        cover_letter: None,
-        response_delay: None,
-        initial_response: None,
-        interview_invite: Some(false),
-        code_challenge: Some(false),
-        first_interview: Some(false),
-        tech_interview: Some(false),
-        declined_referred: Some(false),
-        score: Some(score),
-        reasons: None,
-        job_type: None,
-        extra_stats: Some("{}".to_string()),
+        industry: None,
+        job_title: format!("role-{id}"),
+        normalized_role: None,
+        seniority: None,
+        work_arrangement: None,
+        location: None,
+        commute_minutes: None,
+        employment_type: None,
+        compensation_listed: None,
+        job_description_text: None,
+        job_posting_url: None,
+        date_posted: None,
+        date_applied: None,
+        date_first_response: None,
+        date_last_activity: None,
+        discovery_source: None,
+        application_method: None,
+        referral_contact: None,
+        resume_version: None,
+        cover_letter_type: None,
+        work_sample_sent: None,
+        prep_time_minutes: None,
+        action_state: "to_apply".to_string(),
+        next_action: None,
+        nudge_count: None,
+        date_last_nudge: None,
+        stage_screen: None,
+        stage_interview_1: None,
+        stage_interview_2: None,
+        stage_interview_3: None,
+        stage_trial: None,
+        trial_effort_minutes: None,
         revision,
+        outcome: None,
+        rejection_reason_enum: None,
+        rejection_wording: None,
+        vibe_user_to_company_score: None,
+        vibe_company_to_user_score: None,
+        interview_key_takeaway: None,
+        offer_details: None,
+        activity_log: None,
+        verdict_score: Some(score as f64),
+        company_score: None,
+        boilerplate: None,
+        integrity: None,
+        energy_draw: None,
     }
 }
 
@@ -360,7 +388,7 @@ fn format_query_result_marks_each_app_then_the_json_object() {
     assert_eq!(lines[1], "@@jd-app id-2 read observed:7");
     assert_eq!(
         lines[2],
-        r#"{"truncated":false,"limit":10,"apps":[{"id":"id-1","company":"company-id-1","company_score":null,"llm_score":null,"source":null,"resume_version":null,"job_title":null,"job_description":null,"applicants":null,"cover_letter":null,"response_delay":null,"initial_response":null,"interview_invite":false,"code_challenge":false,"first_interview":false,"tech_interview":false,"declined_referred":false,"score":1,"reasons":null,"job_type":null,"extra_stats":"{}","revision":3},{"id":"id-2","company":"company-id-2","company_score":null,"llm_score":null,"source":null,"resume_version":null,"job_title":null,"job_description":null,"applicants":null,"cover_letter":null,"response_delay":null,"initial_response":null,"interview_invite":false,"code_challenge":false,"first_interview":false,"tech_interview":false,"declined_referred":false,"score":2,"reasons":null,"job_type":null,"extra_stats":"{}","revision":7}]}"#
+        r#"{"truncated":false,"limit":10,"apps":[{"id":"id-1","company_name":"company-id-1","company_size":null,"applicants":null,"industry":null,"job_title":"role-id-1","normalized_role":null,"seniority":null,"work_arrangement":null,"location":null,"commute_minutes":null,"employment_type":null,"compensation_listed":null,"job_description_text":null,"job_posting_url":null,"date_posted":null,"date_applied":null,"date_first_response":null,"date_last_activity":null,"discovery_source":null,"application_method":null,"referral_contact":null,"resume_version":null,"cover_letter_type":null,"work_sample_sent":null,"prep_time_minutes":null,"action_state":"to_apply","next_action":null,"nudge_count":null,"date_last_nudge":null,"stage_screen":null,"stage_interview_1":null,"stage_interview_2":null,"stage_interview_3":null,"stage_trial":null,"trial_effort_minutes":null,"revision":3,"outcome":null,"rejection_reason_enum":null,"rejection_wording":null,"vibe_user_to_company_score":null,"vibe_company_to_user_score":null,"interview_key_takeaway":null,"offer_details":null,"activity_log":null,"verdict_score":1.0,"company_score":null,"boilerplate":null,"integrity":null,"energy_draw":null},{"id":"id-2","company_name":"company-id-2","company_size":null,"applicants":null,"industry":null,"job_title":"role-id-2","normalized_role":null,"seniority":null,"work_arrangement":null,"location":null,"commute_minutes":null,"employment_type":null,"compensation_listed":null,"job_description_text":null,"job_posting_url":null,"date_posted":null,"date_applied":null,"date_first_response":null,"date_last_activity":null,"discovery_source":null,"application_method":null,"referral_contact":null,"resume_version":null,"cover_letter_type":null,"work_sample_sent":null,"prep_time_minutes":null,"action_state":"to_apply","next_action":null,"nudge_count":null,"date_last_nudge":null,"stage_screen":null,"stage_interview_1":null,"stage_interview_2":null,"stage_interview_3":null,"stage_trial":null,"trial_effort_minutes":null,"revision":7,"outcome":null,"rejection_reason_enum":null,"rejection_wording":null,"vibe_user_to_company_score":null,"vibe_company_to_user_score":null,"interview_key_takeaway":null,"offer_details":null,"activity_log":null,"verdict_score":2.0,"company_score":null,"boilerplate":null,"integrity":null,"energy_draw":null}]}"#
     );
 }
 
@@ -401,38 +429,63 @@ async fn seeded_applications_state() -> AppState {
         .expect("failed to open in-memory sqlite pool");
     sqlx::query(
         "CREATE TABLE applications (
-                id TEXT PRIMARY KEY,
-                company TEXT NOT NULL,
-                company_score INTEGER,
-                llm_score INTEGER,
-                apply_date DATETIME DEFAULT CURRENT_TIMESTAMP,
-                source TEXT,
-                resume_version TEXT,
-                job_title TEXT,
-                job_description TEXT,
-                applicants INTEGER,
-                cover_letter TEXT,
-                response_delay INTEGER,
-                initial_response TEXT,
-                interview_invite BOOLEAN DEFAULT 0,
-                code_challenge BOOLEAN DEFAULT 0,
-                first_interview BOOLEAN DEFAULT 0,
-                tech_interview BOOLEAN DEFAULT 0,
-                declined_referred BOOLEAN DEFAULT 0,
-                score INTEGER,
-                reasons TEXT,
-                job_type TEXT,
-                extra_stats TEXT DEFAULT '{}',
-                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                id                      TEXT PRIMARY KEY NOT NULL,
+                company_name             TEXT NOT NULL,
+                company_size             TEXT CHECK (company_size IN ('1-10', '11-50', '51-250', '251-1000', '1000+', 'unknown')),
+                applicants               INTEGER,
+                industry                 TEXT,
+                job_title               TEXT NOT NULL,
+                normalized_role          TEXT,
+                seniority                TEXT CHECK (seniority IN ('entry', 'mid', 'senior', 'lead_mgmt', 'general')),
+                work_arrangement         TEXT CHECK (work_arrangement IN ('onsite', 'hybrid', 'remote')),
+                location                 TEXT,
+                commute_minutes          INTEGER,
+                employment_type          TEXT CHECK (employment_type IN ('full_time', 'part_time', 'contract', 'shift_temp')),
+                compensation_listed      TEXT,
+                job_description_text     TEXT,
+                job_posting_url          TEXT,
+                date_posted              TEXT,
+                date_applied             TEXT,
+                date_first_response      TEXT,
+                date_last_activity       TEXT,
+                created_at               TEXT,
+                discovery_source          TEXT CHECK (discovery_source IN ('linkedin', 'indeed', 'company_site', 'referral', 'agency', 'walk_in', 'other')),
+                application_method        TEXT CHECK (application_method IN ('easy_apply', 'ats_portal', 'direct_email', 'in_person')),
+                referral_contact          TEXT,
+                resume_version            TEXT,
+                cover_letter_type         TEXT CHECK (cover_letter_type IN ('none', 'template', 'light_edit', 'tailored')),
+                work_sample_sent          TEXT,
+                prep_time_minutes         INTEGER,
+                action_state              TEXT NOT NULL CHECK (action_state IN ('to_apply', 'ball_in_our_court', 'awaiting_reply', 'closed', 'reopened')),
+                next_action               TEXT,
+                nudge_count               INTEGER,
+                date_last_nudge           TEXT,
+                stage_screen              INTEGER CHECK (stage_screen IN (0, 1, 2, -1)),
+                stage_interview_1         INTEGER CHECK (stage_interview_1 IN (0, 1, 2, -1)),
+                stage_interview_2         INTEGER CHECK (stage_interview_2 IN (0, 1, 2, -1)),
+                stage_interview_3         INTEGER CHECK (stage_interview_3 IN (0, 1, 2, -1)),
+                stage_trial               INTEGER CHECK (stage_trial IN (0, 1, 2, -1)),
+                trial_effort_minutes      INTEGER,
+                revision                  INTEGER NOT NULL,
+                outcome                   TEXT CHECK (outcome IN ('offer_accepted', 'offer_declined', 'rejected', 'withdrawn', 'ghosted')),
+                rejection_reason_enum     TEXT CHECK (rejection_reason_enum IN ('automated', 'filled_internally', 'underqualified', 'overqualified', 'salary_mismatch', 'location_schedule', 'cancelled', 'unknown')),
+                rejection_wording         TEXT,
+                vibe_user_to_company_score REAL CHECK (vibe_user_to_company_score BETWEEN 1.0 AND 10.0),
+                vibe_company_to_user_score  REAL CHECK (vibe_company_to_user_score BETWEEN 1.0 AND 10.0),
+                interview_key_takeaway    TEXT,
+                offer_details             TEXT,
+                activity_log              TEXT,
+                verdict_score             REAL CHECK (verdict_score BETWEEN 1.0 AND 10.0),
+                company_score             REAL CHECK (company_score BETWEEN 1.0 AND 10.0),
+                boilerplate               TEXT CHECK (boilerplate IN ('low', 'medium', 'high')),
+                integrity                 TEXT CHECK (integrity IN ('performed', 'mixed', 'substantiated')),
+                energy_draw               TEXT CHECK (energy_draw IN ('low', 'medium', 'high')),
+                CHECK ((action_state IN ('closed', 'reopened')) = (outcome IS NOT NULL))
             )",
     )
     .execute(&db)
     .await
     .expect("failed to create the applications table");
-    sqlx::query("ALTER TABLE applications ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
-        .execute(&db)
-        .await
-        .expect("failed to add the revision column");
 
     sqlx::query(
         "CREATE TABLE conversations (
@@ -464,28 +517,27 @@ async fn seeded_applications_state() -> AppState {
     .await
     .expect("failed to create the conversation_applications table");
 
-    // (id, company, job_type, score, interview_invite, code_challenge,
-    //  apply_date, revision)
-    type AppSeedRow<'a> = (&'a str, &'a str, &'a str, i64, bool, bool, &'a str, i64);
+    type AppSeedRow<'a> = (&'a str, &'a str, &'a str, f64, i64, &'a str, i64);
     let rows: [AppSeedRow; 4] = [
-        ("app-1", "Acme Corp", "full_time", 80, true, false, "2026-01-15 10:00:00", 1),
-        ("app-2", "Acme Widgets", "contract", 50, false, false, "2026-03-20 09:30:00", 2),
-        ("app-3", "Beta Labs", "full_time", 90, true, true, "2026-05-01 08:00:00", 3),
-        ("app-4", "Gamma Systems", "internship", 30, false, true, "2026-07-04 12:00:00", 4),
+        ("app-1", "Acme Corp", "full_time", 8.0, 1, "2026-01-15 10:00:00", 1),
+        ("app-2", "Acme Widgets", "contract", 5.0, 0, "2026-03-20 09:30:00", 2),
+        ("app-3", "Beta Labs", "full_time", 9.0, 2, "2026-05-01 08:00:00", 3),
+        ("app-4", "Gamma Systems", "part_time", 3.0, -1, "2026-07-04 12:00:00", 4),
     ];
-    for (id, company, job_type, score, interview_invite, code_challenge, apply_date, revision) in rows {
+    for (id, company_name, employment_type, verdict_score, stage_screen, date_applied, revision) in rows {
         sqlx::query(
             "INSERT INTO applications \
-                 (id, company, job_type, score, interview_invite, code_challenge, apply_date, revision) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                 (id, company_name, job_title, action_state, employment_type, verdict_score, \
+                  stage_screen, date_applied, revision) \
+                 VALUES (?, ?, ?, 'to_apply', ?, ?, ?, ?, ?)",
         )
         .bind(id)
-        .bind(company)
-        .bind(job_type)
-        .bind(score)
-        .bind(interview_invite)
-        .bind(code_challenge)
-        .bind(apply_date)
+        .bind(company_name)
+        .bind(format!("role-{id}"))
+        .bind(employment_type)
+        .bind(verdict_score)
+        .bind(stage_screen)
+        .bind(date_applied)
         .bind(revision)
         .execute(&db)
         .await
@@ -534,7 +586,7 @@ async fn update_guard_blocks_a_never_observed_application() {
         &mut tx,
         &state.db_ro,
         "update_application",
-        &serde_json::json!({ "id": "app-1", "fields": { "score": 99 } }),
+        &serde_json::json!({ "id": "app-1", "fields": { "verdict_score": 9 } }),
         &[],
         "conv-test",
     )
@@ -545,7 +597,7 @@ async fn update_guard_blocks_a_never_observed_application() {
     assert!(msg.contains("you observed revision 0, live is 1"), "{msg}");
     drop(tx);
     let app = fetch_application(&state.db, "app-1").await.unwrap();
-    assert_eq!(app.score, Some(80));
+    assert_eq!(app.verdict_score, Some(8.0));
     assert_eq!(app.revision, 1);
 }
 
@@ -557,7 +609,7 @@ async fn update_guard_counts_the_create_marker_as_observation() {
         &mut tx,
         &state.db_ro,
         "create_application",
-        &serde_json::json!({ "fields": { "company": "Delta Inc" } }),
+        &serde_json::json!({ "fields": { "company_name": "Delta Inc", "job_title": "Delta Role", "action_state": "to_apply" } }),
         &[],
         "conv-test",
     )
@@ -569,7 +621,7 @@ async fn update_guard_counts_the_create_marker_as_observation() {
         &mut tx,
         &state.db_ro,
         "update_application",
-        &serde_json::json!({ "id": created_app.id, "fields": { "score": 42 } }),
+        &serde_json::json!({ "id": created_app.id, "fields": { "verdict_score": 4 } }),
         &input,
         "conv-test",
     )
@@ -587,7 +639,7 @@ async fn update_guard_treats_a_notice_line_as_not_observation() {
         &mut tx,
         &state.db_ro,
         "update_application",
-        &serde_json::json!({ "id": "app-2", "fields": { "score": 10 } }),
+        &serde_json::json!({ "id": "app-2", "fields": { "verdict_score": 6 } }),
         &input,
         "conv-test",
     )
@@ -598,7 +650,7 @@ async fn update_guard_treats_a_notice_line_as_not_observation() {
     assert!(msg.contains("you observed revision 1, live is 2"), "{msg}");
     drop(tx);
     let app = fetch_application(&state.db, "app-2").await.unwrap();
-    assert_eq!(app.score, Some(50));
+    assert_eq!(app.verdict_score, Some(5.0));
     assert_eq!(app.revision, 2);
 }
 
@@ -610,7 +662,7 @@ async fn update_guard_falls_through_for_an_unknown_id() {
         &mut tx,
         &state.db_ro,
         "update_application",
-        &serde_json::json!({ "id": "ghost", "fields": { "score": 1 } }),
+        &serde_json::json!({ "id": "ghost", "fields": { "verdict_score": 1 } }),
         &[],
         "conv-test",
     )

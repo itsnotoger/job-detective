@@ -154,7 +154,7 @@ async fn delete_preserves_linked_applications() {
     let (status, app) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
     asserts::status(status, StatusCode::OK);
     asserts::field(&app, "/id", &json!(app_id));
-    asserts::field(&app, "/company", &json!("Delete Preserved Co"));
+    asserts::field(&app, "/company_name", &json!("Delete Preserved Co"));
 
     let (status, convs) = get_parsed(&client, &format!("{base_url}/applications/{app_id}/conversations")).await;
     asserts::status(status, StatusCode::OK);

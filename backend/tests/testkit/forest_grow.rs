@@ -254,7 +254,11 @@ impl ForestGrow for Forest {
         let pre_created_conv_id: Option<String> = if let Some(ref app_id) = spec.application_id {
             let pool = super::get_db_pool().await;
             let company = format!("TestApp-{}", spec.name);
-            sqlx::query!(r#"INSERT OR IGNORE INTO applications (id, company) VALUES (?, ?)"#, app_id, company,)
+            sqlx::query!(
+                r#"INSERT OR IGNORE INTO applications (id, company_name, job_title, action_state, revision) VALUES (?, ?, 'seed role', 'to_apply', 0)"#,
+                app_id,
+                company,
+            )
                 .execute(&pool)
                 .await
                 .expect("failed to create application record");
@@ -317,7 +321,7 @@ impl ForestGrow for Forest {
                 &self.client,
                 &self.base_url,
                 app_id,
-                &json!({ "company": format!("BumpedCo-{app_id}") }),
+                &json!({ "company_name": format!("BumpedCo-{app_id}") }),
             )
             .await;
             let fields_updated = bump_body["fields_updated"].as_i64().unwrap_or(0);

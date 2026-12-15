@@ -78,81 +78,133 @@ pub struct ChatResponse {
     pub new_messages: Vec<ApiConversationMessage>,
 }
 
+/// Create payload for `create_application`. Required: company_name, job_title, action_state;
+/// outcome is effectively required when action_state is 'closed'/'reopened' (table lifecycle
+/// CHECK binds state to outcome). Enum columns are plain strings enforced by DB CHECKs.
 #[derive(Deserialize)]
 pub struct ApplicationInput {
-    pub company: String,
-    pub company_score: Option<i32>,
-    pub llm_score: Option<i32>,
-    pub source: Option<String>,
+    pub company_name: String,
+    pub job_title: String,
+    pub action_state: String,
+    pub outcome: Option<String>,
+    pub company_score: Option<f64>,
+    pub verdict_score: Option<f64>,
+    pub discovery_source: Option<String>,
     pub resume_version: Option<String>,
-    pub job_title: Option<String>,
-    pub job_description: Option<String>,
+    pub job_description_text: Option<String>,
     pub applicants: Option<i32>,
-    pub cover_letter: Option<String>,
-    pub response_delay: Option<i32>,
-    pub initial_response: Option<String>,
-    pub interview_invite: Option<bool>,
-    pub code_challenge: Option<bool>,
-    pub first_interview: Option<bool>,
-    pub tech_interview: Option<bool>,
-    pub declined_referred: Option<bool>,
-    pub score: Option<i32>,
-    pub reasons: Option<String>,
-    pub job_type: Option<String>,
-    pub extra_stats: Option<String>,
+    pub cover_letter_type: Option<String>,
+    pub date_applied: Option<String>,
 }
 
 #[derive(FromRow, Serialize)]
 pub struct ApplicationListItem {
     pub id: String,
-    pub company: String,
-    pub company_score: Option<i64>,
-    pub llm_score: Option<i64>,
-    pub source: Option<String>,
-    pub resume_version: Option<String>,
-    pub job_title: Option<String>,
-    pub job_description: Option<String>,
+    pub company_name: String,
+    pub company_size: Option<String>,
     pub applicants: Option<i64>,
-    pub cover_letter: Option<String>,
-    pub response_delay: Option<i64>,
-    pub initial_response: Option<String>,
-    pub interview_invite: Option<bool>,
-    pub code_challenge: Option<bool>,
-    pub first_interview: Option<bool>,
-    pub tech_interview: Option<bool>,
-    pub declined_referred: Option<bool>,
-    pub score: Option<i64>,
-    pub reasons: Option<String>,
-    pub job_type: Option<String>,
-    pub extra_stats: Option<String>,
+    pub industry: Option<String>,
+    pub job_title: String,
+    pub normalized_role: Option<String>,
+    pub seniority: Option<String>,
+    pub work_arrangement: Option<String>,
+    pub location: Option<String>,
+    pub commute_minutes: Option<i64>,
+    pub employment_type: Option<String>,
+    pub compensation_listed: Option<String>,
+    pub job_description_text: Option<String>,
+    pub job_posting_url: Option<String>,
+    pub date_posted: Option<String>,
+    pub date_applied: Option<String>,
+    pub date_first_response: Option<String>,
+    pub date_last_activity: Option<String>,
+    pub created_at: Option<String>,
+    pub discovery_source: Option<String>,
+    pub application_method: Option<String>,
+    pub referral_contact: Option<String>,
+    pub resume_version: Option<String>,
+    pub cover_letter_type: Option<String>,
+    pub work_sample_sent: Option<String>,
+    pub prep_time_minutes: Option<i64>,
+    pub action_state: String,
+    pub next_action: Option<String>,
+    pub nudge_count: Option<i64>,
+    pub date_last_nudge: Option<String>,
+    pub stage_screen: Option<i64>,
+    pub stage_interview_1: Option<i64>,
+    pub stage_interview_2: Option<i64>,
+    pub stage_interview_3: Option<i64>,
+    pub stage_trial: Option<i64>,
+    pub trial_effort_minutes: Option<i64>,
     pub revision: i64,
-    pub created_at: Option<NaiveDateTime>,
+    pub outcome: Option<String>,
+    pub rejection_reason_enum: Option<String>,
+    pub rejection_wording: Option<String>,
+    pub vibe_user_to_company_score: Option<f64>,
+    pub vibe_company_to_user_score: Option<f64>,
+    pub interview_key_takeaway: Option<String>,
+    pub offer_details: Option<String>,
+    pub activity_log: Option<String>,
+    pub verdict_score: Option<f64>,
+    pub company_score: Option<f64>,
+    pub boilerplate: Option<String>,
+    pub integrity: Option<String>,
+    pub energy_draw: Option<String>,
 }
 
+/// Full record; field order must match the literal SELECT column lists in handlers/apps (sqlx::query_as! requires literal SQL).
 #[derive(FromRow, Serialize, Deserialize)]
 pub struct Application {
     pub id: String,
-    pub company: String,
-    pub company_score: Option<i64>,
-    pub llm_score: Option<i64>,
-    pub source: Option<String>,
-    pub resume_version: Option<String>,
-    pub job_title: Option<String>,
-    pub job_description: Option<String>,
+    pub company_name: String,
+    pub company_size: Option<String>,
     pub applicants: Option<i64>,
-    pub cover_letter: Option<String>,
-    pub response_delay: Option<i64>,
-    pub initial_response: Option<String>,
-    pub interview_invite: Option<bool>,
-    pub code_challenge: Option<bool>,
-    pub first_interview: Option<bool>,
-    pub tech_interview: Option<bool>,
-    pub declined_referred: Option<bool>,
-    pub score: Option<i64>,
-    pub reasons: Option<String>,
-    pub job_type: Option<String>,
-    pub extra_stats: Option<String>,
+    pub industry: Option<String>,
+    pub job_title: String,
+    pub normalized_role: Option<String>,
+    pub seniority: Option<String>,
+    pub work_arrangement: Option<String>,
+    pub location: Option<String>,
+    pub commute_minutes: Option<i64>,
+    pub employment_type: Option<String>,
+    pub compensation_listed: Option<String>,
+    pub job_description_text: Option<String>,
+    pub job_posting_url: Option<String>,
+    pub date_posted: Option<String>,
+    pub date_applied: Option<String>,
+    pub date_first_response: Option<String>,
+    pub date_last_activity: Option<String>,
+    pub discovery_source: Option<String>,
+    pub application_method: Option<String>,
+    pub referral_contact: Option<String>,
+    pub resume_version: Option<String>,
+    pub cover_letter_type: Option<String>,
+    pub work_sample_sent: Option<String>,
+    pub prep_time_minutes: Option<i64>,
+    pub action_state: String,
+    pub next_action: Option<String>,
+    pub nudge_count: Option<i64>,
+    pub date_last_nudge: Option<String>,
+    pub stage_screen: Option<i64>,
+    pub stage_interview_1: Option<i64>,
+    pub stage_interview_2: Option<i64>,
+    pub stage_interview_3: Option<i64>,
+    pub stage_trial: Option<i64>,
+    pub trial_effort_minutes: Option<i64>,
     pub revision: i64,
+    pub outcome: Option<String>,
+    pub rejection_reason_enum: Option<String>,
+    pub rejection_wording: Option<String>,
+    pub vibe_user_to_company_score: Option<f64>,
+    pub vibe_company_to_user_score: Option<f64>,
+    pub interview_key_takeaway: Option<String>,
+    pub offer_details: Option<String>,
+    pub activity_log: Option<String>,
+    pub verdict_score: Option<f64>,
+    pub company_score: Option<f64>,
+    pub boilerplate: Option<String>,
+    pub integrity: Option<String>,
+    pub energy_draw: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -162,31 +214,19 @@ pub struct MostRecentConversationResponse {
 
 #[derive(Deserialize)]
 pub struct ApplicationUpdate {
-    pub company: Option<String>,
+    pub company_name: Option<String>,
     #[serde(default, deserialize_with = "wrap_some")]
-    pub company_score: Option<Option<i32>>,
+    pub company_score: Option<Option<f64>>,
     #[serde(default, deserialize_with = "wrap_some")]
-    pub llm_score: Option<Option<i32>>,
-    pub source: Option<String>,
+    pub verdict_score: Option<Option<f64>>,
+    pub discovery_source: Option<String>,
     pub resume_version: Option<String>,
     pub job_title: Option<String>,
-    pub job_description: Option<String>,
+    pub job_description_text: Option<String>,
     #[serde(default, deserialize_with = "wrap_some")]
     pub applicants: Option<Option<i32>>,
-    pub cover_letter: Option<String>,
-    #[serde(default, deserialize_with = "wrap_some")]
-    pub response_delay: Option<Option<i32>>,
-    pub initial_response: Option<String>,
-    pub interview_invite: Option<bool>,
-    pub code_challenge: Option<bool>,
-    pub first_interview: Option<bool>,
-    pub tech_interview: Option<bool>,
-    pub declined_referred: Option<bool>,
-    #[serde(default, deserialize_with = "wrap_some")]
-    pub score: Option<Option<i32>>,
-    pub reasons: Option<String>,
-    pub job_type: Option<String>,
-    pub extra_stats: Option<String>,
+    pub cover_letter_type: Option<String>,
+    pub date_applied: Option<String>,
 }
 
 fn wrap_some<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
@@ -199,36 +239,38 @@ where
 
 #[derive(Deserialize, Default)]
 pub struct ApplicationQuery {
-    pub company: Option<String>,
+    pub company_name: Option<String>,
     pub job_title: Option<String>,
-    pub job_type: Option<String>,
-    pub source: Option<String>,
-    pub score_min: Option<i32>,
-    pub score_max: Option<i32>,
-    pub apply_date_from: Option<String>,
-    pub apply_date_to: Option<String>,
-    pub interview_invite: Option<bool>,
-    pub code_challenge: Option<bool>,
-    pub first_interview: Option<bool>,
-    pub tech_interview: Option<bool>,
-    pub declined_referred: Option<bool>,
+    pub employment_type: Option<String>,
+    pub discovery_source: Option<String>,
+    pub score_min: Option<f64>,
+    pub score_max: Option<f64>,
+    pub date_applied_from: Option<String>,
+    pub date_applied_to: Option<String>,
+    pub stage_screen: Option<i32>,
+    pub stage_interview_1: Option<i32>,
+    pub stage_interview_2: Option<i32>,
+    pub stage_interview_3: Option<i32>,
+    pub stage_trial: Option<i32>,
+    pub outcome: Option<String>,
 }
 
 impl ApplicationQuery {
     pub fn has_any_filter(&self) -> bool {
-        self.company.is_some()
+        self.company_name.is_some()
             || self.job_title.is_some()
-            || self.job_type.is_some()
-            || self.source.is_some()
+            || self.employment_type.is_some()
+            || self.discovery_source.is_some()
             || self.score_min.is_some()
             || self.score_max.is_some()
-            || self.apply_date_from.is_some()
-            || self.apply_date_to.is_some()
-            || self.interview_invite.is_some()
-            || self.code_challenge.is_some()
-            || self.first_interview.is_some()
-            || self.tech_interview.is_some()
-            || self.declined_referred.is_some()
+            || self.date_applied_from.is_some()
+            || self.date_applied_to.is_some()
+            || self.stage_screen.is_some()
+            || self.stage_interview_1.is_some()
+            || self.stage_interview_2.is_some()
+            || self.stage_interview_3.is_some()
+            || self.stage_trial.is_some()
+            || self.outcome.is_some()
     }
 }
 

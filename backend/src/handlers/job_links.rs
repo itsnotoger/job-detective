@@ -123,12 +123,19 @@ pub async fn list_conversation_applications(
 
     let rows = sqlx::query_as!(
         Application,
-        r#"SELECT a.id, a.company, a.company_score, a.llm_score, a.source,
-                  a.resume_version, a.job_title, a.job_description, a.applicants,
-                  a.cover_letter, a.response_delay, a.initial_response,
-                  a.interview_invite, a.code_challenge, a.first_interview,
-                  a.tech_interview, a.declined_referred, a.score, a.reasons,
-                  a.job_type, a.extra_stats, a.revision
+        r#"SELECT a.id, a.company_name, a.company_size, a.applicants, a.industry,
+                  a.job_title, a.normalized_role, a.seniority, a.work_arrangement, a.location,
+                  a.commute_minutes, a.employment_type, a.compensation_listed,
+                  a.job_description_text, a.job_posting_url, a.date_posted, a.date_applied,
+                  a.date_first_response, a.date_last_activity, a.discovery_source,
+                  a.application_method, a.referral_contact, a.resume_version, a.cover_letter_type,
+                  a.work_sample_sent, a.prep_time_minutes, a.action_state, a.next_action,
+                  a.nudge_count, a.date_last_nudge, a.stage_screen, a.stage_interview_1,
+                  a.stage_interview_2, a.stage_interview_3, a.stage_trial, a.trial_effort_minutes,
+                  a.revision, a.outcome, a.rejection_reason_enum, a.rejection_wording,
+                  a.vibe_user_to_company_score, a.vibe_company_to_user_score,
+                  a.interview_key_takeaway, a.offer_details, a.activity_log, a.verdict_score,
+                  a.company_score, a.boilerplate, a.integrity, a.energy_draw
            FROM conversation_applications ca
            JOIN applications a ON a.id = ca.application_id
            WHERE ca.conversation_id = ?

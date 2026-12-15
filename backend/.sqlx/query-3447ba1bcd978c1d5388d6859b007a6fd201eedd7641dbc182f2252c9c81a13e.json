@@ -1,16 +1,16 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT company FROM applications WHERE id = ?",
+  "query": "SELECT company_name FROM applications WHERE id = ?",
   "describe": {
     "columns": [
       {
-        "name": "company",
+        "name": "company_name",
         "ordinal": 0,
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "applications",
-            "name": "company"
+            "name": "company_name"
           }
         }
       }
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "03b631134b43636af6cf8c640e4b33a290497cd7e6e01261b59c40a19a0f492c"
+  "hash": "3447ba1bcd978c1d5388d6859b007a6fd201eedd7641dbc182f2252c9c81a13e"
 }

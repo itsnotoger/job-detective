@@ -6,30 +6,27 @@ use super::http::{delete_json_status, get_parsed, post_json_status, put_json_sta
 
 #[derive(Debug, Clone)]
 pub struct AppSeed {
-    company: String,
+    company_name: String,
     job_title: Option<String>,
-    company_score: Option<i64>,
-    llm_score: Option<i64>,
-    source: Option<String>,
-    reasons: Option<String>,
-    job_type: Option<String>,
-    extra_stats: Option<String>,
-    score: Option<i64>,
+    action_state: String,
+    company_score: Option<f64>,
+    verdict_score: Option<f64>,
+    discovery_source: Option<String>,
+    employment_type: Option<String>,
     applicants: Option<i64>,
 }
 
 impl AppSeed {
-    pub fn new(company: impl Into<String>) -> Self {
+    pub fn new(company_name: impl Into<String>) -> Self {
         Self {
-            company: company.into(),
-            job_title: None,
+            company_name: company_name.into(),
+            // job_title required by ApplicationInput; default keeps role-agnostic seeds valid.
+            job_title: Some("seed role".to_string()),
+            action_state: "to_apply".to_string(),
             company_score: None,
-            llm_score: None,
-            source: None,
-            reasons: None,
-            job_type: None,
-            extra_stats: None,
-            score: None,
+            verdict_score: None,
+            discovery_source: None,
+            employment_type: None,
             applicants: None,
         }
     }
@@ -39,38 +36,28 @@ impl AppSeed {
         self
     }
 
-    pub fn company_score(mut self, company_score: i64) -> Self {
+    pub fn action_state(mut self, action_state: impl Into<String>) -> Self {
+        self.action_state = action_state.into();
+        self
+    }
+
+    pub fn company_score(mut self, company_score: f64) -> Self {
         self.company_score = Some(company_score);
         self
     }
 
-    pub fn llm_score(mut self, llm_score: i64) -> Self {
-        self.llm_score = Some(llm_score);
+    pub fn verdict_score(mut self, verdict_score: f64) -> Self {
+        self.verdict_score = Some(verdict_score);
         self
     }
 
-    pub fn source(mut self, source: impl Into<String>) -> Self {
-        self.source = Some(source.into());
+    pub fn discovery_source(mut self, discovery_source: impl Into<String>) -> Self {
+        self.discovery_source = Some(discovery_source.into());
         self
     }
 
-    pub fn reasons(mut self, reasons: impl Into<String>) -> Self {
-        self.reasons = Some(reasons.into());
-        self
-    }
-
-    pub fn job_type(mut self, job_type: impl Into<String>) -> Self {
-        self.job_type = Some(job_type.into());
-        self
-    }
-
-    pub fn extra_stats(mut self, extra_stats: impl Into<String>) -> Self {
-        self.extra_stats = Some(extra_stats.into());
-        self
-    }
-
-    pub fn score(mut self, score: i64) -> Self {
-        self.score = Some(score);
+    pub fn employment_type(mut self, employment_type: impl Into<String>) -> Self {
+        self.employment_type = Some(employment_type.into());
         self
     }
 
@@ -81,16 +68,14 @@ impl AppSeed {
 
     pub fn body(&self) -> Value {
         let mut body = serde_json::Map::new();
-        body.insert("company".to_string(), Value::String(self.company.clone()));
+        body.insert("company_name".to_string(), Value::String(self.company_name.clone()));
+        body.insert("action_state".to_string(), Value::String(self.action_state.clone()));
         for (key, value) in [
             ("job_title", self.job_title.clone().map(Value::String)),
             ("company_score", self.company_score.map(Value::from)),
-            ("llm_score", self.llm_score.map(Value::from)),
-            ("source", self.source.clone().map(Value::String)),
-            ("reasons", self.reasons.clone().map(Value::String)),
-            ("job_type", self.job_type.clone().map(Value::String)),
-            ("extra_stats", self.extra_stats.clone().map(Value::String)),
-            ("score", self.score.map(Value::from)),
+            ("verdict_score", self.verdict_score.map(Value::from)),
+            ("discovery_source", self.discovery_source.clone().map(Value::String)),
+            ("employment_type", self.employment_type.clone().map(Value::String)),
             ("applicants", self.applicants.map(Value::from)),
         ] {
             if let Some(v) = value {

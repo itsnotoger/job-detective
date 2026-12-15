@@ -1,73 +1,202 @@
 /// <reference path="./global.d.ts" />
 /**
- * Shared Application field set + display formatters (mirrors the backend
- * ApplicationInput / Application models).
+ * Shared Application field sets + display formatters (mirrors the backend wire
+ * format: ApplicationInput for create, ApplicationUpdate for edit, migration
+ * 0034's 51-column record for display).
+ *
+ * Rule: the UI offers exactly the fields the backend accepts. Fields the
+ * backend ignores (serde drops unknown keys) are not offered, so nothing in
+ * the UI is a silent no-op.
  */
 
+// Enum vocabularies mirroring the SQL CHECK sets (migration 0034).
+
+/** @type {Array<string>} */
+const APPS_ACTION_STATES = [
+	"to_apply",
+	"ball_in_our_court",
+	"awaiting_reply",
+	"closed",
+	"reopened",
+];
+
+/** @type {Array<string>} */
+const APPS_OUTCOMES = [
+	"offer_accepted",
+	"offer_declined",
+	"rejected",
+	"withdrawn",
+	"ghosted",
+];
+
+/** @type {Array<string>} */
+const APPS_DISCOVERY_SOURCES = [
+	"linkedin",
+	"indeed",
+	"company_site",
+	"referral",
+	"agency",
+	"walk_in",
+	"other",
+];
+
+/** @type {Array<string>} */
+const APPS_COVER_LETTER_TYPES = ["none", "template", "light_edit", "tailored"];
+
+// Create form (POST /applications)
+
 /** @type {Array<keyof Application>} */
-const APPS_TEXT_FIELDS = [
-	"company",
-	"job_title",
-	"source",
-	"job_type",
+const APPS_CREATE_REQUIRED_TEXT = ["company_name", "job_title"];
+
+/** @type {Array<keyof Application>} */
+const APPS_CREATE_OPTIONAL_TEXT = [
 	"resume_version",
-	"job_description",
-	"cover_letter",
-	"initial_response",
-	"reasons",
-	"extra_stats",
+	"date_applied",
+	"job_description_text",
 ];
 
 /** @type {Array<keyof Application>} */
-const APPS_NUMBER_FIELDS = [
+const APPS_CREATE_SELECTS = [
+	"action_state",
+	"outcome",
+	"discovery_source",
+	"cover_letter_type",
+];
+
+/** @type {Array<keyof Application>} */
+const APPS_CREATE_SCORE_FIELDS = ["company_score", "verdict_score"];
+
+/** @type {Array<keyof Application>} */
+const APPS_CREATE_COUNT_FIELDS = ["applicants"];
+
+// Edit form (PUT /applications/:id)
+
+/** @type {Array<keyof Application>} */
+const APPS_EDIT_TEXT_FIELDS = [
+	"company_name",
+	"job_title",
+	"resume_version",
+	"date_applied",
+	"job_description_text",
+];
+
+/** @type {Array<keyof Application>} */
+const APPS_EDIT_SELECT_FIELDS = ["discovery_source", "cover_letter_type"];
+
+/** @type {Array<keyof Application>} */
+const APPS_EDIT_TRISTATE_FIELDS = [
 	"company_score",
-	"llm_score",
-	"score",
+	"verdict_score",
 	"applicants",
-	"response_delay",
 ];
 
-/** @type {Array<keyof Application>} */
-const APPS_BOOL_FIELDS = [
-	"interview_invite",
-	"code_challenge",
-	"first_interview",
-	"tech_interview",
-	"declined_referred",
+/** @type {Array<{ title: string, fields: Array<[string, keyof Application]> }>} */
+const APPS_DETAIL_GROUPS = [
+	{
+		title: "Role & company",
+		fields: [
+			["ID", "id"],
+			["Company name", "company_name"],
+			["Job title", "job_title"],
+			["Normalized role", "normalized_role"],
+			["Seniority", "seniority"],
+			["Work arrangement", "work_arrangement"],
+			["Company size", "company_size"],
+			["Industry", "industry"],
+			["Location", "location"],
+			["Commute (minutes)", "commute_minutes"],
+			["Employment type", "employment_type"],
+			["Compensation listed", "compensation_listed"],
+			["Applicants", "applicants"],
+		],
+	},
+	{
+		title: "Timeline",
+		fields: [
+			["Date posted", "date_posted"],
+			["Date applied", "date_applied"],
+			["Date first response", "date_first_response"],
+			["Date last activity", "date_last_activity"],
+		],
+	},
+	{
+		title: "Sourcing",
+		fields: [
+			["Discovery source", "discovery_source"],
+			["Application method", "application_method"],
+			["Referral contact", "referral_contact"],
+			["Resume version", "resume_version"],
+			["Cover letter type", "cover_letter_type"],
+			["Work sample sent", "work_sample_sent"],
+			["Prep time (minutes)", "prep_time_minutes"],
+		],
+	},
+	{
+		title: "State & stages",
+		fields: [
+			["Action state", "action_state"],
+			["Next action", "next_action"],
+			["Nudge count", "nudge_count"],
+			["Date last nudge", "date_last_nudge"],
+			["Stage: screen", "stage_screen"],
+			["Stage: interview 1", "stage_interview_1"],
+			["Stage: interview 2", "stage_interview_2"],
+			["Stage: interview 3", "stage_interview_3"],
+			["Stage: trial", "stage_trial"],
+			["Trial effort (minutes)", "trial_effort_minutes"],
+			["Revision", "revision"],
+		],
+	},
+	{
+		title: "Outcomes",
+		fields: [
+			["Outcome", "outcome"],
+			["Rejection reason", "rejection_reason_enum"],
+			["Rejection wording", "rejection_wording"],
+			["Interview key takeaway", "interview_key_takeaway"],
+			["Offer details", "offer_details"],
+			["Activity log", "activity_log"],
+			["Vibe: user to company", "vibe_user_to_company_score"],
+			["Vibe: company to user", "vibe_company_to_user_score"],
+		],
+	},
+	{
+		title: "Scores & verdict",
+		fields: [
+			["Verdict score", "verdict_score"],
+			["Company score", "company_score"],
+			["Boilerplate", "boilerplate"],
+			["Integrity", "integrity"],
+			["Energy draw", "energy_draw"],
+		],
+	},
 ];
 
-/** @type {Array<[string, keyof Application]>} */
-const APPS_DETAIL_FIELDS = [
-	["ID", "id"],
-	["Company", "company"],
-	["Job title", "job_title"],
-	["Source", "source"],
-	["Job type", "job_type"],
-	["Resume version", "resume_version"],
-	["Company score", "company_score"],
-	["LLM score", "llm_score"],
-	["Your score", "score"],
-	["Applicants", "applicants"],
-	["Job description", "job_description"],
-	["Cover letter", "cover_letter"],
-	["Initial response", "initial_response"],
-	["Response delay (days)", "response_delay"],
-	["Interview invite", "interview_invite"],
-	["Code challenge", "code_challenge"],
-	["First interview", "first_interview"],
-	["Tech interview", "tech_interview"],
-	["Declined / referred", "declined_referred"],
-	["Reasons", "reasons"],
-	["Extra stats", "extra_stats"],
-];
+/** @type {Set<keyof Application>} */
+const APPS_SCORE_FIELDS = new Set([
+	"verdict_score",
+	"company_score",
+	"vibe_user_to_company_score",
+	"vibe_company_to_user_score",
+]);
 
 /** @type {Array<string>} */
 const APPS_LIST_COLUMNS = [
 	"Company",
 	"Job title",
-	"Source",
-	"Score",
+	"State",
+	"Stages",
+	"Verdict",
 	"Created",
+];
+
+/** @type {Array<keyof Application>} */
+const APPS_STAGE_COLUMNS = [
+	"stage_screen",
+	"stage_interview_1",
+	"stage_interview_2",
+	"stage_interview_3",
+	"stage_trial",
 ];
 
 /**
@@ -76,7 +205,42 @@ const APPS_LIST_COLUMNS = [
  */
 function formatAppFieldValue(value) {
 	if (value === null || value === undefined) return "—";
-	if (typeof value === "boolean") return value ? "yes" : "no";
+	return String(value);
+}
+
+/**
+ * REAL score display: one decimal, mirroring the wire format (8.0 not 8).
+ * @param {number | null} value
+ * @returns {string}
+ */
+function formatAppScore(value) {
+	if (value === null || value === undefined) return "—";
+	return value.toFixed(1);
+}
+
+/**
+ * @param {number | null} value
+ * @returns {string}
+ */
+function formatAppStage(value) {
+	if (value === null || value === undefined) return "not yet reached";
+	if (value === 0) return "not applicable";
+	if (value === 1) return "scheduled";
+	if (value === 2) return "passed";
+	if (value === -1) return "failed";
+	return String(value);
+}
+
+/**
+ * @param {number | null} value
+ * @returns {string}
+ */
+function formatAppStageGlyph(value) {
+	if (value === null || value === undefined) return "—";
+	if (value === 0) return "n/a";
+	if (value === 1) return "S";
+	if (value === 2) return "P";
+	if (value === -1) return "F";
 	return String(value);
 }
 
@@ -105,12 +269,83 @@ function readAppFieldText(form, name) {
 	return "";
 }
 
-// --- Window globals (file:// pattern: no ES modules) ---
-window.APPS_TEXT_FIELDS = APPS_TEXT_FIELDS;
-window.APPS_NUMBER_FIELDS = APPS_NUMBER_FIELDS;
-window.APPS_BOOL_FIELDS = APPS_BOOL_FIELDS;
-window.APPS_DETAIL_FIELDS = APPS_DETAIL_FIELDS;
+/**
+ * @param {HTMLFormElement} form
+ * @param {string} name
+ * @returns {string}
+ */
+function readAppFieldSelect(form, name) {
+	const el = form.elements.namedItem(name);
+	if (el instanceof HTMLSelectElement) return el.value;
+	return "";
+}
+
+// Validators
+
+/**
+ * @param {string} raw
+ * @returns {string}
+ */
+function appScoreValidationError(raw) {
+	if (raw.trim() === "") return "";
+	const n = Number(raw);
+	if (!Number.isFinite(n)) return `"${raw}" is not a number`;
+	if (n < 1 || n > 10) return `"${raw}" is outside the 1.0-10.0 score range`;
+	return "";
+}
+
+/**
+ * @param {string} raw
+ * @returns {string}
+ */
+function appCountValidationError(raw) {
+	if (raw.trim() === "") return "";
+	const n = Number(raw);
+	if (!Number.isInteger(n)) return `"${raw}" is not an integer`;
+	if (n < 0) return `"${raw}" is negative`;
+	return "";
+}
+
+/**
+ * Mirrors the applications lifecycle CHECK.
+ * @param {string} actionState
+ * @param {string} outcome
+ * @returns {string}
+ */
+function appLifecycleValidationError(actionState, outcome) {
+	const terminal = actionState === "closed" || actionState === "reopened";
+	if (terminal && outcome === "") {
+		return `action_state "${actionState}" requires an outcome (closed/reopened states must carry one).`;
+	}
+	if (!terminal && outcome !== "") {
+		return `outcome "${outcome}" is only valid with a closed/reopened action_state (currently "${actionState}").`;
+	}
+	return "";
+}
+
+window.APPS_ACTION_STATES = APPS_ACTION_STATES;
+window.APPS_OUTCOMES = APPS_OUTCOMES;
+window.APPS_DISCOVERY_SOURCES = APPS_DISCOVERY_SOURCES;
+window.APPS_COVER_LETTER_TYPES = APPS_COVER_LETTER_TYPES;
+window.APPS_CREATE_REQUIRED_TEXT = APPS_CREATE_REQUIRED_TEXT;
+window.APPS_CREATE_OPTIONAL_TEXT = APPS_CREATE_OPTIONAL_TEXT;
+window.APPS_CREATE_SELECTS = APPS_CREATE_SELECTS;
+window.APPS_CREATE_SCORE_FIELDS = APPS_CREATE_SCORE_FIELDS;
+window.APPS_CREATE_COUNT_FIELDS = APPS_CREATE_COUNT_FIELDS;
+window.APPS_EDIT_TEXT_FIELDS = APPS_EDIT_TEXT_FIELDS;
+window.APPS_EDIT_SELECT_FIELDS = APPS_EDIT_SELECT_FIELDS;
+window.APPS_EDIT_TRISTATE_FIELDS = APPS_EDIT_TRISTATE_FIELDS;
+window.APPS_DETAIL_GROUPS = APPS_DETAIL_GROUPS;
+window.APPS_SCORE_FIELDS = APPS_SCORE_FIELDS;
 window.APPS_LIST_COLUMNS = APPS_LIST_COLUMNS;
+window.APPS_STAGE_COLUMNS = APPS_STAGE_COLUMNS;
 window.formatAppFieldValue = formatAppFieldValue;
+window.formatAppScore = formatAppScore;
+window.formatAppStage = formatAppStage;
+window.formatAppStageGlyph = formatAppStageGlyph;
 window.formatAppDateTime = formatAppDateTime;
 window.readAppFieldText = readAppFieldText;
+window.readAppFieldSelect = readAppFieldSelect;
+window.appScoreValidationError = appScoreValidationError;
+window.appCountValidationError = appCountValidationError;
+window.appLifecycleValidationError = appLifecycleValidationError;

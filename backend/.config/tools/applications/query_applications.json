@@ -1,5 +1,5 @@
 {
-  "description": "Searches applications by structured property filters (NOT raw SQL): case-insensitive substring matches on company / job_title / job_type / source, a score range, an apply_date range, and exact matches on the pipeline-stage booleans. Returns up to 10 matching records in id order (the result is flagged truncated if more match) and stamps each returned one as read at its current revision — narrow your filters to page in. At least one filter is required unless linked_only is true.",
+  "description": "Searches applications by structured property filters (NOT raw SQL): case-insensitive substring matches on company_name / job_title / employment_type / discovery_source, a verdict_score range, a date_applied range, and exact matches on the tristate stage columns and outcome. Returns up to 10 matching records in id order (the result is flagged truncated if more match) and stamps each returned one as read at its current revision — narrow your filters to page in. At least one filter is required unless linked_only is true.",
   "input_schema": {
     "type": "object",
     "properties": {
@@ -11,19 +11,20 @@
         "type": "object",
         "description": "The property filters; every field is optional, at least one is required unless linked_only is true.",
         "properties": {
-          "company": { "type": "string", "description": "Case-insensitive substring match on company." },
+          "company_name": { "type": "string", "description": "Case-insensitive substring match on company_name." },
           "job_title": { "type": "string", "description": "Case-insensitive substring match on job_title." },
-          "job_type": { "type": "string", "description": "Case-insensitive substring match on job_type." },
-          "source": { "type": "string", "description": "Case-insensitive substring match on source." },
-          "score_min": { "type": "integer", "description": "Inclusive lower bound on score (score >= value)." },
-          "score_max": { "type": "integer", "description": "Inclusive upper bound on score (score <= value)." },
-          "apply_date_from": { "type": "string", "description": "Inclusive lower bound on apply_date (YYYY-MM-DD, optionally with HH:MM:SS, UTC)." },
-          "apply_date_to": { "type": "string", "description": "Inclusive upper bound on apply_date (YYYY-MM-DD, optionally with HH:MM:SS, UTC)." },
-          "interview_invite": { "type": "boolean", "description": "Exact match on interview_invite." },
-          "code_challenge": { "type": "boolean", "description": "Exact match on code_challenge." },
-          "first_interview": { "type": "boolean", "description": "Exact match on first_interview." },
-          "tech_interview": { "type": "boolean", "description": "Exact match on tech_interview." },
-          "declined_referred": { "type": "boolean", "description": "Exact match on declined_referred." }
+          "employment_type": { "type": "string", "description": "Case-insensitive substring match on employment_type." },
+          "discovery_source": { "type": "string", "description": "Case-insensitive substring match on discovery_source." },
+          "score_min": { "type": "number", "description": "Inclusive lower bound on verdict_score (verdict_score >= value, 1.0-10.0)." },
+          "score_max": { "type": "number", "description": "Inclusive upper bound on verdict_score (verdict_score <= value, 1.0-10.0)." },
+          "date_applied_from": { "type": "string", "description": "Inclusive lower bound on date_applied (YYYY-MM-DD, optionally with HH:MM:SS, UTC)." },
+          "date_applied_to": { "type": "string", "description": "Inclusive upper bound on date_applied (YYYY-MM-DD, optionally with HH:MM:SS, UTC)." },
+          "stage_screen": { "type": "integer", "description": "Exact match on stage_screen: 0 not applicable, 1 scheduled, 2 passed, -1 failed." },
+          "stage_interview_1": { "type": "integer", "description": "Exact match on stage_interview_1: 0 not applicable, 1 scheduled, 2 passed, -1 failed." },
+          "stage_interview_2": { "type": "integer", "description": "Exact match on stage_interview_2: 0 not applicable, 1 scheduled, 2 passed, -1 failed." },
+          "stage_interview_3": { "type": "integer", "description": "Exact match on stage_interview_3: 0 not applicable, 1 scheduled, 2 passed, -1 failed." },
+          "stage_trial": { "type": "integer", "description": "Exact match on stage_trial: 0 not applicable, 1 scheduled, 2 passed, -1 failed." },
+          "outcome": { "type": "string", "enum": ["offer_accepted", "offer_declined", "rejected", "withdrawn", "ghosted"], "description": "Exact match on outcome." }
         }
       }
     }

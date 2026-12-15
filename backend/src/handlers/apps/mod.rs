@@ -25,61 +25,50 @@ pub async fn create_application_row<'e, E: Executor<'e, Database = sqlx::Sqlite>
 ) -> AppResult<String> {
     let app_id = uuid::Uuid::new_v4().to_string();
 
+    let created_at = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+
     sqlx::query!(
         r#"
         INSERT INTO applications (
-            id, company, company_score, llm_score, source,
-            resume_version, job_title, job_description, applicants,
-            cover_letter, response_delay, initial_response, interview_invite,
-            code_challenge, first_interview, tech_interview, declined_referred,
-            score, reasons, job_type, extra_stats, revision
+            id, company_name, job_title, action_state, outcome,
+            company_score, verdict_score, discovery_source, resume_version,
+            job_description_text, applicants, cover_letter_type, date_applied,
+            nudge_count, created_at, revision
         )
         VALUES (
             ?, -- id
-            ?, -- company
-            ?, -- company_score
-            ?, -- llm_score
-            ?, -- source
-            ?, -- resume_version
+            ?, -- company_name
             ?, -- job_title
-            ?, -- job_description
+            ?, -- action_state
+            ?, -- outcome
+            ?, -- company_score
+            ?, -- verdict_score
+            ?, -- discovery_source
+            ?, -- resume_version
+            ?, -- job_description_text
             ?, -- applicants
-            ?, -- cover_letter
-            ?, -- response_delay
-            ?, -- initial_response
-            ?, -- interview_invite
-            ?, -- code_challenge
-            ?, -- first_interview
-            ?, -- tech_interview
-            ?, -- declined_referred
-            ?, -- score
-            ?, -- reasons
-            ?, -- job_type
-            ?, -- extra_stats
+            ?, -- cover_letter_type
+            ?, -- date_applied
+            ?, -- nudge_count
+            ?, -- created_at
             ?  -- revision
         )
         "#,
         app_id,
-        fields.company,
-        fields.company_score,
-        fields.llm_score,
-        fields.source,
-        fields.resume_version,
+        fields.company_name,
         fields.job_title,
-        fields.job_description,
+        fields.action_state,
+        fields.outcome,
+        fields.company_score,
+        fields.verdict_score,
+        fields.discovery_source,
+        fields.resume_version,
+        fields.job_description_text,
         fields.applicants,
-        fields.cover_letter,
-        fields.response_delay,
-        fields.initial_response,
-        fields.interview_invite,
-        fields.code_challenge,
-        fields.first_interview,
-        fields.tech_interview,
-        fields.declined_referred,
-        fields.score,
-        fields.reasons,
-        fields.job_type,
-        fields.extra_stats.clone().unwrap_or_default(),
+        fields.cover_letter_type,
+        fields.date_applied,
+        0i64,
+        created_at,
         1i64
     )
     .execute(db)
@@ -106,11 +95,17 @@ pub async fn link_conversation_application<'e, E: Executor<'e, Database = sqlx::
 pub async fn list_applications(State(state): State<Arc<AppState>>) -> AppResult<Json<Vec<ApplicationListItem>>> {
     let rows = sqlx::query_as!(
         ApplicationListItem,
-        r#"SELECT id, company, company_score, llm_score, source,
-                  resume_version, job_title, job_description, applicants,
-                  cover_letter, response_delay, initial_response, interview_invite,
-                  code_challenge, first_interview, tech_interview, declined_referred,
-                  score, reasons, job_type, extra_stats, revision, created_at
+        r#"SELECT id, company_name, company_size, applicants, industry, job_title,
+                  normalized_role, seniority, work_arrangement, location, commute_minutes,
+                  employment_type, compensation_listed, job_description_text, job_posting_url,
+                  date_posted, date_applied, date_first_response, date_last_activity, created_at,
+                  discovery_source, application_method, referral_contact, resume_version,
+                  cover_letter_type, work_sample_sent, prep_time_minutes, action_state, next_action,
+                  nudge_count, date_last_nudge, stage_screen, stage_interview_1, stage_interview_2,
+                  stage_interview_3, stage_trial, trial_effort_minutes, revision, outcome,
+                  rejection_reason_enum, rejection_wording, vibe_user_to_company_score,
+                  vibe_company_to_user_score, interview_key_takeaway, offer_details, activity_log,
+                  verdict_score, company_score, boilerplate, integrity, energy_draw
            FROM applications ORDER BY created_at DESC"#
     )
     .fetch_all(&state.db)
@@ -126,11 +121,17 @@ pub async fn fetch_application<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
 ) -> AppResult<Application> {
     let row = sqlx::query_as!(
         Application,
-        r#"SELECT id, company, company_score, llm_score, source,
-                  resume_version, job_title, job_description, applicants,
-                  cover_letter, response_delay, initial_response, interview_invite,
-                  code_challenge, first_interview, tech_interview, declined_referred,
-                  score, reasons, job_type, extra_stats, revision
+        r#"SELECT id, company_name, company_size, applicants, industry, job_title,
+                  normalized_role, seniority, work_arrangement, location, commute_minutes,
+                  employment_type, compensation_listed, job_description_text, job_posting_url,
+                  date_posted, date_applied, date_first_response, date_last_activity,
+                  discovery_source, application_method, referral_contact, resume_version,
+                  cover_letter_type, work_sample_sent, prep_time_minutes, action_state, next_action,
+                  nudge_count, date_last_nudge, stage_screen, stage_interview_1, stage_interview_2,
+                  stage_interview_3, stage_trial, trial_effort_minutes, revision, outcome,
+                  rejection_reason_enum, rejection_wording, vibe_user_to_company_score,
+                  vibe_company_to_user_score, interview_key_takeaway, offer_details, activity_log,
+                  verdict_score, company_score, boilerplate, integrity, energy_draw
            FROM applications WHERE id = ?"#,
         id
     )
@@ -224,26 +225,16 @@ pub async fn apply_application_update<'e, E: Executor<'e, Database = sqlx::Sqlit
         };
     }
 
-    push_opt!(qb, "company", &fields.company);
+    push_opt!(qb, "company_name", &fields.company_name);
     push_tristate!(qb, "company_score", &fields.company_score);
-    push_tristate!(qb, "llm_score", &fields.llm_score);
-    push_opt!(qb, "source", &fields.source);
+    push_tristate!(qb, "verdict_score", &fields.verdict_score);
+    push_opt!(qb, "discovery_source", &fields.discovery_source);
     push_opt!(qb, "resume_version", &fields.resume_version);
     push_opt!(qb, "job_title", &fields.job_title);
-    push_opt!(qb, "job_description", &fields.job_description);
+    push_opt!(qb, "job_description_text", &fields.job_description_text);
     push_tristate!(qb, "applicants", &fields.applicants);
-    push_opt!(qb, "cover_letter", &fields.cover_letter);
-    push_tristate!(qb, "response_delay", &fields.response_delay);
-    push_opt!(qb, "initial_response", &fields.initial_response);
-    push_opt!(qb, "interview_invite", &fields.interview_invite);
-    push_opt!(qb, "code_challenge", &fields.code_challenge);
-    push_opt!(qb, "first_interview", &fields.first_interview);
-    push_opt!(qb, "tech_interview", &fields.tech_interview);
-    push_opt!(qb, "declined_referred", &fields.declined_referred);
-    push_tristate!(qb, "score", &fields.score);
-    push_opt!(qb, "reasons", &fields.reasons);
-    push_opt!(qb, "job_type", &fields.job_type);
-    push_opt!(qb, "extra_stats", &fields.extra_stats);
+    push_opt!(qb, "cover_letter_type", &fields.cover_letter_type);
+    push_opt!(qb, "date_applied", &fields.date_applied);
 
     if fields_updated == 0 {
         return Ok(0);
@@ -277,11 +268,17 @@ pub async fn query_applications<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
     limit: Option<i64>,
 ) -> AppResult<Vec<Application>> {
     let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-        "SELECT id, company, company_score, llm_score, source, \
-                 resume_version, job_title, job_description, applicants, \
-                 cover_letter, response_delay, initial_response, interview_invite, \
-                 code_challenge, first_interview, tech_interview, declined_referred, \
-                 score, reasons, job_type, extra_stats, revision \
+        "SELECT id, company_name, company_size, applicants, industry, job_title, \
+                 normalized_role, seniority, work_arrangement, location, commute_minutes, \
+                 employment_type, compensation_listed, job_description_text, job_posting_url, \
+                 date_posted, date_applied, date_first_response, date_last_activity, \
+                 discovery_source, application_method, referral_contact, resume_version, \
+                 cover_letter_type, work_sample_sent, prep_time_minutes, action_state, next_action, \
+                 nudge_count, date_last_nudge, stage_screen, stage_interview_1, stage_interview_2, \
+                 stage_interview_3, stage_trial, trial_effort_minutes, revision, outcome, \
+                 rejection_reason_enum, rejection_wording, vibe_user_to_company_score, \
+                 vibe_company_to_user_score, interview_key_takeaway, offer_details, activity_log, \
+                 verdict_score, company_score, boilerplate, integrity, energy_draw \
            FROM applications WHERE ",
     );
 
@@ -302,44 +299,47 @@ pub async fn query_applications<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
         push_cond!("id IN (SELECT application_id FROM conversation_applications WHERE conversation_id = ", ")", cid);
     }
 
-    if let Some(v) = &query.company {
-        push_cond!("company LIKE ", " ESCAPE '\\'", format!("%{}%", escape_like(v)));
+    if let Some(v) = &query.company_name {
+        push_cond!("company_name LIKE ", " ESCAPE '\\'", format!("%{}%", escape_like(v)));
     }
     if let Some(v) = &query.job_title {
         push_cond!("job_title LIKE ", " ESCAPE '\\'", format!("%{}%", escape_like(v)));
     }
-    if let Some(v) = &query.job_type {
-        push_cond!("job_type LIKE ", " ESCAPE '\\'", format!("%{}%", escape_like(v)));
+    if let Some(v) = &query.employment_type {
+        push_cond!("employment_type LIKE ", " ESCAPE '\\'", format!("%{}%", escape_like(v)));
     }
-    if let Some(v) = &query.source {
-        push_cond!("source LIKE ", " ESCAPE '\\'", format!("%{}%", escape_like(v)));
+    if let Some(v) = &query.discovery_source {
+        push_cond!("discovery_source LIKE ", " ESCAPE '\\'", format!("%{}%", escape_like(v)));
     }
     if let Some(v) = query.score_min {
-        push_cond!("score >= ", "", v);
+        push_cond!("verdict_score >= ", "", v);
     }
     if let Some(v) = query.score_max {
-        push_cond!("score <= ", "", v);
+        push_cond!("verdict_score <= ", "", v);
     }
-    if let Some(v) = &query.apply_date_from {
-        push_cond!("apply_date >= ", "", v);
+    if let Some(v) = &query.date_applied_from {
+        push_cond!("date_applied >= ", "", v);
     }
-    if let Some(v) = &query.apply_date_to {
-        push_cond!("apply_date <= ", "", v);
+    if let Some(v) = &query.date_applied_to {
+        push_cond!("date_applied <= ", "", v);
     }
-    if let Some(v) = query.interview_invite {
-        push_cond!("interview_invite = ", "", i32::from(v));
+    if let Some(v) = query.stage_screen {
+        push_cond!("stage_screen = ", "", v);
     }
-    if let Some(v) = query.code_challenge {
-        push_cond!("code_challenge = ", "", i32::from(v));
+    if let Some(v) = query.stage_interview_1 {
+        push_cond!("stage_interview_1 = ", "", v);
     }
-    if let Some(v) = query.first_interview {
-        push_cond!("first_interview = ", "", i32::from(v));
+    if let Some(v) = query.stage_interview_2 {
+        push_cond!("stage_interview_2 = ", "", v);
     }
-    if let Some(v) = query.tech_interview {
-        push_cond!("tech_interview = ", "", i32::from(v));
+    if let Some(v) = query.stage_interview_3 {
+        push_cond!("stage_interview_3 = ", "", v);
     }
-    if let Some(v) = query.declined_referred {
-        push_cond!("declined_referred = ", "", i32::from(v));
+    if let Some(v) = query.stage_trial {
+        push_cond!("stage_trial = ", "", v);
+    }
+    if let Some(v) = &query.outcome {
+        push_cond!("outcome = ", "", v);
     }
 
     if pushed == 0 {

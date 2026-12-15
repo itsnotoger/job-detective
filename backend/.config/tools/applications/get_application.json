@@ -1,5 +1,5 @@
 {
-  "description": "Fetches the full record of a single application by id: company, role, every score, the pipeline stage, and extra stats. Call this to reason about the current state of one application.",
+  "description": "Fetches the full record of a single application by id: company and role context, dates, sourcing, pipeline state, outcome signals, and scores. Call this to reason about the current state of one application.",
   "input_schema": {
     "type": "object",
     "properties": {

@@ -70,6 +70,66 @@
 	font-size: var(--jd-fs-sm);
 }
 
+/* action_state badge: monochrome outline by default, blue for the active
+   waiting states, amber ONLY for the uncommon 'reopened'. */
+.apps-state {
+	display: inline-block;
+	padding: 0 var(--jd-sp-sm);
+	border: 1px solid var(--jd-gray-300);
+	border-radius: 999px;
+	font-size: var(--jd-fs-sm);
+	color: var(--jd-gray-600);
+	background: var(--jd-gray-50);
+}
+
+.apps-state-active {
+	border-color: var(--jd-blue);
+	color: var(--jd-blue-dark);
+	background: var(--jd-blue-bg);
+}
+
+.apps-state-reopened {
+	border-color: var(--jd-amber);
+	color: var(--jd-amber-ink);
+	background: var(--jd-amber-bg);
+}
+
+.apps-stages {
+	display: inline-flex;
+	gap: 2px;
+}
+
+.apps-stage-cell {
+	width: 2.2rem;
+	text-align: center;
+	font-size: var(--jd-fs-sm);
+	border: 1px solid var(--jd-gray-200);
+	border-radius: 3px;
+	color: var(--jd-gray-400);
+	background: var(--jd-gray-50);
+}
+
+.apps-stage-scheduled {
+	color: var(--jd-blue);
+	border-color: var(--jd-blue);
+	background: var(--jd-blue-bg);
+}
+
+.apps-stage-passed {
+	color: var(--jd-green);
+	border-color: var(--jd-green);
+}
+
+.apps-stage-failed {
+	color: var(--jd-red);
+	border-color: var(--jd-red);
+	background: var(--jd-red-bg);
+}
+
+.apps-stage-na {
+	color: var(--jd-gray-400);
+}
+
 .apps-table .apps-caret {
 	width: 1.5rem;
 	text-align: center;
@@ -92,6 +152,13 @@
 
 .apps-detail-readonly {
 	margin-bottom: var(--jd-sp-lg);
+}
+
+.apps-detail-group-title {
+	font-weight: 600;
+	color: var(--jd-gray-700);
+	margin: var(--jd-sp-lg) 0 var(--jd-sp-sm);
+	font-size: var(--jd-fs-md);
 }
 
 .apps-detail-dl {
@@ -129,26 +196,13 @@
 
 .apps-field-group label input[type="text"],
 .apps-field-group label input[type="number"],
+.apps-field-group label select,
 .apps-field-group label textarea {
 	padding: var(--jd-sp-sm);
 }
 
 .apps-field-group label textarea {
 	resize: vertical;
-}
-
-/* The `!important` flags are load-bearing: each `.apps-check` is a <label> in a
-   fieldset.apps-field-group, so the shared.css stacked-label rule
-   (display:flex / column / gap) would otherwise apply; the flags override it back to an inline row. */
-.apps-check {
-	/* biome-ignore lint/complexity/noImportantStyles: stacked label would apply (see .apps-check header) */
-	display: inline-flex !important;
-	/* biome-ignore lint/complexity/noImportantStyles: stacked label would apply (see .apps-check header) */
-	flex-direction: row !important;
-	align-items: center;
-	/* biome-ignore lint/complexity/noImportantStyles: stacked label would apply (see .apps-check header) */
-	gap: var(--jd-sp-sm) !important;
-	margin-right: var(--jd-sp-lg);
 }
 
 .req {

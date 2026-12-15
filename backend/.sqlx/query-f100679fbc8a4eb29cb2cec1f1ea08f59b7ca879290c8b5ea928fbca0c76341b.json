@@ -1,0 +1,614 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, company_name, company_size, applicants, industry, job_title,\n                  normalized_role, seniority, work_arrangement, location, commute_minutes,\n                  employment_type, compensation_listed, job_description_text, job_posting_url,\n                  date_posted, date_applied, date_first_response, date_last_activity,\n                  discovery_source, application_method, referral_contact, resume_version,\n                  cover_letter_type, work_sample_sent, prep_time_minutes, action_state, next_action,\n                  nudge_count, date_last_nudge, stage_screen, stage_interview_1, stage_interview_2,\n                  stage_interview_3, stage_trial, trial_effort_minutes, revision, outcome,\n                  rejection_reason_enum, rejection_wording, vibe_user_to_company_score,\n                  vibe_company_to_user_score, interview_key_takeaway, offer_details, activity_log,\n                  verdict_score, company_score, boilerplate, integrity, energy_draw\n           FROM applications WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "company_name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "company_name"
+          }
+        }
+      },
+      {
+        "name": "company_size",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "company_size"
+          }
+        }
+      },
+      {
+        "name": "applicants",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "applicants"
+          }
+        }
+      },
+      {
+        "name": "industry",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "industry"
+          }
+        }
+      },
+      {
+        "name": "job_title",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "job_title"
+          }
+        }
+      },
+      {
+        "name": "normalized_role",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "normalized_role"
+          }
+        }
+      },
+      {
+        "name": "seniority",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "seniority"
+          }
+        }
+      },
+      {
+        "name": "work_arrangement",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "work_arrangement"
+          }
+        }
+      },
+      {
+        "name": "location",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "location"
+          }
+        }
+      },
+      {
+        "name": "commute_minutes",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "commute_minutes"
+          }
+        }
+      },
+      {
+        "name": "employment_type",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "employment_type"
+          }
+        }
+      },
+      {
+        "name": "compensation_listed",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "compensation_listed"
+          }
+        }
+      },
+      {
+        "name": "job_description_text",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "job_description_text"
+          }
+        }
+      },
+      {
+        "name": "job_posting_url",
+        "ordinal": 14,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "job_posting_url"
+          }
+        }
+      },
+      {
+        "name": "date_posted",
+        "ordinal": 15,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "date_posted"
+          }
+        }
+      },
+      {
+        "name": "date_applied",
+        "ordinal": 16,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "date_applied"
+          }
+        }
+      },
+      {
+        "name": "date_first_response",
+        "ordinal": 17,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "date_first_response"
+          }
+        }
+      },
+      {
+        "name": "date_last_activity",
+        "ordinal": 18,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "date_last_activity"
+          }
+        }
+      },
+      {
+        "name": "discovery_source",
+        "ordinal": 19,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "discovery_source"
+          }
+        }
+      },
+      {
+        "name": "application_method",
+        "ordinal": 20,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "application_method"
+          }
+        }
+      },
+      {
+        "name": "referral_contact",
+        "ordinal": 21,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "referral_contact"
+          }
+        }
+      },
+      {
+        "name": "resume_version",
+        "ordinal": 22,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "resume_version"
+          }
+        }
+      },
+      {
+        "name": "cover_letter_type",
+        "ordinal": 23,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "cover_letter_type"
+          }
+        }
+      },
+      {
+        "name": "work_sample_sent",
+        "ordinal": 24,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "work_sample_sent"
+          }
+        }
+      },
+      {
+        "name": "prep_time_minutes",
+        "ordinal": 25,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "prep_time_minutes"
+          }
+        }
+      },
+      {
+        "name": "action_state",
+        "ordinal": 26,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "action_state"
+          }
+        }
+      },
+      {
+        "name": "next_action",
+        "ordinal": 27,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "next_action"
+          }
+        }
+      },
+      {
+        "name": "nudge_count",
+        "ordinal": 28,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "nudge_count"
+          }
+        }
+      },
+      {
+        "name": "date_last_nudge",
+        "ordinal": 29,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "date_last_nudge"
+          }
+        }
+      },
+      {
+        "name": "stage_screen",
+        "ordinal": 30,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "stage_screen"
+          }
+        }
+      },
+      {
+        "name": "stage_interview_1",
+        "ordinal": 31,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "stage_interview_1"
+          }
+        }
+      },
+      {
+        "name": "stage_interview_2",
+        "ordinal": 32,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "stage_interview_2"
+          }
+        }
+      },
+      {
+        "name": "stage_interview_3",
+        "ordinal": 33,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "stage_interview_3"
+          }
+        }
+      },
+      {
+        "name": "stage_trial",
+        "ordinal": 34,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "stage_trial"
+          }
+        }
+      },
+      {
+        "name": "trial_effort_minutes",
+        "ordinal": 35,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "trial_effort_minutes"
+          }
+        }
+      },
+      {
+        "name": "revision",
+        "ordinal": 36,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "revision"
+          }
+        }
+      },
+      {
+        "name": "outcome",
+        "ordinal": 37,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "outcome"
+          }
+        }
+      },
+      {
+        "name": "rejection_reason_enum",
+        "ordinal": 38,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "rejection_reason_enum"
+          }
+        }
+      },
+      {
+        "name": "rejection_wording",
+        "ordinal": 39,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "rejection_wording"
+          }
+        }
+      },
+      {
+        "name": "vibe_user_to_company_score",
+        "ordinal": 40,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "vibe_user_to_company_score"
+          }
+        }
+      },
+      {
+        "name": "vibe_company_to_user_score",
+        "ordinal": 41,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "vibe_company_to_user_score"
+          }
+        }
+      },
+      {
+        "name": "interview_key_takeaway",
+        "ordinal": 42,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "interview_key_takeaway"
+          }
+        }
+      },
+      {
+        "name": "offer_details",
+        "ordinal": 43,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "offer_details"
+          }
+        }
+      },
+      {
+        "name": "activity_log",
+        "ordinal": 44,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "activity_log"
+          }
+        }
+      },
+      {
+        "name": "verdict_score",
+        "ordinal": 45,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "verdict_score"
+          }
+        }
+      },
+      {
+        "name": "company_score",
+        "ordinal": 46,
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "company_score"
+          }
+        }
+      },
+      {
+        "name": "boilerplate",
+        "ordinal": 47,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "boilerplate"
+          }
+        }
+      },
+      {
+        "name": "integrity",
+        "ordinal": 48,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "integrity"
+          }
+        }
+      },
+      {
+        "name": "energy_draw",
+        "ordinal": 49,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "energy_draw"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "f100679fbc8a4eb29cb2cec1f1ea08f59b7ca879290c8b5ea928fbca0c76341b"
+}

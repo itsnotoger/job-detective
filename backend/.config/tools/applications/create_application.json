@@ -7,28 +7,20 @@
         "type": "object",
         "description": "The application fields to create.",
         "properties": {
-          "company": { "type": "string" },
-          "company_score": { "type": "integer" },
-          "llm_score": { "type": "integer" },
-          "source": { "type": "string" },
-          "resume_version": { "type": "string" },
+          "company_name": { "type": "string" },
           "job_title": { "type": "string" },
-          "job_description": { "type": "string" },
-          "applicants": { "type": "integer" },
-          "cover_letter": { "type": "string" },
-          "response_delay": { "type": "integer" },
-          "initial_response": { "type": "string" },
-          "interview_invite": { "type": "boolean" },
-          "code_challenge": { "type": "boolean" },
-          "first_interview": { "type": "boolean" },
-          "tech_interview": { "type": "boolean" },
-          "declined_referred": { "type": "boolean" },
-          "score": { "type": "integer" },
-          "reasons": { "type": "string" },
-          "job_type": { "type": "string" },
-          "extra_stats": { "type": "string" }
+          "action_state": { "type": "string", "enum": ["to_apply", "ball_in_our_court", "awaiting_reply", "closed", "reopened"] },
+          "outcome": { "type": ["string", "null"], "enum": ["offer_accepted", "offer_declined", "rejected", "withdrawn", "ghosted", null] },
+          "company_score": { "type": ["number", "null"], "description": "Your score for the company, 1.0-10.0." },
+          "verdict_score": { "type": ["number", "null"], "description": "LLM verdict score, 1.0-10.0." },
+          "discovery_source": { "type": ["string", "null"], "enum": ["linkedin", "indeed", "company_site", "referral", "agency", "walk_in", "other", null] },
+          "resume_version": { "type": ["string", "null"] },
+          "job_description_text": { "type": ["string", "null"] },
+          "applicants": { "type": ["integer", "null"] },
+          "cover_letter_type": { "type": ["string", "null"], "enum": ["none", "template", "light_edit", "tailored", null] },
+          "date_applied": { "type": ["string", "null"], "description": "YYYY-MM-DD, optionally with HH:MM:SS, UTC." }
         },
-        "required": ["company"]
+        "required": ["company_name", "job_title", "action_state"]
       }
     },
     "required": ["fields"]
