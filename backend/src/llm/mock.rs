@@ -50,6 +50,7 @@ const RECOGNIZED_MOCK_STEMS: &[&str] = &[
     "APP_WRITE",
     "APP_REFETCH",
     "APP_QUERY",
+    "APP_QUERY_INPUT",
     "QUERY_SQL",
     "APP_CREATE",
     "APP_TOUCH",

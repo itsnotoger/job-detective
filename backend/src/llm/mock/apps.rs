@@ -241,7 +241,7 @@ pub(crate) async fn apps_gate(
 
     if tools.iter().any(|t| t.name == "query_applications") {
         if let Some(after) = first_user.split("[MOCK_APP_QUERY:").nth(1) {
-            let payload = after.split(']').next().unwrap_or_default().trim().to_string();
+            let payload = extract_query_payload(after, "[MOCK_APP_QUERY:")?;
             if !payload.is_empty() {
                 let tool_result_contents: Vec<String> = messages
                     .iter()
@@ -282,6 +282,41 @@ pub(crate) async fn apps_gate(
                 if reasoning {
                     blocks.push(mock_reasoning_block());
                 }
+                blocks.push(ContentBlock::Text { text: format!("mock app query result: {echoed}") });
+                return Ok(Some(LlmAssistantTurn::with_derived_stop_reason(blocks)));
+            }
+        }
+
+        // Full tool-input scripting for order_by and zero-filter shapes.
+        if let Some(after) = first_user.split("[MOCK_APP_QUERY_INPUT:").nth(1) {
+            let payload = extract_query_payload(after, "[MOCK_APP_QUERY_INPUT:")?;
+            if !payload.is_empty() {
+                let tool_results = tool_result_contents(messages);
+                let mut blocks: Vec<ContentBlock> = Vec::new();
+                if reasoning {
+                    blocks.push(mock_reasoning_block());
+                }
+                if tool_results.is_empty() {
+                    let input: serde_json::Value = serde_json::from_str(&payload).map_err(|e| {
+                        AppError::InternalError(anyhow::anyhow!(
+                            "[MOCK_APP_QUERY_INPUT:] payload is not valid JSON: `{payload}` ({e})"
+                        ))
+                    })?;
+                    blocks.push(ContentBlock::ToolUse {
+                        id: "mock_tu_1".to_string(),
+                        name: "query_applications".to_string(),
+                        input,
+                    });
+                    return Ok(Some(LlmAssistantTurn::with_derived_stop_reason(blocks)));
+                }
+                let echoed = match tool_results.last() {
+                    Some(c) => c.clone(),
+                    None => {
+                        return Err(AppError::InternalError(anyhow::anyhow!(
+                            "mock [MOCK_APP_QUERY_INPUT:]: expected a ToolResult block but found none"
+                        )))
+                    }
+                };
                 blocks.push(ContentBlock::Text { text: format!("mock app query result: {echoed}") });
                 return Ok(Some(LlmAssistantTurn::with_derived_stop_reason(blocks)));
             }
@@ -477,6 +512,47 @@ pub(crate) async fn apps_gate(
     }
 
     Ok(None)
+}
+
+/// Extracts a `[MOCK_APP_QUERY*:]` payload; `{`-payloads scan to the balanced closing brace so
+/// array-valued filter values survive instead of being cut at the first `]`.
+fn extract_query_payload(text: &str, stem: &str) -> Result<String, AppError> {
+    let trimmed = text.trim_start();
+    if !trimmed.starts_with('{') {
+        return Ok(trimmed.split(']').next().unwrap_or_default().trim().to_string());
+    }
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (idx, c) in trimmed.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match c {
+            '"' => in_string = true,
+            '{' | '[' => depth += 1,
+            '}' | ']' => {
+                if depth == 0 {
+                    return Err(AppError::InternalError(anyhow::anyhow!(
+                        "{stem} payload has an unbalanced closing bracket: `{trimmed}`"
+                    )));
+                }
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(trimmed[..=idx].to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    Err(AppError::InternalError(anyhow::anyhow!("{stem} payload object is never closed: `{trimmed}`")))
 }
 
 fn parse_marker_field(fragment: &str, uuid: &str, kind: &str, field: &str) -> Option<i64> {

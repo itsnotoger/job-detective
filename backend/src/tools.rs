@@ -8,7 +8,7 @@ use crate::handlers::apps::{
     link_conversation_application, query_applications,
 };
 use crate::llm::Message;
-use crate::models::{Application, ApplicationQuery, JobDetailsEdit, ProgressUpdate};
+use crate::models::{ApplicationQuery, ApplicationQueryRow, JobDetailsEdit, OrderBy, ProgressUpdate};
 use crate::staleness::scan_block_lists;
 use sqlx::sqlite::{SqliteConnection, SqlitePool};
 
@@ -136,7 +136,7 @@ pub fn all_bags(registry: &[ToolBagSpec]) -> Vec<ToolBagSpec> {
     registry.to_vec()
 }
 
-fn format_query_result(fetched: &[Application], truncated: bool) -> Result<String, AppError> {
+fn format_query_result(fetched: &[ApplicationQueryRow], truncated: bool) -> Result<String, AppError> {
     let apps = &fetched[..fetched.len().min(QUERY_RESULT_LIMIT)];
     let markers = apps
         .iter()
@@ -267,13 +267,21 @@ pub async fn execute_tool(
                 }
                 _ => ApplicationQuery::default(),
             };
-            if !linked_only && !query.has_any_filter() {
-                return Err(AppError::ValidationError("query_applications requires at least one filter".to_string()));
-            }
+            let order_by: Option<OrderBy> = match input.get("order_by") {
+                Some(v) if v.is_object() => serde_json::from_value(v.clone())
+                    .map_err(|e| AppError::ValidationError(format!("query_applications: invalid `order_by`: {e}")))?,
+                Some(_) => {
+                    return Err(AppError::ValidationError(
+                        "query_applications requires `order_by` to be an object with a stored-column `column` and optional `direction`, or absent".to_string(),
+                    ))
+                }
+                None => None,
+            };
             let fetched = query_applications(
                 &mut *db,
                 &query,
                 linked_only.then_some(conversation_id),
+                order_by.as_ref(),
                 Some((QUERY_RESULT_LIMIT + 1) as i64),
             )
             .await?;
