@@ -156,6 +156,99 @@ Deno.test("user-run chrome: [U, N, A] hides Continue on the head U card (DD-3)",
 		throw new Error("the head U chrome must NOT carry Branch");
 });
 
+Deno.test("user-run chrome: [U, N(NULL), A] hides Continue on the head U card (0105 reopen: the live staleness notice sits between U and the run head)", () => {
+	JD.state.developerMode = false;
+	const u1 = uMsg("u1");
+	const n1 = nMsg("n1", "u1", null);
+	const a1 = aMsg("a1", "r_a1", "n1");
+	seed({ u1, n1, a1 });
+	const uGate = continueLeafForNode("u1");
+	if (uGate !== null) {
+		throw new Error(
+			`[U, N(NULL), A]: the U-head gate must hide Continue (the run has started), got ${JSON.stringify(uGate)}`,
+		);
+	}
+	appendUserRun(u1, n1, true);
+	const uCard = document.querySelector(
+		`#messages .message.user[data-msg-id="u1"]`,
+	);
+	if (!uCard) throw new Error("the user-run head card must render");
+	if (uCard.querySelector(".continue-action"))
+		throw new Error(
+			"[U, N(NULL), A]: the head U chrome must NOT carry Continue (the run is under way; the run head A hangs under the notice, a grandchild of U)",
+		);
+	if (!uCard.querySelector(".edit-action"))
+		throw new Error("the head U chrome must carry Edit");
+	if (!uCard.querySelector(".fork-action"))
+		throw new Error("the head U chrome must carry Fork");
+	if (!uCard.querySelector(".delete-action"))
+		throw new Error("the head U chrome must carry Delete");
+	if (uCard.querySelector(".branch-action"))
+		throw new Error("the head U chrome must NOT carry Branch");
+});
+
+Deno.test("user-run chrome: the chained two-run conversation hides Continue on both head U cards (0105 reopen: the scan must reach beyond direct children)", () => {
+	JD.state.developerMode = false;
+	const u1 = uMsg("u1");
+	const n1 = nMsg("n1", "u1", null);
+	const a1 = aMsg("a1", "r_a1", "n1");
+	const u2 = uMsg("u2");
+	u2.parent_id = "a1";
+	const n2 = nMsg("n2", "u2", null);
+	const a2 = aMsg("a2", "r_a2", "n2");
+	seed({ u1, n1, a1, u2, n2, a2 });
+	const u1Gate = continueLeafForNode("u1");
+	if (u1Gate !== null) {
+		throw new Error(
+			`[U1..]: the U1-head gate must hide Continue (run 1 is under way), got ${JSON.stringify(u1Gate)}`,
+		);
+	}
+	const u2Gate = continueLeafForNode("u2");
+	if (u2Gate !== null) {
+		throw new Error(
+			`[U2..]: the U2-head gate must hide Continue (run 2 is under way), got ${JSON.stringify(u2Gate)}`,
+		);
+	}
+	appendUserRun(u1, n1, true);
+	const uCard = document.querySelector(
+		`#messages .message.user[data-msg-id="u1"]`,
+	);
+	if (!uCard) throw new Error("the user-run head card must render");
+	if (uCard.querySelector(".continue-action"))
+		throw new Error(
+			"the head U chrome must NOT carry Continue for the chained conversation",
+		);
+});
+
+Deno.test("user-run chrome: the startable shapes keep showing Continue ([U], [U, N(NULL)]) (0105 reopen regression guard)", () => {
+	JD.state.developerMode = false;
+	const u1 = uMsg("u1");
+	seed({ u1 });
+	const loneGate = continueLeafForNode("u1");
+	if (!loneGate || loneGate.runId !== null) {
+		throw new Error(
+			`childless [U]: the gate must return {runId: null}, got ${JSON.stringify(loneGate)}`,
+		);
+	}
+	const n1 = nMsg("n1", "u1", null);
+	seed({ u1, n1 });
+	const noticeGate = continueLeafForNode("u1");
+	if (!noticeGate || noticeGate.runId !== null) {
+		throw new Error(
+			`[U, N(NULL)]: the gate must return {runId: null}, got ${JSON.stringify(noticeGate)}`,
+		);
+	}
+	appendUserRun(u1, n1, true);
+	const uCard = document.querySelector(
+		`#messages .message.user[data-msg-id="u1"]`,
+	);
+	if (!uCard) throw new Error("the user-run head card must render");
+	if (!uCard.querySelector(".continue-action"))
+		throw new Error(
+			"[U, N(NULL)]: the head U chrome must carry Continue (the run has not started)",
+		);
+});
+
 Deno.test("user-run chrome: dev mode renders the notice block with a Delete-only bar (DD-5, DD-6)", () => {
 	JD.state.developerMode = true;
 	const u1 = uMsg("u1");

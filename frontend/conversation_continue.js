@@ -144,7 +144,16 @@ function continueLeafForNode(nodeId) {
 	if (!node) return null;
 	const children = JD.state.childrenByParent.get(nodeId) ?? [];
 	if (node.role === "user") {
-		if (children.some((c) => c.run_id !== null)) return null;
+		const stack = children.slice();
+		while (stack.length > 0) {
+			const descendant = stack.pop();
+			if (!descendant) continue;
+			if (descendant.run_id !== null) return null;
+			const grandchildren = JD.state.childrenByParent.get(descendant.id);
+			if (grandchildren) {
+				for (const child of grandchildren) stack.push(child);
+			}
+		}
 		return { runId: null };
 	}
 	if (children.length > 0) return null;
