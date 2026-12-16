@@ -23,6 +23,16 @@ If you wish to create a PR, please offer detailed disclosure in what parts of th
 Include the harness and models used.
 Project guidelines are documented in CLAUDE.md and must be followed or at least discussed.
 
+A PR should also include copy and agreement of the CLA below, so that the project can keep its license, including me being able to host a managed version to fund development.
+
+### Contributor License Agreement (CLA)
+
+By submitting a pull request or other contribution to this repository, you agree to the following terms:
+
+1. **Original work:** You represent that your contribution is your original creation, or that you have the necessary rights and permissions to submit it under these terms.
+2. **License grant to the project:** You grant the project maintainer (the copyright holder of this repository) a perpetual, worldwide, non-exclusive, royalty-free, irrevocable license to use, reproduce, modify, distribute, and sublicense your contribution—including in commercial offerings and hosted services—under any license the maintainer chooses.
+3. **Your rights stay intact:** You keep copyright ownership of your contribution. This agreement does not limit your right to use or share your own work elsewhere.
+
 ## Roadmap
 
 Some obvious parts to iron out, before adding new features:
@@ -44,7 +54,7 @@ I'm not planning to do the following in the near term, but feel free to open a d
 
 * (TBD) proper modules for frontend
 * migrating frontend to some framework
-* (TBD) fetcher to pull job description from a link
+* (TBD) fetch tool to pull job description from a link
 * crawler to look for job listings (likely against TOS)
   * especially not "I'm a human" checks where AI falsely identifies
 * automated resume or cover letter generation

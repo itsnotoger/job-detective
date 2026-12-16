@@ -68,10 +68,11 @@ git pull            # If this fails, see Troubleshooting below
 
 ## Philosophy
 
-* **Ethical AI usage**: We are not trying to fully automate the job hunt process. While some employers reject candidates fully with AI, not all of them do. It would be unfair for a human reviewer to be swarmed with countless AI-generated applications, forcing them to also use AI, and further push a world in which no humans talk to each other.
+* **Ethical AI usage**: We are not trying to fully automate the job hunt process. While some employers reject candidates fully with AI, not all of them do. It would be unfair for a human reviewer to be swarmed with countless AI-generated applications, forcing them to also use AI, and further push a world in which no humans communicate with each other.
 * **AI Slop**: You can use AI to author texts for you, such as  cover letters. While this may initially impress a reader, the soulless nature of the text will soon become apparent to readers. AI is best used to enable creative works, not to replace them; to remove boring work. We encourage you to invest efficiency gains into learning how to improve your own writing, rather than outsourcing it to AI.
-* **Privacy first**: Not everyone has the ability to self-host an AI stack. But privacy is still worth striving for. Many people are unaware of the world they create in which every detail of their life is public. For power users and developers, we offer to own the entire stack yourself. For nontechnical users, we aim for cloud AI usage with more ownership and in regions with better data privacy laws.
 * **Benefit humans, not economy**: Finding a job shouldn't focus on economic gains. A country with a booming economy can still have an unhappy population. We value the perspective of the jobseeker, both on and off the clock.
+* **Privacy**: Not everyone has the ability to self-host an AI stack. But privacy is still worth striving for. Many people are unaware of the world they create in which every detail of their life is public. For power users and developers, we offer to own the entire stack yourself. For nontechnical users, we aim for cloud AI usage with more ownership and in regions with better data privacy laws.
+* **License**: Free forever to self-host and audit; non-commercial so I can fund development by hosting a managed version for non-technical users; see [LICENSE](LICENSE.md) (this line is not a license grant).
 
 ## Troubleshooting
 
