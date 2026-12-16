@@ -8,7 +8,7 @@
       "action_state": { "type": ["string", "null"], "enum": ["to_apply", "ball_in_our_court", "awaiting_reply", "closed", "reopened", null], "description": "The lifecycle state this event establishes. 'reopened' carries history: the prior terminal outcome is preserved." },
       "next_action": { "type": ["string", "null"], "description": "Specific pending task when action_state requires user action. Forced NULL when the resulting state is 'awaiting_reply' or 'closed'." },
       "date_applied": { "type": ["string", "null"], "description": "YYYY-MM-DD, optionally with HH:MM:SS, UTC — correction path for the application date." },
-      "date_first_response": { "type": ["string", "null"], "description": "YYYY-MM-DD of the first non-automated response from them. Explicit value always wins over the auto-set predicate." },
+      "date_first_response": { "type": ["string", "null"], "description": "YYYY-MM-DD of the first response conveying status (rejections count; auto-acknowledgments don't). Explicit value always wins over the auto-set predicate." },
       "stage_updates": {
         "type": ["array", "null"],
         "description": "Stage movements this event establishes; entries apply in order and a later entry for the same stage wins.",
