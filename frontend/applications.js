@@ -58,6 +58,35 @@ function buildAppStateBadge(state) {
 }
 
 /**
+ * @param {string | null} outcome
+ * @returns {string}
+ */
+function appOutcomeBadgeClass(outcome) {
+	if (outcome === "offer_accepted") return " apps-outcome-accepted";
+	if (outcome === "offer_declined") return " apps-outcome-declined";
+	if (outcome === "rejected") return " apps-outcome-rejected";
+	if (outcome === "ghosted") return " apps-outcome-ghosted";
+	if (outcome === "withdrawn") return " apps-outcome-withdrawn";
+	return "";
+}
+
+/**
+ * @param {string | null} outcome
+ * @returns {HTMLSpanElement}
+ */
+function buildAppOutcomeBadge(outcome) {
+	const badge = document.createElement("span");
+	if (outcome === null || outcome === undefined || outcome === "") {
+		badge.innerText = "—";
+		return badge;
+	}
+	badge.className = `apps-outcome${appOutcomeBadgeClass(outcome)}`;
+	badge.innerText = outcome;
+	badge.title = `outcome: ${outcome}`;
+	return badge;
+}
+
+/**
  * @param {string | null} value
  * @returns {string}
  */
@@ -157,7 +186,7 @@ function renderAppsList(listEl) {
 		const stateCell = document.createElement("td");
 		stateCell.appendChild(buildAppStateBadge(item.action_state));
 		const outcomeCell = document.createElement("td");
-		outcomeCell.innerText = formatAppOutcome(item.outcome);
+		outcomeCell.appendChild(buildAppOutcomeBadge(item.outcome));
 		const stagesCell = document.createElement("td");
 		stagesCell.appendChild(buildAppStageStrip(item));
 		const verdictCell = document.createElement("td");
