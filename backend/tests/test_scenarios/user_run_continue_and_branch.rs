@@ -57,7 +57,7 @@ async fn test_user_run_continue_and_branch() {
         bvcv_after_continue
     );
 
-    // (b) BRANCH the user run (`run_id = 'r_' || U.id`); the U node's stored run_id is NULL (head.run_id.is_none(), branching.rs:52).
+    // (b) BRANCH the user run (`run_id = 'r_' || U.id`); the U node's stored run_id is also 'r_' || U.id, and the branching predicate's fallback accepts it (branching.rs:50-58).
     let branch_url = format!("{}/conversations/{}/branch", forest.base_url, conv_id);
     let branch_body = serde_json::json!({
         "run_id": user_run_id,
