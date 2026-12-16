@@ -141,9 +141,9 @@
 }
 
 .apps-outcome-ghosted {
-	border-color: var(--jd-gray-400);
+	border-color: var(--jd-gray-700);
 	color: var(--jd-gray-700);
-	background: var(--jd-gray-200);
+	background: var(--jd-gray-400);
 }
 
 .apps-outcome-withdrawn {
