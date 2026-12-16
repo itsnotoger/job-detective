@@ -37,10 +37,11 @@ async function fetchApplications() {
  * @returns {string}
  */
 function appStateBadgeClass(state) {
+	if (state === "to_apply") return " apps-state-toapply";
+	if (state === "ball_in_our_court") return " apps-state-active";
+	if (state === "awaiting_reply") return " apps-state-awaiting";
 	if (state === "reopened") return " apps-state-reopened";
-	if (state === "ball_in_our_court" || state === "awaiting_reply") {
-		return " apps-state-active";
-	}
+	if (state === "closed") return " apps-state-closed";
 	return "";
 }
 
@@ -151,9 +152,12 @@ function renderAppsList(listEl) {
 		company.className = "apps-cell-company";
 		company.innerText = item.company_name;
 		const title = document.createElement("td");
+		title.className = "apps-cell-title";
 		title.innerText = item.job_title;
 		const stateCell = document.createElement("td");
 		stateCell.appendChild(buildAppStateBadge(item.action_state));
+		const outcomeCell = document.createElement("td");
+		outcomeCell.innerText = formatAppOutcome(item.outcome);
 		const stagesCell = document.createElement("td");
 		stagesCell.appendChild(buildAppStageStrip(item));
 		const verdictCell = document.createElement("td");
@@ -161,7 +165,7 @@ function renderAppsList(listEl) {
 		verdictCell.innerText = formatAppScore(item.verdict_score);
 		const when = document.createElement("td");
 		when.className = "apps-cell-created";
-		when.innerText = formatAppDateTime(item.created_at);
+		when.innerText = formatAppDate(item.created_at);
 		const actionsCell = document.createElement("td");
 		actionsCell.className = "apps-actions";
 		const chatBtn = document.createElement("button");
@@ -179,6 +183,7 @@ function renderAppsList(listEl) {
 			company,
 			title,
 			stateCell,
+			outcomeCell,
 			stagesCell,
 			verdictCell,
 			when,

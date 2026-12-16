@@ -245,6 +245,7 @@ const APPS_LIST_COLUMNS = [
 	"Company",
 	"Job title",
 	"State",
+	"Outcome",
 	"Stages",
 	"Verdict",
 	"Created",
@@ -310,6 +311,32 @@ function formatAppDateTime(value) {
 	const d = new Date(normalized);
 	if (Number.isNaN(d.getTime())) return value;
 	return d.toLocaleString();
+}
+
+/**
+ * @param {string | null} value
+ * @returns {string}
+ */
+function formatAppDate(value) {
+	if (value === null || value === "") return "—";
+	const normalized = value.includes(" ") ? value.replace(" ", "T") : value;
+	const d = new Date(normalized);
+	if (Number.isNaN(d.getTime())) return value;
+	return d.toLocaleDateString();
+}
+
+/**
+ * @param {string | null} value
+ * @returns {string}
+ */
+function formatAppOutcome(value) {
+	if (value === null || value === "") return "—";
+	return String(value)
+		.split("_")
+		.map((word, i) =>
+			i === 0 ? word.charAt(0).toUpperCase() + word.slice(1) : word,
+		)
+		.join(" ");
 }
 
 /**
@@ -402,6 +429,8 @@ window.formatAppScore = formatAppScore;
 window.formatAppStage = formatAppStage;
 window.formatAppStageGlyph = formatAppStageGlyph;
 window.formatAppDateTime = formatAppDateTime;
+window.formatAppDate = formatAppDate;
+window.formatAppOutcome = formatAppOutcome;
 window.readAppFieldText = readAppFieldText;
 window.readAppFieldSelect = readAppFieldSelect;
 window.appScoreValidationError = appScoreValidationError;
