@@ -24,6 +24,8 @@ declare function formatAppScore(value: number | null): string;
 declare function formatAppStage(value: string | null): string;
 declare function formatAppStageGlyph(value: string | null): string;
 declare function formatAppDateTime(value: string | null): string;
+declare function formatAppDate(value: string | null): string;
+declare function formatAppOutcome(value: string | null): string;
 declare function readAppFieldText(form: HTMLFormElement, name: string): string;
 declare function readAppFieldSelect(
 	form: HTMLFormElement,
@@ -63,6 +65,8 @@ declare interface Window {
 	formatAppStage(value: string | null): string;
 	formatAppStageGlyph(value: string | null): string;
 	formatAppDateTime(value: string | null): string;
+	formatAppDate(value: string | null): string;
+	formatAppOutcome(value: string | null): string;
 	readAppFieldText(form: HTMLFormElement, name: string): string;
 	readAppFieldSelect(form: HTMLFormElement, name: string): string;
 	appScoreValidationError(raw: string): string;

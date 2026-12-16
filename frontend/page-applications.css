@@ -59,6 +59,13 @@
 	color: var(--jd-gray-800);
 }
 
+/* Job title is the elastic column: its width acts as a preferred share in
+   the auto table layout, so it takes free space and ellipsis-truncates
+   long titles first (generic .apps-table td rule). */
+.apps-cell-title {
+	width: 40%;
+}
+
 .apps-cell-score {
 	text-align: right;
 	color: var(--jd-gray-700);
@@ -70,8 +77,6 @@
 	font-size: var(--jd-fs-sm);
 }
 
-/* action_state badge: monochrome outline by default, blue for the active
-   waiting states, amber ONLY for the uncommon 'reopened'. */
 .apps-state {
 	display: inline-block;
 	padding: 0 var(--jd-sp-sm);
@@ -82,16 +87,29 @@
 	background: var(--jd-gray-50);
 }
 
+.apps-state-toapply {
+	border-color: var(--jd-teal);
+	color: var(--jd-teal-dark);
+	background: var(--jd-teal-bg);
+}
+
 .apps-state-active {
 	border-color: var(--jd-blue);
 	color: var(--jd-blue-dark);
 	background: var(--jd-blue-bg);
 }
 
+.apps-state-awaiting,
 .apps-state-reopened {
 	border-color: var(--jd-amber);
 	color: var(--jd-amber-ink);
 	background: var(--jd-amber-bg);
+}
+
+.apps-state-closed {
+	border-color: var(--jd-gray-300);
+	color: var(--jd-gray-500);
+	background: var(--jd-gray-50);
 }
 
 .apps-stages {
@@ -118,6 +136,7 @@
 .apps-stage-passed {
 	color: var(--jd-green);
 	border-color: var(--jd-green);
+	background: var(--jd-green-bg);
 }
 
 .apps-stage-failed {

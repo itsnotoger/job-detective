@@ -3,6 +3,9 @@
 /* Blue is the app's only primary color: red, amber, teal, and green
    appear only as small accents (danger, notices and draft boxes, the
    continuation accent, per-action hover accents). */
+/* Semantic color language (applications surface): blue = we act / in play;
+   teal = to_apply / not started; amber = pending / waiting on them;
+   gray = terminal/idle; red = fail; green = pass. */
 :root {
 	--jd-amber: #f59e0b;
 	--jd-blue: #007bff;
@@ -31,6 +34,12 @@
 	--jd-red-light: #fca5a5;
 	--jd-red-bg: #fee2e2;
 	--jd-red-dark: #b91c1c;
+	--jd-teal-bg: #99f6e4;
+	--jd-teal-border: #5eead4;
+	--jd-teal-dark: #0f766e;
+	--jd-green-bg: #bbf7d0;
+	--jd-green-border: #86efac;
+	--jd-green-dark: #15803d;
 	--jd-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 	--jd-dash-width: 1.5px;
 	/* The accent bar width: every bold message/notice edge (the on-path
