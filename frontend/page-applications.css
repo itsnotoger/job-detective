@@ -112,6 +112,46 @@
 	background: var(--jd-gray-50);
 }
 
+.apps-outcome {
+	display: inline-block;
+	padding: 0 var(--jd-sp-sm);
+	border: 1px solid var(--jd-gray-300);
+	border-radius: 999px;
+	font-size: var(--jd-fs-sm);
+	color: var(--jd-gray-600);
+	background: var(--jd-gray-50);
+}
+
+.apps-outcome-accepted {
+	border-color: var(--jd-green);
+	color: var(--jd-green-dark);
+	background: var(--jd-green-bg);
+}
+
+.apps-outcome-declined {
+	border-color: var(--jd-teal);
+	color: var(--jd-teal-dark);
+	background: var(--jd-teal-bg);
+}
+
+.apps-outcome-rejected {
+	border-color: var(--jd-red);
+	color: var(--jd-red-ink);
+	background: var(--jd-red-bg);
+}
+
+.apps-outcome-ghosted {
+	border-color: var(--jd-gray-400);
+	color: var(--jd-gray-700);
+	background: var(--jd-gray-200);
+}
+
+.apps-outcome-withdrawn {
+	border-color: var(--jd-gray-300);
+	color: var(--jd-gray-500);
+	background: var(--jd-gray-50);
+}
+
 .apps-stages {
 	display: inline-flex;
 	gap: 2px;

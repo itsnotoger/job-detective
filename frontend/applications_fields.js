@@ -326,20 +326,6 @@ function formatAppDate(value) {
 }
 
 /**
- * @param {string | null} value
- * @returns {string}
- */
-function formatAppOutcome(value) {
-	if (value === null || value === "") return "—";
-	return String(value)
-		.split("_")
-		.map((word, i) =>
-			i === 0 ? word.charAt(0).toUpperCase() + word.slice(1) : word,
-		)
-		.join(" ");
-}
-
-/**
  * @param {HTMLFormElement} form
  * @param {string} name
  * @returns {string}
@@ -430,7 +416,6 @@ window.formatAppStage = formatAppStage;
 window.formatAppStageGlyph = formatAppStageGlyph;
 window.formatAppDateTime = formatAppDateTime;
 window.formatAppDate = formatAppDate;
-window.formatAppOutcome = formatAppOutcome;
 window.readAppFieldText = readAppFieldText;
 window.readAppFieldSelect = readAppFieldSelect;
 window.appScoreValidationError = appScoreValidationError;
