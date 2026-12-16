@@ -740,6 +740,144 @@ async fn progress_outcome_forces_closed_and_clears_next_action() {
 }
 
 #[tokio::test]
+async fn progress_next_action_clear_is_loud_in_the_result() {
+    let state = seeded_applications_state().await;
+    sqlx::query(
+        "UPDATE applications SET action_state = 'ball_in_our_court', next_action = 'Reply with availability' WHERE id = 'app-1'",
+    )
+    .execute(&state.db)
+    .await
+    .expect("failed to seed the live-state row");
+    let mut tx = tool_tx(&state).await;
+    let input = input_with_marker("@@jd-app app-1 read observed:1");
+    let out = execute_tool(
+        &mut tx,
+        &state.db_ro,
+        "update_progress",
+        &serde_json::json!({
+            "application_id": "app-1",
+            "note": "Waiting on them now",
+            "action_state": "awaiting_reply",
+            "next_action": "Check back Friday"
+        }),
+        &input,
+        "conv-test",
+    )
+    .await
+    .expect("valid progress call");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 3, "marker, the clear note, then the record JSON: {out}");
+    assert_eq!(lines[0], "@@jd-app app-1 write observed:2", "{out}");
+    assert!(lines[1].contains("next_action cleared"), "the cleared field is named: {out}");
+    assert!(lines[1].contains("awaiting_reply"), "the resulting state is named: {out}");
+    let app: Application = serde_json::from_str(lines[2]).expect("the last line is the record JSON: {out}");
+    assert_eq!(app.action_state, "awaiting_reply");
+    assert_eq!(app.next_action, None, "the passed next_action did not persist");
+    assert_eq!(app.revision, 2);
+    drop(tx);
+}
+
+#[tokio::test]
+async fn progress_next_action_clear_is_loud_when_only_the_row_carries_one() {
+    let state = seeded_applications_state().await;
+    sqlx::query(
+        "UPDATE applications SET action_state = 'ball_in_our_court', next_action = 'Reply with availability' WHERE id = 'app-1'",
+    )
+    .execute(&state.db)
+    .await
+    .expect("failed to seed the live-state row");
+    let mut tx = tool_tx(&state).await;
+    let input = input_with_marker("@@jd-app app-1 read observed:1");
+    let out = execute_tool(
+        &mut tx,
+        &state.db_ro,
+        "update_progress",
+        &serde_json::json!({
+            "application_id": "app-1",
+            "note": "Ghosted, moving on",
+            "outcome": "ghosted"
+        }),
+        &input,
+        "conv-test",
+    )
+    .await
+    .expect("valid close");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 3, "the row's next_action was cleared, so the note is present: {out}");
+    assert_eq!(lines[0], "@@jd-app app-1 write observed:2", "{out}");
+    assert!(lines[1].contains("next_action cleared"), "{out}");
+    assert!(lines[1].contains("closed"), "the resulting state is named: {out}");
+    let app: Application = serde_json::from_str(lines[2]).expect("the last line is the record JSON: {out}");
+    assert_eq!(app.action_state, "closed");
+    assert_eq!(app.next_action, None, "the row's next_action did not persist");
+    drop(tx);
+}
+
+#[tokio::test]
+async fn progress_close_without_any_next_action_is_quiet() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+    let input = input_with_marker("@@jd-app app-1 read observed:1");
+    let out = execute_tool(
+        &mut tx,
+        &state.db_ro,
+        "update_progress",
+        &serde_json::json!({
+            "application_id": "app-1",
+            "note": "Ghosted, moving on",
+            "action_state": "closed",
+            "outcome": "ghosted"
+        }),
+        &input,
+        "conv-test",
+    )
+    .await
+    .expect("valid close");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 2, "nothing was cleared, so no note: {out}");
+    assert_eq!(lines[0], "@@jd-app app-1 write observed:2", "{out}");
+    let app: Application = serde_json::from_str(lines[1]).expect("the last line is the record JSON: {out}");
+    assert_eq!(app.action_state, "closed");
+    assert_eq!(app.next_action, None);
+    drop(tx);
+}
+
+#[tokio::test]
+async fn progress_next_action_persistence_is_quiet() {
+    let state = seeded_applications_state().await;
+    sqlx::query(
+        "UPDATE applications SET action_state = 'ball_in_our_court', next_action = 'Reply with availability' WHERE id = 'app-1'",
+    )
+    .execute(&state.db)
+    .await
+    .expect("failed to seed the live-state row");
+    let mut tx = tool_tx(&state).await;
+    let input = input_with_marker("@@jd-app app-1 read observed:1");
+    let out = execute_tool(
+        &mut tx,
+        &state.db_ro,
+        "update_progress",
+        &serde_json::json!({
+            "application_id": "app-1",
+            "note": "Still on us",
+            "action_state": "ball_in_our_court",
+            "next_action": "Send follow-up draft"
+        }),
+        &input,
+        "conv-test",
+    )
+    .await
+    .expect("valid progress call");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 2, "next_action persisted, so no clear note: {out}");
+    assert_eq!(lines[0], "@@jd-app app-1 write observed:2", "{out}");
+    let app: Application = serde_json::from_str(lines[1]).expect("the last line is the record JSON: {out}");
+    assert_eq!(app.action_state, "ball_in_our_court");
+    assert_eq!(app.next_action.as_deref(), Some("Send follow-up draft"));
+    drop(tx);
+}
+
+#[tokio::test]
 async fn progress_reopen_preserves_prior_outcome() {
     let state = seeded_applications_state().await;
     sqlx::query("UPDATE applications SET action_state = 'closed', outcome = 'rejected' WHERE id = 'app-1'")
