@@ -234,13 +234,16 @@ pub async fn execute_tool(
                 .map_err(|e| AppError::ValidationError(format!("update_progress: invalid input: {e}")))?;
             let row = fetch_application(&mut *db, &update.application_id).await?;
             check_write_guard(messages, &row.id, row.revision).await?;
-            apply_progress_update(&mut *db, &row.id, &row, &update).await?;
+            let clear_note = apply_progress_update(&mut *db, &row.id, &row, &update).await?;
             link_conversation_application(&mut *db, conversation_id, &row.id).await?;
             let app = fetch_application(&mut *db, &row.id).await?;
             let marker = format!("@@jd-app {} write observed:{}", app.id, app.revision);
             let detail = serde_json::to_string(&app)
                 .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize application: {e}")))?;
-            Ok(format!("{marker}\n{detail}"))
+            match clear_note {
+                Some(note) => Ok(format!("{marker}\n{note}\n{detail}")),
+                None => Ok(format!("{marker}\n{detail}")),
+            }
         }
         "edit_job_details" => {
             let edit: JobDetailsEdit = serde_json::from_value(input.clone())

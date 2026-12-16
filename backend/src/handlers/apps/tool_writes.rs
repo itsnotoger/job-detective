@@ -54,7 +54,7 @@ pub async fn apply_progress_update<'e, E: Executor<'e, Database = sqlx::Sqlite>>
     app_id: &str,
     row: &Application,
     u: &ProgressUpdate,
-) -> AppResult<()> {
+) -> AppResult<Option<String>> {
     if u.note.trim().is_empty() {
         return Err(AppError::ValidationError(
             "update_progress requires a non-empty `note` — every call leaves a dated activity_log trail".to_string(),
@@ -104,9 +104,14 @@ pub async fn apply_progress_update<'e, E: Executor<'e, Database = sqlx::Sqlite>>
         },
     };
 
-    let final_next_action: Option<String> = match final_action_state.as_str() {
-        "awaiting_reply" | "closed" => None,
-        _ => u.next_action.clone().or_else(|| row.next_action.clone()),
+    let (final_next_action, next_action_cleared) = match final_action_state.as_str() {
+        "awaiting_reply" | "closed" => {
+            let cleared = (u.next_action.is_some() || row.next_action.is_some()).then(|| {
+                format!("next_action cleared: the resulting state {final_action_state} does not carry a pending action")
+            });
+            (None, cleared)
+        }
+        _ => (u.next_action.clone().or_else(|| row.next_action.clone()), None),
     };
 
     let final_first_response: Option<String> = match &u.date_first_response {
@@ -186,7 +191,7 @@ pub async fn apply_progress_update<'e, E: Executor<'e, Database = sqlx::Sqlite>>
 
     qb.build().execute(db).await.map_err(AppError::DatabaseError)?;
 
-    Ok(())
+    Ok(next_action_cleared)
 }
 
 pub async fn apply_job_details_edit<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
