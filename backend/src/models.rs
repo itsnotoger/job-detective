@@ -480,7 +480,8 @@ impl ApplicationQuery {
                 for v in f.values() {
                     if !STAGE_LABELS.contains(&v.as_str()) {
                         return Err(format!(
-                            "filter `{field}`: stage value `{v}` is not a valid stage label — valid labels: not_applicable, scheduled, passed, failed"
+                            "filter `{field}`: stage value `{v}` is not a valid stage label — valid labels: {}",
+                            STAGE_LABELS.join(", ")
                         ));
                     }
                 }

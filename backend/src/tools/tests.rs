@@ -668,6 +668,30 @@ async fn update_guard_treats_a_notice_line_as_not_observation() {
 }
 
 #[tokio::test]
+async fn update_guard_rejects_an_observed_revision_above_live() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+    let input = input_with_marker("@@jd-app app-1 read observed:99");
+    let err = execute_tool(
+        &mut tx,
+        &state.db_ro,
+        "update_progress",
+        &serde_json::json!({ "application_id": "app-1", "note": "guard probe", "verdict_score": 9 }),
+        &input,
+        "conv-test",
+    )
+    .await
+    .unwrap_err();
+    let msg = err.to_string();
+    assert!(matches!(err, AppError::ValidationError(_)));
+    assert!(msg.contains("you observed revision 99, live is 1"), "{msg}");
+    drop(tx);
+    let app = fetch_application(&state.db, "app-1").await.unwrap();
+    assert_eq!(app.verdict_score, Some(8.0));
+    assert_eq!(app.revision, 1);
+}
+
+#[tokio::test]
 async fn update_guard_falls_through_for_an_unknown_id() {
     let state = seeded_applications_state().await;
     let mut tx = tool_tx(&state).await;

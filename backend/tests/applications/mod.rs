@@ -395,7 +395,7 @@ async fn fork_does_not_inherit_untouched_parent_link() {
     assert_eq!(
         conv_link_app_ids(&client, &base_url, fork_id).await,
         Vec::<Value>::new(),
-        "the fork must not inherit a parent link the viewed path never touched (plan 0045 path-derived fork): {forked}"
+        "the fork must not inherit a parent link the viewed path never touched (path-derived fork): {forked}"
     );
 
     let _ = forest;
@@ -599,6 +599,21 @@ async fn applications_write_guard_rejects_stale_revision() {
     asserts::status(status, StatusCode::BAD_REQUEST);
     assert!(text.contains("you observed revision 1"), "the rejection names the observed value: {text}");
     assert!(text.contains("live is 2"), "the rejection names the live value: {text}");
+
+    let (status, text) = put_json_status(
+        &client,
+        &format!("{base_url}/applications/{app_id}"),
+        &json!({ "observed_revision": 99, "job_title": "Future Title" }),
+    )
+    .await;
+    asserts::status(status, StatusCode::BAD_REQUEST);
+    assert!(text.contains("you observed revision 99"), "the rejection names the observed value: {text}");
+    assert!(text.contains("live is 2"), "the rejection names the live value: {text}");
+
+    let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&row, "/job_title", &json!("Fresh Title"));
+    asserts::field(&row, "/revision", &json!(2));
 
     let (status, del_text) =
         delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;

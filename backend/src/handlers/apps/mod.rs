@@ -190,8 +190,10 @@ pub async fn update_application(
     Path(app_id): Path<String>,
     Json(payload): Json<ApplicationUpdate>,
 ) -> AppResult<Json<serde_json::Value>> {
+    let mut tx = state.db.begin().await.map_err(crate::error::AppError::DatabaseError)?;
+
     let live_revision = sqlx::query_scalar!("SELECT revision FROM applications WHERE id = ?", app_id)
-        .fetch_optional(&state.db)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(crate::error::AppError::DatabaseError)?
         .ok_or_else(|| crate::error::AppError::NotFound(format!("application {app_id} not found")))?;
@@ -201,7 +203,9 @@ pub async fn update_application(
             payload.observed_revision
         )));
     }
-    let fields_updated = apply_application_update(&state.db, &app_id, &payload).await?;
+    let fields_updated = apply_application_update(&mut *tx, &app_id, &payload).await?;
+    tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
+
     Ok(Json(serde_json::json!({
         "status": "updated",
         "application_id": app_id,
@@ -224,7 +228,8 @@ pub async fn apply_application_update<'e, E: Executor<'e, Database = sqlx::Sqlit
         if let Some(Some(v)) = val {
             if !crate::models::STAGE_LABELS.contains(&v.as_str()) {
                 return Err(crate::error::AppError::ValidationError(format!(
-                    "stage column `{col}`: `{v}` is not a valid stage label — valid labels: not_applicable, scheduled, passed, failed"
+                    "stage column `{col}`: `{v}` is not a valid stage label — valid labels: {}",
+                    crate::models::STAGE_LABELS.join(", ")
                 )));
             }
         }

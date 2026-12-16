@@ -185,7 +185,7 @@ struct QuestionAnswer {
 async fn check_write_guard(messages: &[Message], app_id: &str, live_revision: i64) -> Result<(), AppError> {
     let block_lists: Vec<&[ContentBlock]> = messages.iter().map(|m| m.content.as_slice()).collect();
     let observed = scan_block_lists(&block_lists).get(app_id).map(|rec| rec.observed).unwrap_or(0);
-    if observed < live_revision {
+    if observed != live_revision {
         return Err(AppError::ValidationError(format!(
             "Application {app_id} changed since you last saw it (you observed revision {observed}, live is {live_revision}) — call get_application first."
         )));
