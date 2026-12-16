@@ -269,6 +269,7 @@ async function loadAppDetail(id) {
 		}
 		slot.detailStatus = "done";
 		slot.detail = data;
+		slot.detailError = "";
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		slot.detailStatus = "error";
@@ -306,6 +307,23 @@ async function loadLinkedConversations(id) {
 }
 
 /**
+ * Raw cache-miss diagnostic shared by the two optimistic-seed sites (selectApplication,
+ * openApplicationEdit): both seed from the list cache, then fetch fresh server state,
+ * because the edit form's save baseline (observed_revision, dirty-check) must be server
+ * state, not cache state.
+ *
+ * @param {string} id
+ * @returns {string}
+ */
+function cacheMissError(id) {
+	const slot = JD.state.applications;
+	return `application ${id} is not in the GET /applications list cache (${slot.items.length} item(s): ${slot.items
+		.map((item) => item.id)
+		.join(", ")
+		.slice(0, 500)}); verifying against GET /applications/${id}`;
+}
+
+/**
  * @param {string} id
  */
 async function selectApplication(id) {
@@ -314,8 +332,15 @@ async function selectApplication(id) {
 
 	slot.selectedId = id;
 	slot.detailStatus = "pending";
-	slot.detail = null;
 	slot.detailError = "";
+	const cached = slot.items.find((item) => item.id === id);
+	if (cached === undefined) {
+		slot.detail = null;
+		slot.detailStatus = "error";
+		slot.detailError = cacheMissError(id);
+	} else {
+		slot.detail = cached;
+	}
 	slot.editing = false;
 	slot.editError = "";
 	slot.linkedConvsStatus = "pending";
@@ -338,15 +363,23 @@ async function openApplicationEdit(id) {
 
 	slot.selectedId = id;
 	slot.detailStatus = "pending";
-	slot.detail = null;
 	slot.detailError = "";
-	slot.editing = false;
 	slot.editError = "";
 	slot.editEntry = "expanded-row";
 	slot.linkedConvsStatus = "pending";
 	slot.linkedConvs = [];
 	slot.linkedConvsError = "";
 	slot.notice = "";
+	const cached = slot.items.find((item) => item.id === id);
+	if (cached === undefined) {
+		slot.detail = null;
+		slot.detailStatus = "error";
+		slot.detailError = cacheMissError(id);
+	} else {
+		slot.detail = cached;
+	}
+	slot.editing = false;
+	enterEditMode();
 	renderApplicationsView();
 
 	await loadAppDetail(id);
@@ -414,13 +447,16 @@ function isAppsCreateFormDirty() {
 	return false;
 }
 
+/**
+ * @returns {boolean}
+ */
 function closeCreateForm() {
 	const slot = JD.state.applications;
 	if (
 		isAppsCreateFormDirty() &&
 		!confirm("Unsaved information will be lost. Discard the form?")
 	) {
-		return;
+		return false;
 	}
 	slot.createFormOpen = false;
 	slot.createError = "";
@@ -430,6 +466,7 @@ function closeCreateForm() {
 	);
 	if (form) form.reset();
 	renderApplicationsView();
+	return true;
 }
 
 /**
@@ -561,7 +598,7 @@ function enterEditMode() {
 	const form = /** @type {HTMLFormElement | null} */ (
 		document.getElementById("apps-detail-edit-form")
 	);
-	if (!detail || !form || slot.detailStatus !== "done") return;
+	if (!detail || !form) return;
 
 	for (const f of APPS_EDIT_TEXT_FIELDS) {
 		const input = form.elements.namedItem(f);
@@ -575,15 +612,11 @@ function enterEditMode() {
 	for (const f of APPS_EDIT_SELECT_FIELDS) {
 		const el = form.elements.namedItem(f);
 		if (!(el instanceof HTMLSelectElement)) continue;
-		const stored = detail[f] == null ? "" : String(detail[f]);
-		el.value = stored;
-		// PUT treats null Option<String> as 'leave untouched', so '(not set)' cannot clear an existing value.
-		const placeholder = el.querySelector('option[value=""]');
-		if (placeholder instanceof HTMLOptionElement) {
-			placeholder.disabled = stored !== "";
-		}
+		// Empty select value ("(not set)" / "(not yet reached)") mirrors a NULL column;
+		// the tristate wire splits untouched (key omitted) from cleared (explicit null) at save time.
+		el.value = detail[f] == null ? "" : String(detail[f]);
 	}
-	for (const f of APPS_EDIT_TRISTATE_FIELDS) {
+	for (const f of APPS_EDIT_NUMERIC_FIELDS) {
 		const input = form.elements.namedItem(f);
 		if (input instanceof HTMLInputElement) {
 			input.value = detail[f] == null ? "" : String(detail[f]);
@@ -614,7 +647,7 @@ function isAppsEditFormDirty() {
 	for (const f of APPS_EDIT_SELECT_FIELDS) {
 		if (readAppFieldSelect(form, f) !== (detail[f] ?? "")) return true;
 	}
-	for (const f of APPS_EDIT_TRISTATE_FIELDS) {
+	for (const f of APPS_EDIT_NUMERIC_FIELDS) {
 		const input = form.elements.namedItem(f);
 		const raw = input instanceof HTMLInputElement ? input.value.trim() : "";
 		const shown = detail[f] == null ? "" : String(detail[f]);
@@ -662,23 +695,33 @@ async function handleAppsSave(e) {
 
 	slot.notice = "";
 
+	// Tristate wire (Option<Option<T>>): a field whose form value differs from the
+	// stored one is sent; a field the user emptied sends explicit null, clearing the
+	// column; untouched fields are omitted entirely.
 	const body = /** @type {Record<string, unknown>} */ ({});
+	let changed = 0;
 	for (const f of APPS_EDIT_TEXT_FIELDS) {
 		const value = readAppFieldText(form, f);
-		if (value !== (original[f] ?? "")) body[f] = value;
+		const stored = original[f] == null ? "" : String(original[f]);
+		if (value === stored) continue;
+		body[f] = value === "" ? null : value;
+		changed += 1;
 	}
 	for (const f of APPS_EDIT_SELECT_FIELDS) {
 		const value = readAppFieldSelect(form, f);
-		if (value !== (original[f] ?? "")) body[f] = value;
+		const stored = original[f] == null ? "" : String(original[f]);
+		if (value === stored) continue;
+		body[f] = value === "" ? null : value;
+		changed += 1;
 	}
-	for (const f of APPS_EDIT_TRISTATE_FIELDS) {
+	for (const f of APPS_EDIT_NUMERIC_FIELDS) {
 		const input = form.elements.namedItem(f);
 		const raw = input instanceof HTMLInputElement ? input.value.trim() : "";
 		const shown = original[f] == null ? "" : String(original[f]);
 		if (raw === shown) continue;
 		if (raw === "") {
-			// Numeric fields are Option<Option<T>> on the wire: empty input sends explicit null (clear); absent means untouched.
 			body[f] = null;
+			changed += 1;
 			continue;
 		}
 		const err = APPS_SCORE_FIELDS.has(f)
@@ -690,13 +733,38 @@ async function handleAppsSave(e) {
 			return;
 		}
 		body[f] = Number(raw);
+		changed += 1;
 	}
 
-	if (Object.keys(body).length === 0) {
+	if (changed === 0) {
 		slot.editError = "No fields changed.";
 		renderApplicationsView();
 		return;
 	}
+
+	// Lifecycle cross-column CHECK, validated client-side so a violation surfaces as a
+	// friendly editError instead of a raw backend error. Effective values blend the
+	// submitted body with the untouched stored ones.
+	const effectiveActionState =
+		body.action_state == null
+			? original.action_state
+			: String(body.action_state);
+	const effectiveOutcome = body.outcome == null ? "" : String(body.outcome);
+	const lifecycleErr = appLifecycleValidationError(
+		effectiveActionState,
+		effectiveOutcome,
+	);
+	if (lifecycleErr !== "") {
+		slot.editError = lifecycleErr;
+		renderApplicationsView();
+		return;
+	}
+
+	// Write guard: present the revision observed when the form opened. A stale save
+	// (the row changed meanwhile, e.g. via a chat tool path) is rejected with a 400
+	// naming both revisions; the user cancels and reopens to resync. No auto-reload:
+	// silently rebasing the baseline would let stale form values revert concurrent updates.
+	body.observed_revision = original.revision;
 
 	slot.editError = "";
 	const saveBtn = /** @type {HTMLButtonElement | null} */ (
@@ -881,7 +949,7 @@ function renderApplicationsView() {
 		document.getElementById("apps-edit-btn")
 	);
 	if (editBtn)
-		editBtn.hidden = !inDetail || slot.editing || slot.detailStatus !== "done";
+		editBtn.hidden = !inDetail || slot.editing || slot.detail === null;
 	const saveBtn = /** @type {HTMLElement | null} */ (
 		document.getElementById("apps-save-btn")
 	);
@@ -926,7 +994,9 @@ function renderApplicationsView() {
 	const detailPending = /** @type {HTMLElement | null} */ (
 		document.getElementById("apps-detail-pending")
 	);
-	if (detailPending) detailPending.hidden = slot.detailStatus !== "pending";
+	if (detailPending)
+		detailPending.hidden =
+			slot.detailStatus !== "pending" || slot.detail !== null;
 	const detailErr = /** @type {HTMLElement | null} */ (
 		document.getElementById("apps-detail-error")
 	);
@@ -938,7 +1008,7 @@ function renderApplicationsView() {
 		document.getElementById("apps-detail-readonly")
 	);
 	if (readonlyEl) {
-		const showReadonly = slot.detailStatus === "done" && !slot.editing;
+		const showReadonly = slot.detail !== null && !slot.editing;
 		readonlyEl.hidden = !showReadonly;
 		if (showReadonly && slot.detail) {
 			readonlyEl.innerHTML = "";
@@ -1022,11 +1092,30 @@ const appsEditForm = /** @type {HTMLFormElement | null} */ (
 );
 if (appsEditForm) appsEditForm.onsubmit = handleAppsSave;
 
+// confirm() is synchronous and blocks rendering: a discard prompt fired in the same task as a
+// view switch pops over the old view. One macrotask is enough - the browser paints between tasks.
+function yieldToPaint() {
+	return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 /**
  * @param {string} id
  */
 async function openApplication(id) {
+	const slot = JD.state.applications;
 	window.switchView("applications");
+	const promptPending =
+		(slot.createFormOpen && isAppsCreateFormDirty()) ||
+		(slot.editing && isAppsEditFormDirty());
+	if (promptPending) await yieldToPaint();
+	if (slot.createFormOpen && !closeCreateForm()) return;
+	if (
+		slot.editing &&
+		isAppsEditFormDirty() &&
+		!confirm("Unsaved changes will be lost. Discard them?")
+	) {
+		return;
+	}
 	await selectApplication(id);
 }
 

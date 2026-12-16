@@ -190,7 +190,17 @@ pub async fn update_application(
     Path(app_id): Path<String>,
     Json(payload): Json<ApplicationUpdate>,
 ) -> AppResult<Json<serde_json::Value>> {
-    assert_application_exists(&state.db, &app_id).await?;
+    let live_revision = sqlx::query_scalar!("SELECT revision FROM applications WHERE id = ?", app_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?
+        .ok_or_else(|| crate::error::AppError::NotFound(format!("application {app_id} not found")))?;
+    if payload.observed_revision != live_revision {
+        return Err(crate::error::AppError::ValidationError(format!(
+            "Application {app_id} changed since you last saw it (you observed revision {}, live is {live_revision}) — reload the application before editing.",
+            payload.observed_revision
+        )));
+    }
     let fields_updated = apply_application_update(&state.db, &app_id, &payload).await?;
     Ok(Json(serde_json::json!({
         "status": "updated",
@@ -199,66 +209,89 @@ pub async fn update_application(
     })))
 }
 
-pub async fn assert_application_exists<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
-    db: E,
-    app_id: &str,
-) -> AppResult<()> {
-    let exists = sqlx::query!("SELECT id FROM applications WHERE id = ?", app_id)
-        .fetch_optional(db)
-        .await
-        .map_err(crate::error::AppError::DatabaseError)?;
-    if exists.is_none() {
-        return Err(crate::error::AppError::NotFound(format!("application {app_id} not found")));
-    }
-    Ok(())
-}
-
 pub async fn apply_application_update<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
     db: E,
     app_id: &str,
     fields: &ApplicationUpdate,
 ) -> AppResult<usize> {
+    for (col, val) in [
+        ("stage_screen", fields.stage_screen.as_ref()),
+        ("stage_interview_1", fields.stage_interview_1.as_ref()),
+        ("stage_interview_2", fields.stage_interview_2.as_ref()),
+        ("stage_interview_3", fields.stage_interview_3.as_ref()),
+        ("stage_trial", fields.stage_trial.as_ref()),
+    ] {
+        if let Some(Some(v)) = val {
+            if !crate::models::STAGE_LABELS.contains(&v.as_str()) {
+                return Err(crate::error::AppError::ValidationError(format!(
+                    "stage column `{col}`: `{v}` is not a valid stage label — valid labels: not_applicable, scheduled, passed, failed"
+                )));
+            }
+        }
+    }
+
     let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new("UPDATE applications SET ");
     let mut fields_updated = 0usize;
 
-    macro_rules! push_opt {
-        ($qb:expr, $col:expr, $val:expr) => {
-            if let Some(v) = $val.clone() {
-                if fields_updated > 0 {
-                    $qb.push(", ");
-                }
-                $qb.push($col);
-                $qb.push(" = ");
-                $qb.push_bind(v);
-                fields_updated += 1;
-            }
-        };
-    }
-
     macro_rules! push_tristate {
         ($qb:expr, $col:expr, $val:expr) => {
-            if let Some(inner) = $val {
+            if let Some(inner) = $val.clone() {
                 if fields_updated > 0 {
                     $qb.push(", ");
                 }
                 $qb.push($col);
                 $qb.push(" = ");
-                $qb.push_bind(*inner);
+                $qb.push_bind(inner);
                 fields_updated += 1;
             }
         };
     }
 
-    push_opt!(qb, "company_name", &fields.company_name);
+    push_tristate!(qb, "company_name", &fields.company_name);
     push_tristate!(qb, "company_score", &fields.company_score);
     push_tristate!(qb, "verdict_score", &fields.verdict_score);
-    push_opt!(qb, "discovery_source", &fields.discovery_source);
-    push_opt!(qb, "resume_version", &fields.resume_version);
-    push_opt!(qb, "job_title", &fields.job_title);
-    push_opt!(qb, "job_description_text", &fields.job_description_text);
+    push_tristate!(qb, "discovery_source", &fields.discovery_source);
+    push_tristate!(qb, "resume_version", &fields.resume_version);
+    push_tristate!(qb, "job_title", &fields.job_title);
+    push_tristate!(qb, "job_description_text", &fields.job_description_text);
     push_tristate!(qb, "applicants", &fields.applicants);
-    push_opt!(qb, "cover_letter_type", &fields.cover_letter_type);
-    push_opt!(qb, "date_applied", &fields.date_applied);
+    push_tristate!(qb, "cover_letter_type", &fields.cover_letter_type);
+    push_tristate!(qb, "date_applied", &fields.date_applied);
+    push_tristate!(qb, "normalized_role", &fields.normalized_role);
+    push_tristate!(qb, "industry", &fields.industry);
+    push_tristate!(qb, "company_size", &fields.company_size);
+    push_tristate!(qb, "seniority", &fields.seniority);
+    push_tristate!(qb, "work_arrangement", &fields.work_arrangement);
+    push_tristate!(qb, "location", &fields.location);
+    push_tristate!(qb, "commute_minutes", &fields.commute_minutes);
+    push_tristate!(qb, "employment_type", &fields.employment_type);
+    push_tristate!(qb, "compensation_listed", &fields.compensation_listed);
+    push_tristate!(qb, "job_posting_url", &fields.job_posting_url);
+    push_tristate!(qb, "date_posted", &fields.date_posted);
+    push_tristate!(qb, "date_first_response", &fields.date_first_response);
+    push_tristate!(qb, "date_last_activity", &fields.date_last_activity);
+    push_tristate!(qb, "application_method", &fields.application_method);
+    push_tristate!(qb, "referral_contact", &fields.referral_contact);
+    push_tristate!(qb, "work_sample_sent", &fields.work_sample_sent);
+    push_tristate!(qb, "prep_time_minutes", &fields.prep_time_minutes);
+    push_tristate!(qb, "action_state", &fields.action_state);
+    push_tristate!(qb, "next_action", &fields.next_action);
+    push_tristate!(qb, "stage_screen", &fields.stage_screen);
+    push_tristate!(qb, "stage_interview_1", &fields.stage_interview_1);
+    push_tristate!(qb, "stage_interview_2", &fields.stage_interview_2);
+    push_tristate!(qb, "stage_interview_3", &fields.stage_interview_3);
+    push_tristate!(qb, "stage_trial", &fields.stage_trial);
+    push_tristate!(qb, "trial_effort_minutes", &fields.trial_effort_minutes);
+    push_tristate!(qb, "outcome", &fields.outcome);
+    push_tristate!(qb, "rejection_reason_enum", &fields.rejection_reason_enum);
+    push_tristate!(qb, "rejection_wording", &fields.rejection_wording);
+    push_tristate!(qb, "interview_key_takeaway", &fields.interview_key_takeaway);
+    push_tristate!(qb, "offer_details", &fields.offer_details);
+    push_tristate!(qb, "vibe_user_to_company_score", &fields.vibe_user_to_company_score);
+    push_tristate!(qb, "vibe_company_to_user_score", &fields.vibe_company_to_user_score);
+    push_tristate!(qb, "boilerplate", &fields.boilerplate);
+    push_tristate!(qb, "integrity", &fields.integrity);
+    push_tristate!(qb, "energy_draw", &fields.energy_draw);
 
     if fields_updated == 0 {
         return Ok(0);

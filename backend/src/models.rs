@@ -293,24 +293,104 @@ pub struct MostRecentConversationResponse {
     pub conversation_id: Option<String>,
 }
 
-/// HTTP PUT /applications/:id payload (frontend edit form). Unknown keys are silently ignored here —
-/// an honest `fields_updated: 0` response pinned by integration tests; the strict LLM-tool update
-/// surface lives in ProgressUpdate/JobDetailsEdit.
+/// Unknown keys are intentionally ignored here; the strict LLM-tool surfaces are
+/// ProgressUpdate/JobDetailsEdit — do not add deny_unknown_fields to this struct.
 #[derive(Deserialize)]
 pub struct ApplicationUpdate {
-    pub company_name: Option<String>,
+    pub observed_revision: i64,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub company_name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub job_title: Option<Option<String>>,
     #[serde(default, deserialize_with = "wrap_some")]
     pub company_score: Option<Option<f64>>,
     #[serde(default, deserialize_with = "wrap_some")]
     pub verdict_score: Option<Option<f64>>,
-    pub discovery_source: Option<String>,
-    pub resume_version: Option<String>,
-    pub job_title: Option<String>,
-    pub job_description_text: Option<String>,
     #[serde(default, deserialize_with = "wrap_some")]
-    pub applicants: Option<Option<i32>>,
-    pub cover_letter_type: Option<String>,
-    pub date_applied: Option<String>,
+    pub discovery_source: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub resume_version: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub job_description_text: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub applicants: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub cover_letter_type: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub date_applied: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub normalized_role: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub industry: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub company_size: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub seniority: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub work_arrangement: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub location: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub commute_minutes: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub employment_type: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub compensation_listed: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub job_posting_url: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub date_posted: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub date_first_response: Option<Option<String>>,
+    /// The manual PUT stores exactly what the client sends; the LLM tool path auto-stamps
+    /// today — deliberate divergence: a human edit is not pipeline activity, and this column
+    /// feeds the staleness filter.
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub date_last_activity: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub application_method: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub referral_contact: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub work_sample_sent: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub prep_time_minutes: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub action_state: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub next_action: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub stage_screen: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub stage_interview_1: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub stage_interview_2: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub stage_interview_3: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub stage_trial: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub trial_effort_minutes: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub outcome: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub rejection_reason_enum: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub rejection_wording: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub interview_key_takeaway: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub offer_details: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub vibe_user_to_company_score: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub vibe_company_to_user_score: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub boilerplate: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub integrity: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub energy_draw: Option<Option<String>>,
 }
 
 fn wrap_some<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>

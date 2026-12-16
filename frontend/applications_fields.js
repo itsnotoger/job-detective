@@ -93,25 +93,61 @@ const APPS_CREATE_SCORE_FIELDS = ["verdict_score", "company_score"];
  */
 const APPS_CREATE_COUNT_FIELDS = ["applicants", "commute_minutes"];
 
-// Edit form (PUT /applications/:id)
-
 /** @type {Array<keyof Application>} */
 const APPS_EDIT_TEXT_FIELDS = [
 	"company_name",
 	"job_title",
-	"resume_version",
+	"normalized_role",
+	"industry",
+	"location",
+	"compensation_listed",
+	"date_posted",
 	"date_applied",
+	"date_first_response",
+	"date_last_activity",
+	"referral_contact",
+	"resume_version",
+	"work_sample_sent",
+	"next_action",
+	"rejection_wording",
+	"interview_key_takeaway",
+	"offer_details",
+	"job_posting_url",
 	"job_description_text",
 ];
 
 /** @type {Array<keyof Application>} */
-const APPS_EDIT_SELECT_FIELDS = ["discovery_source", "cover_letter_type"];
+const APPS_EDIT_SELECT_FIELDS = [
+	"seniority",
+	"work_arrangement",
+	"company_size",
+	"employment_type",
+	"discovery_source",
+	"application_method",
+	"cover_letter_type",
+	"action_state",
+	"stage_screen",
+	"stage_interview_1",
+	"stage_interview_2",
+	"stage_interview_3",
+	"stage_trial",
+	"outcome",
+	"rejection_reason_enum",
+	"boilerplate",
+	"integrity",
+	"energy_draw",
+];
 
 /** @type {Array<keyof Application>} */
-const APPS_EDIT_TRISTATE_FIELDS = [
-	"company_score",
-	"verdict_score",
+const APPS_EDIT_NUMERIC_FIELDS = [
+	"commute_minutes",
 	"applicants",
+	"prep_time_minutes",
+	"trial_effort_minutes",
+	"vibe_user_to_company_score",
+	"vibe_company_to_user_score",
+	"verdict_score",
+	"company_score",
 ];
 
 /** @type {Array<{ title: string, fields: Array<[string, keyof Application]> }>} */
@@ -356,7 +392,7 @@ window.APPS_CREATE_SCORE_FIELDS = APPS_CREATE_SCORE_FIELDS;
 window.APPS_CREATE_COUNT_FIELDS = APPS_CREATE_COUNT_FIELDS;
 window.APPS_EDIT_TEXT_FIELDS = APPS_EDIT_TEXT_FIELDS;
 window.APPS_EDIT_SELECT_FIELDS = APPS_EDIT_SELECT_FIELDS;
-window.APPS_EDIT_TRISTATE_FIELDS = APPS_EDIT_TRISTATE_FIELDS;
+window.APPS_EDIT_NUMERIC_FIELDS = APPS_EDIT_NUMERIC_FIELDS;
 window.APPS_DETAIL_GROUPS = APPS_DETAIL_GROUPS;
 window.APPS_SCORE_FIELDS = APPS_SCORE_FIELDS;
 window.APPS_LIST_COLUMNS = APPS_LIST_COLUMNS;
