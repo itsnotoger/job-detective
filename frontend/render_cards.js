@@ -256,13 +256,8 @@ function appendRunCard(members, onPath) {
 }
 
 /**
- * Render a user run: the head U card carries the run's chrome and the
- * dev-gated notice block hangs under it. N can never anchor a run: it is
- * dev-hidden, carries system content, and is wire-unstable (its run_id is
- * `'r_' || U.id`, NULL for legacy data).
  * @param {Message} uNode
- * @param {Message} nNode - the user-run notice, the run's leaf (run_id
- *     `'r_' || U.id`, or NULL for legacy data).
+ * @param {Message} nNode
  * @param {boolean} onPath
  * @returns {string}
  */
@@ -278,8 +273,6 @@ function appendUserRun(uNode, nNode, onPath) {
 	uContent.className = "message-text";
 	uContent.innerText = plainTextBlocks(uNode.content);
 	uEl.appendChild(uContent);
-	// Legacy run_id-NULL notice rows make the U-head gate fire on its own;
-	// over-show accepted - the backend rejects illegal continuation verbatim.
 	const continueVisible =
 		continueLeafForNode(uNode.id) !== null ||
 		continueLeafForNode(nNode.id) !== null;
