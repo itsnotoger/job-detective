@@ -32,7 +32,8 @@ fn stage_column(stage: &str) -> AppResult<&'static str> {
 fn validate_stage_status(status: &str) -> AppResult<()> {
     if !STAGE_LABELS.contains(&status) {
         return Err(AppError::ValidationError(format!(
-            "update_progress: unknown stage status `{status}` — valid statuses: not_applicable, scheduled, passed, failed"
+            "update_progress: unknown stage status `{status}` — valid statuses: {}",
+            STAGE_LABELS.join(", ")
         )));
     }
     Ok(())
