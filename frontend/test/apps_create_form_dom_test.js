@@ -1,14 +1,232 @@
 /// <reference lib="deno.ns" />
 /// <reference path="../global.d.ts" />
-import { Window as HappyDomWindow } from "happy-dom";
+import {
+	HTMLButtonElement as HappyDomHTMLButtonElement,
+	HTMLInputElement as HappyDomHTMLInputElement,
+	HTMLSelectElement as HappyDomHTMLSelectElement,
+	HTMLTextAreaElement as HappyDomHTMLTextAreaElement,
+	Window as HappyDomWindow,
+} from "happy-dom";
+
+/**
+ * apps_create_form_dom_test.js - the application form DOM guards: field
+ * presence, control types, req stars, the save-path runtime contract
+ * (tristate wire + observed_revision write guard), and the chip-navigation
+ * guards (a conversation-header chip click must land on the chip's detail,
+ * never on a stale create form).
+ */
+
+// --- The classic-script-faithful harness ------------------------------------
 
 const win = new HappyDomWindow();
+// `window` === the global object (classic-script `window.X` assignments land
+// on the global, as in the browser); `document` === this test's happy-dom
+// document.
+globalThis.window = /** @type {Window & typeof globalThis} */ (globalThis);
+globalThis.document = /** @type {Document} */ (
+	/** @type {unknown} */ (win.document)
+);
+
+// happy-dom's element classes are not installed on globalThis; the application
+// code narrows form controls with `instanceof HTMLInputElement` and friends, so
+// the harness must expose the same constructors happy-dom uses to create
+// elements. The DOM lib's declared constructor shape differs from happy-dom's,
+// hence the double cast.
+globalThis.HTMLInputElement = /** @type {typeof HTMLInputElement} */ (
+	/** @type {unknown} */ (HappyDomHTMLInputElement)
+);
+globalThis.HTMLSelectElement = /** @type {typeof HTMLSelectElement} */ (
+	/** @type {unknown} */ (HappyDomHTMLSelectElement)
+);
+globalThis.HTMLTextAreaElement = /** @type {typeof HTMLTextAreaElement} */ (
+	/** @type {unknown} */ (HappyDomHTMLTextAreaElement)
+);
+globalThis.HTMLButtonElement = /** @type {typeof HTMLButtonElement} */ (
+	/** @type {unknown} */ (HappyDomHTMLButtonElement)
+);
+
+// config.js reads window.__JD_CONFIG__; without it init() would short-circuit
+// into the setup-missing connection gate and never run the fetch flow.
+globalThis.__JD_CONFIG__ = { port: 3004, requestTimeout: 600 };
+// Deterministic reduced motion: the onboarding choreography's timers collapse to
+// 0 (T() -> 0), firing on the next macrotask instead of real delays.
+globalThis.matchMedia = () =>
+	/** @type {MediaQueryList} */ (/** @type {unknown} */ ({ matches: true }));
+Object.defineProperty(globalThis, "innerHeight", { value: 768 });
+
 const html = await Deno.readTextFile(new URL("../index.html", import.meta.url));
 const bodyMatch = html.match(/<body[^>]*>([\s\S]*)<\/body>/i);
 if (!bodyMatch)
 	throw new Error("harness: could not extract <body> from index.html");
+if (!document.body)
+	throw new Error("harness: happy-dom's document has no body");
+document.body.innerHTML = bodyMatch[1];
+
 const doc = /** @type {Document} */ (/** @type {unknown} */ (win.document));
-doc.body.innerHTML = bodyMatch[1];
+
+// --- The PUT capture stub --------------------------------------------------
+
+const APP_DETAIL_FIXTURE = /** @type {ApplicationListItem} */ (
+	/** @type {unknown} */ ({
+		id: "a1",
+		company_name: "OldCo",
+		job_title: "OldTitle",
+		action_state: "to_apply",
+		revision: 7,
+		created_at: null,
+	})
+);
+
+/** @type {Array<{ method: string, path: string, body: unknown }>} */
+const sentRequests = [];
+
+/** @type {Promise<unknown> | null} */
+let detailFetchGate = null;
+/** @type {number | null} */
+let detailFetchFailStatus = null;
+/** @type {unknown | null} */
+let detailFetchBodyOverride = null;
+
+globalThis.fetch = (
+	/** @type {RequestInfo | URL} */ input,
+	/** @type {RequestInit | undefined} */ init,
+) => {
+	const url =
+		typeof input === "string"
+			? input
+			: input instanceof URL
+				? input.href
+				: input.url;
+	const path = new URL(url).pathname;
+	const method = init?.method ?? "GET";
+	/** @type {unknown} */
+	let parsedBody;
+	if (typeof init?.body === "string") {
+		parsedBody = JSON.parse(init.body);
+	}
+	sentRequests.push({ method, path, body: parsedBody });
+
+	/** @type {unknown} */
+	let body;
+	if (path === "/") {
+		body = { status: "ok", provider: "test" };
+	} else if (path === "/models") {
+		body = { models: [{ id: "m1", name: "Test Model" }] };
+	} else if (path === "/tools") {
+		body = { bags: [] };
+	} else if (path === "/conversations") {
+		body = [];
+	} else if (path === "/applications" && method === "GET") {
+		body = [];
+	} else if (
+		path.startsWith("/applications/") &&
+		path.endsWith("/conversations")
+	) {
+		// GET /applications/:id/conversations (linked-conversation list); the
+		// chip-navigation path loads it after selecting an application.
+		body = [];
+	} else if (path === "/applications/a1" && method === "PUT") {
+		body = { status: "updated", application_id: "a1", fields_updated: 2 };
+	} else if (path === "/applications/a1") {
+		body = detailFetchBodyOverride ?? APP_DETAIL_FIXTURE;
+	} else if (path === "/generations") {
+		body = { generations: [] };
+	} else {
+		body = {};
+	}
+	const failStatus =
+		detailFetchFailStatus !== null &&
+		path === "/applications/a1" &&
+		method === "GET"
+			? detailFetchFailStatus
+			: 200;
+	const responsePromise = Promise.resolve(
+		new Response(JSON.stringify(body), {
+			status: failStatus,
+			headers: { "Content-Type": "application/json" },
+		}),
+	);
+	if (
+		detailFetchGate !== null &&
+		path === "/applications/a1" &&
+		method === "GET"
+	) {
+		return detailFetchGate.then(() => responsePromise);
+	}
+	return responsePromise;
+};
+
+// confirm() stub: the discard guards (closeCreateForm, backToList) call it
+// synchronously; each test scripts the answer (sidebar_menu_dom_test pattern).
+/** @type {boolean} the answer the next confirm() returns */
+let confirmAnswer = true;
+/** @type {Array<string>} the confirm() prompts, in order */
+const confirmLog = [];
+/** @type {Array<{ message: string, activeViewId: string, createFormHidden: boolean, editFormHidden: boolean }>} */
+const confirmSnaps = [];
+globalThis.confirm = (/** @type {string | undefined} */ message) => {
+	const activeView = doc.querySelector("#main-pane .view.active");
+	confirmSnaps.push({
+		message: String(message ?? ""),
+		activeViewId: activeView ? activeView.id : "",
+		createFormHidden: Boolean(
+			doc.getElementById("apps-create-form")?.hidden ?? true,
+		),
+		editFormHidden: Boolean(
+			doc.getElementById("apps-detail-edit-form")?.hidden ?? true,
+		),
+	});
+	confirmLog.push(String(message ?? ""));
+	return confirmAnswer;
+};
+
+const indexUrl = new URL("../index.html", import.meta.url);
+const localSrcs = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/gi)]
+	.map((m) => m[1])
+	.filter((src) => !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(src));
+if (localSrcs.length === 0)
+	throw new Error("harness: derived no local <script src> from index.html");
+/** @type {string[]} */
+const loadedTexts = [];
+for (const src of localSrcs) {
+	loadedTexts.push(await Deno.readTextFile(new URL(src, indexUrl)));
+}
+// biome-ignore lint/security/noGlobalEval: deliberate - classic-script fidelity
+globalThis.eval(loadedTexts.join(";\n"));
+
+// No-op the generations poll: its recurring setInterval would hang the runner.
+window.discoverActiveGenerations = async () => {};
+
+await new Promise((r) => setTimeout(r, 10));
+
+// The save path's entry points are function declarations in the eval'd closure;
+// sloppy-mode indirect eval promotes them to globalThis properties.
+const openDetailEdit = /** @type {() => void} */ (
+	// biome-ignore lint/complexity/useLiteralKeys: undeclared browser global
+	/** @type {Record<string, unknown>} */ (globalThis)["openDetailEdit"]
+);
+const handleAppsSave = /** @type {(e: Event) => Promise<void>} */ (
+	// biome-ignore lint/complexity/useLiteralKeys: undeclared browser global
+	/** @type {Record<string, unknown>} */ (globalThis)["handleAppsSave"]
+);
+const openCreateForm = /** @type {() => void} */ (
+	// biome-ignore lint/complexity/useLiteralKeys: undeclared browser global
+	/** @type {Record<string, unknown>} */ (globalThis)["openCreateForm"]
+);
+const isAppsCreateFormDirty = /** @type {() => boolean} */ (
+	// biome-ignore lint/complexity/useLiteralKeys: undeclared browser global
+	/** @type {Record<string, unknown>} */ (globalThis)["isAppsCreateFormDirty"]
+);
+const backToList = /** @type {() => void} */ (
+	// biome-ignore lint/complexity/useLiteralKeys: undeclared browser global
+	/** @type {Record<string, unknown>} */ (globalThis)["backToList"]
+);
+const openApplicationEdit = /** @type {(id: string) => Promise<void>} */ (
+	// biome-ignore lint/complexity/useLiteralKeys: undeclared browser global
+	/** @type {Record<string, unknown>} */ (globalThis)["openApplicationEdit"]
+);
+
+// --- Static guards ----------------------------------------------------------
 
 const DOSSIER_FIELDS = [
 	"company_name",
@@ -56,17 +274,67 @@ const REQUIRED_FIELDS = [
 	"discovery_source",
 ];
 
-const UPDATE_FIELDS = [
+// The 45 editable PUT fields, grouped by the DOM control type that reads them
+// (mirrors APPS_EDIT_TEXT_FIELDS / APPS_EDIT_SELECT_FIELDS /
+// APPS_EDIT_NUMERIC_FIELDS in applications_fields.js).
+const UPDATE_TEXT_FIELDS = [
 	"company_name",
 	"job_title",
-	"resume_version",
+	"normalized_role",
+	"industry",
+	"location",
+	"compensation_listed",
+	"date_posted",
 	"date_applied",
-	"discovery_source",
-	"cover_letter_type",
-	"applicants",
-	"company_score",
-	"verdict_score",
+	"date_first_response",
+	"date_last_activity",
+	"referral_contact",
+	"resume_version",
+	"work_sample_sent",
+	"next_action",
+	"rejection_wording",
+	"interview_key_takeaway",
+	"offer_details",
+	"job_posting_url",
 	"job_description_text",
+];
+
+const UPDATE_SELECT_FIELDS = [
+	"seniority",
+	"work_arrangement",
+	"company_size",
+	"employment_type",
+	"discovery_source",
+	"application_method",
+	"cover_letter_type",
+	"action_state",
+	"stage_screen",
+	"stage_interview_1",
+	"stage_interview_2",
+	"stage_interview_3",
+	"stage_trial",
+	"outcome",
+	"rejection_reason_enum",
+	"boilerplate",
+	"integrity",
+	"energy_draw",
+];
+
+const UPDATE_NUMERIC_FIELDS = [
+	"commute_minutes",
+	"applicants",
+	"prep_time_minutes",
+	"trial_effort_minutes",
+	"vibe_user_to_company_score",
+	"vibe_company_to_user_score",
+	"verdict_score",
+	"company_score",
+];
+
+const UPDATE_FIELDS = [
+	...UPDATE_TEXT_FIELDS,
+	...UPDATE_SELECT_FIELDS,
+	...UPDATE_NUMERIC_FIELDS,
 ];
 
 /**
@@ -135,13 +403,61 @@ Deno.test("create form marks exactly the 15 wire-required fields with the req st
 	}
 });
 
-Deno.test("edit form still offers exactly the 10 ApplicationUpdate fields (PUT unchanged)", () => {
+Deno.test("edit form offers exactly the 45 ApplicationUpdate fields (full editable wire)", () => {
 	const names = controlNames("apps-detail-edit-form");
 	const { missing, extra } = diffNames(names, UPDATE_FIELDS);
 	if (missing.length > 0 || extra.length > 0) {
 		throw new Error(
-			`FAIL: #apps-detail-edit-form drifted from the ApplicationUpdate wire shape — missing: ${JSON.stringify(missing)}, extra: ${JSON.stringify(extra)}. Track C left PUT /applications/:id untouched; resume_version/cover_letter_type stay editable here.`,
+			`FAIL: #apps-detail-edit-form drifted from the ApplicationUpdate wire shape — missing: ${JSON.stringify(missing)}, extra: ${JSON.stringify(extra)}. The expanded PUT /applications/:id accepts all 45 editable fields (each tristate: absent = untouched, explicit null = clear, value = set); the form must mirror the wire 1:1.`,
 		);
+	}
+});
+
+Deno.test("edit form control types match the wire categories (19 text incl. 1 textarea, 18 select, 8 number)", () => {
+	const form = doc.getElementById("apps-detail-edit-form");
+	if (!form)
+		throw new Error("harness: #apps-detail-edit-form missing from index.html");
+	for (const name of UPDATE_TEXT_FIELDS) {
+		const el = form.querySelector(`[name="${name}"]`);
+		if (!el)
+			throw new Error(
+				`FAIL: text field ${name} has no control in the edit form`,
+			);
+		if (name === "job_description_text") {
+			if (el.tagName !== "TEXTAREA") {
+				throw new Error(
+					`FAIL: job_description_text must be a textarea (multi-line), found ${el.tagName}`,
+				);
+			}
+		} else if (el.tagName !== "INPUT" || el.getAttribute("type") !== "text") {
+			throw new Error(
+				`FAIL: text field ${name} must be an input[type=text], found ${el.tagName}${el.tagName === "INPUT" ? `[type=${el.getAttribute("type")}]` : ""}`,
+			);
+		}
+	}
+	for (const name of UPDATE_SELECT_FIELDS) {
+		const el = form.querySelector(`[name="${name}"]`);
+		if (!el)
+			throw new Error(
+				`FAIL: select field ${name} has no control in the edit form`,
+			);
+		if (el.tagName !== "SELECT") {
+			throw new Error(
+				`FAIL: select field ${name} must be a <select> (the wire enum values are a closed set), found ${el.tagName}`,
+			);
+		}
+	}
+	for (const name of UPDATE_NUMERIC_FIELDS) {
+		const el = form.querySelector(`[name="${name}"]`);
+		if (!el)
+			throw new Error(
+				`FAIL: numeric field ${name} has no control in the edit form`,
+			);
+		if (el.tagName !== "INPUT" || el.getAttribute("type") !== "number") {
+			throw new Error(
+				`FAIL: numeric field ${name} must be an input[type=number], found ${el.tagName}${el.tagName === "INPUT" ? `[type=${el.getAttribute("type")}]` : ""}`,
+			);
+		}
 	}
 });
 
@@ -154,4 +470,727 @@ Deno.test("CSS: .apps-detail-dl dd declares white-space pre-wrap (activity_log t
 			"FAIL: page-applications.css .apps-detail-dl dd must declare white-space: pre-wrap — the backend appends '[YYYY-MM-DD] <note>' lines chronologically (oldest first); without pre-wrap the stored newlines collapse into one run-on paragraph",
 		);
 	}
+});
+
+// --- Runtime guards ------------------------------------------------------------
+
+Deno.test("handleAppsSave: tristate wire + observed_revision write-guard handshake", async () => {
+	const slot = JD.state.applications;
+	slot.selectedId = "a1";
+	slot.detailStatus = "done";
+	slot.detail = APP_DETAIL_FIXTURE;
+	slot.createFormOpen = false;
+	slot.editing = false;
+	slot.editError = "";
+	slot.detailError = "";
+	slot.notice = "";
+
+	// The real entry point: fills all 45 controls from slot.detail (this is the
+	// path that exercises the instanceof gating the harness exists to support).
+	openDetailEdit();
+
+	const form = doc.getElementById("apps-detail-edit-form");
+	if (!form)
+		throw new Error("harness: #apps-detail-edit-form missing from index.html");
+	// A user edits one value and clears one field; everything else stays as opened.
+	const companyInput = /** @type {HTMLInputElement | null} */ (
+		form.querySelector('[name="company_name"]')
+	);
+	const titleInput = /** @type {HTMLInputElement | null} */ (
+		form.querySelector('[name="job_title"]')
+	);
+	if (!companyInput || !titleInput)
+		throw new Error("harness: edit form controls missing");
+	companyInput.value = "NewCo";
+	titleInput.value = "";
+
+	await handleAppsSave(
+		/** @type {Event} */ (/** @type {unknown} */ ({ preventDefault() {} })),
+	);
+
+	const puts = sentRequests.filter((r) => r.method === "PUT");
+	if (puts.length !== 1) {
+		throw new Error(
+			`FAIL: expected exactly one PUT, got ${puts.length} (${JSON.stringify(sentRequests.map((r) => `${r.method} ${r.path}`))})`,
+		);
+	}
+	if (puts[0].path !== "/applications/a1") {
+		throw new Error(
+			`FAIL: PUT went to ${puts[0].path}, expected /applications/a1`,
+		);
+	}
+	const body = /** @type {Record<string, unknown>} */ (
+		/** @type {unknown} */ (puts[0].body)
+	);
+	if (body.observed_revision !== 7) {
+		throw new Error(
+			`FAIL: the save body must present observed_revision: 7 (the revision the form opened against; a stale save 400s backend-side), got ${JSON.stringify(body.observed_revision)}`,
+		);
+	}
+	if (body.company_name !== "NewCo") {
+		throw new Error(
+			`FAIL: the edited company_name must be sent as a value, got ${JSON.stringify(body.company_name)}`,
+		);
+	}
+	if (body.job_title !== null) {
+		throw new Error(
+			`FAIL: a cleared field must be sent as explicit null (clears the column), got ${JSON.stringify(body.job_title)}`,
+		);
+	}
+	if ("action_state" in body) {
+		throw new Error(
+			"FAIL: an untouched field must be omitted from the body, not sent as null (absent = leave untouched)",
+		);
+	}
+	if ("next_action" in body) {
+		throw new Error(
+			"FAIL: an untouched field must be omitted from the body, not sent as null (absent = leave untouched)",
+		);
+	}
+});
+
+// --- Chip-navigation guards ---------------------------------------------------
+
+/** Puts JD.state.applications back to the pristine baseline (state.js shape). */
+function resetAppsSlot() {
+	const slot = JD.state.applications;
+	slot.listStatus = "idle";
+	slot.items = [];
+	slot.listError = "";
+	slot.createFormOpen = false;
+	slot.createError = "";
+	slot.selectedId = null;
+	slot.expandedId = null;
+	slot.detailStatus = "idle";
+	slot.detail = null;
+	slot.detailError = "";
+	slot.editing = false;
+	slot.editError = "";
+	slot.editEntry = "detail";
+	slot.linkedConvsStatus = "idle";
+	slot.linkedConvs = [];
+	slot.linkedConvsError = "";
+	slot.notice = "";
+	confirmAnswer = true;
+	confirmLog.length = 0;
+	confirmSnaps.length = 0;
+	detailFetchGate = null;
+	detailFetchFailStatus = null;
+	detailFetchBodyOverride = null;
+}
+
+Deno.test("chip click over an open create form (clean): the form closes, the chip's detail lands, and the back button then works", async () => {
+	resetAppsSlot();
+	openCreateForm();
+	const slot = JD.state.applications;
+	if (!slot.createFormOpen)
+		throw new Error("harness: openCreateForm did not open the create form");
+	const createForm = doc.getElementById("apps-create-form");
+	const detailPane = doc.getElementById("apps-detail-pane");
+	const listPane = doc.getElementById("apps-list-pane");
+	const backBtn = doc.getElementById("apps-back-btn");
+	if (!createForm || !detailPane || !listPane || !backBtn)
+		throw new Error("harness: apps panes missing from index.html");
+	if (confirmLog.length !== 0)
+		throw new Error(
+			`FAIL: a clean create form must not prompt for discard, got ${JSON.stringify(confirmLog)}`,
+		);
+
+	await openApplication("a1");
+
+	if (confirmLog.length !== 0)
+		throw new Error(
+			`FAIL: a clean create form must navigate without a discard prompt, got ${JSON.stringify(confirmLog)}`,
+		);
+	if (slot.createFormOpen)
+		throw new Error(
+			"FAIL: the create form must close when a chip navigates to a detail (the bug: it stayed open and won over the detail pane)",
+		);
+	if (!createForm.hidden)
+		throw new Error(
+			"FAIL: #apps-create-form must be hidden after chip navigation",
+		);
+	if (detailPane.hidden)
+		throw new Error(
+			"FAIL: #apps-detail-pane must be visible after chip navigation",
+		);
+	if (slot.selectedId !== "a1" || slot.detailStatus !== "done") {
+		throw new Error(
+			`FAIL: the chip's application detail must load, got selectedId=${JSON.stringify(slot.selectedId)} detailStatus=${slot.detailStatus}`,
+		);
+	}
+	if (slot.detail?.company_name !== "OldCo") {
+		throw new Error(
+			`FAIL: the detail must be the chip's application, got ${JSON.stringify(slot.detail)}`,
+		);
+	}
+	// The dead "back to list" symptom: on this landing the back button must
+	// behave like normal navigation - visible, and returning to the list.
+	if (backBtn.hidden)
+		throw new Error(
+			"FAIL: the back button must be visible on the detail landing",
+		);
+	backToList();
+	if (slot.selectedId !== null)
+		throw new Error(
+			"FAIL: backToList must clear the selection after chip navigation",
+		);
+	if (listPane.hidden)
+		throw new Error(
+			"FAIL: backToList must reveal the list pane after chip navigation (the bug: the create form kept it hidden)",
+		);
+	if (!backBtn.hidden)
+		throw new Error("FAIL: the back button must hide once back at the list");
+});
+
+Deno.test("chip click over an open create form (dirty): the discard prompt decides - Yes closes the form and lands on the detail", async () => {
+	resetAppsSlot();
+	confirmAnswer = true;
+	openCreateForm();
+	const createForm = doc.getElementById("apps-create-form");
+	if (!createForm)
+		throw new Error("harness: #apps-create-form missing from index.html");
+	const companyInput = /** @type {HTMLInputElement | null} */ (
+		createForm.querySelector('[name="company_name"]')
+	);
+	if (!companyInput) throw new Error("harness: company_name control missing");
+	companyInput.value = "Acme Corp";
+	if (!isAppsCreateFormDirty())
+		throw new Error(
+			"harness: the create form must read as dirty with a typed company name",
+		);
+	window.switchView("conversation");
+
+	await openApplication("a1");
+
+	if (confirmLog.length !== 1)
+		throw new Error(
+			`FAIL: a dirty create form must prompt exactly once on chip navigation, got ${JSON.stringify(confirmLog)}`,
+		);
+	if (!confirmLog[0].includes("Discard"))
+		throw new Error(
+			`FAIL: the chip-navigation prompt must ask about discarding, got ${JSON.stringify(confirmLog[0])}`,
+		);
+	if (confirmSnaps.length !== 1)
+		throw new Error("harness: the confirm snapshot was not captured");
+	if (confirmSnaps[0].activeViewId !== "applications-view")
+		throw new Error(
+			`FAIL: the user must arrive at the form before the alert appears; at prompt time the active view was ${JSON.stringify(confirmSnaps[0].activeViewId)}`,
+		);
+	if (confirmSnaps[0].createFormHidden !== false)
+		throw new Error(
+			"FAIL: the create form must be visible at prompt time (the alert preceded the form)",
+		);
+	const slot = JD.state.applications;
+	if (slot.createFormOpen)
+		throw new Error("FAIL: answering Yes must close the create form");
+	if (companyInput.value !== "")
+		throw new Error(
+			"FAIL: answering Yes must reset the discarded form; the typed value survived",
+		);
+	if (slot.selectedId !== "a1" || slot.detailStatus !== "done") {
+		throw new Error(
+			`FAIL: answering Yes must land on the chip's application detail, got selectedId=${JSON.stringify(slot.selectedId)} detailStatus=${slot.detailStatus}`,
+		);
+	}
+});
+
+Deno.test("chip click over an open create form (dirty): No keeps the form and issues no navigation", async () => {
+	resetAppsSlot();
+	confirmAnswer = false;
+	openCreateForm();
+	const createForm = doc.getElementById("apps-create-form");
+	if (!createForm)
+		throw new Error("harness: #apps-create-form missing from index.html");
+	const companyInput = /** @type {HTMLInputElement | null} */ (
+		createForm.querySelector('[name="company_name"]')
+	);
+	if (!companyInput) throw new Error("harness: company_name control missing");
+	companyInput.value = "Acme Corp";
+	window.switchView("conversation");
+	const requestsBefore = sentRequests.length;
+
+	await openApplication("a1");
+
+	if (confirmLog.length !== 1)
+		throw new Error(
+			`FAIL: a dirty create form must prompt exactly once on chip navigation, got ${JSON.stringify(confirmLog)}`,
+		);
+	if (confirmSnaps.length !== 1)
+		throw new Error("harness: the confirm snapshot was not captured");
+	if (confirmSnaps[0].activeViewId !== "applications-view")
+		throw new Error(
+			`FAIL: the user must arrive at the form before the alert appears; at prompt time the active view was ${JSON.stringify(confirmSnaps[0].activeViewId)}`,
+		);
+	if (confirmSnaps[0].createFormHidden !== false)
+		throw new Error(
+			"FAIL: the create form must be visible at prompt time (the alert preceded the form)",
+		);
+	const slot = JD.state.applications;
+	if (!slot.createFormOpen)
+		throw new Error(
+			"FAIL: answering No must keep the create form open (the user chose to keep their input)",
+		);
+	if (companyInput.value !== "Acme Corp")
+		throw new Error(
+			"FAIL: answering No must preserve the typed value untouched",
+		);
+	if (slot.selectedId !== null)
+		throw new Error(
+			`FAIL: answering No must not navigate to a detail; selectedId became ${JSON.stringify(slot.selectedId)}`,
+		);
+	if (doc.querySelector("#main-pane .view.active")?.id !== "applications-view")
+		throw new Error(
+			"FAIL: answering No must leave the user on the applications view so they can save the form",
+		);
+	if (createForm.hidden)
+		throw new Error(
+			"FAIL: answering No must leave the create form visible so the user can save it",
+		);
+	const detailFetches = sentRequests
+		.slice(requestsBefore)
+		.filter((r) => r.path === "/applications/a1");
+	if (detailFetches.length !== 0)
+		throw new Error(
+			`FAIL: answering No must not fetch the application detail; got ${detailFetches.length} request(s)`,
+		);
+});
+
+Deno.test("chip click lands on a complete detail without a flash: the cached list record fills the detail pane during the pending fetch", async () => {
+	resetAppsSlot();
+	const slot = JD.state.applications;
+	slot.items = [APP_DETAIL_FIXTURE];
+	/** @type {() => void} */
+	let releaseDetail = () => {};
+	detailFetchGate = new Promise((resolve) => {
+		releaseDetail = () => resolve(undefined);
+	});
+
+	const pending = openApplication("a1");
+
+	const detailPane = doc.getElementById("apps-detail-pane");
+	const readonlyEl = doc.getElementById("apps-detail-readonly");
+	const detailPending = doc.getElementById("apps-detail-pending");
+	const editBtn = doc.getElementById("apps-edit-btn");
+	if (!detailPane || !readonlyEl || !detailPending || !editBtn)
+		throw new Error("harness: apps detail elements missing from index.html");
+	if (slot.detailStatus !== "pending")
+		throw new Error(
+			`FAIL: the detail fetch must still be in flight, got detailStatus=${slot.detailStatus}`,
+		);
+	if (slot.detail?.company_name !== "OldCo")
+		throw new Error(
+			`FAIL: the detail must be seeded from the list cache before the fetch lands, got ${JSON.stringify(slot.detail)}`,
+		);
+	if (detailPane.hidden)
+		throw new Error("FAIL: the detail pane must be visible");
+	if (readonlyEl.hidden)
+		throw new Error(
+			"FAIL: the readonly detail content must not flash - it must be visible during the pending fetch (the cache holds the full record)",
+		);
+	if (!readonlyEl.textContent.includes("OldCo"))
+		throw new Error(
+			`FAIL: the readonly detail must render the cached record's content during the pending fetch, got ${JSON.stringify(readonlyEl.textContent.slice(0, 200))}`,
+		);
+	if (!detailPending.hidden)
+		throw new Error(
+			"FAIL: the loading spinner must not show once the content is already on screen",
+		);
+	if (editBtn.hidden)
+		throw new Error(
+			"FAIL: the action buttons must not pop in after the content spawns",
+		);
+
+	releaseDetail();
+	await pending;
+
+	const settledStatus = /** @type {string} */ (slot.detailStatus);
+	if (settledStatus !== "done")
+		throw new Error(
+			`FAIL: releasing the gate must settle the detail, got detailStatus=${slot.detailStatus}`,
+		);
+	if (slot.detail?.company_name !== "OldCo")
+		throw new Error(
+			`FAIL: the fetched detail must replace the seed, got ${JSON.stringify(slot.detail)}`,
+		);
+	if (readonlyEl.hidden)
+		throw new Error("FAIL: the readonly detail must stay visible once done");
+});
+
+Deno.test("cache miss: a chip for an id absent from the list cache surfaces an explicit error, and a successful fetch clears it", async () => {
+	resetAppsSlot();
+	const slot = JD.state.applications;
+	// The list cache is empty (e.g. GET /applications failed while chips from an
+	// earlier sync remain on screen); the detail fetch is held open so the
+	// intermediate error state is observable.
+	/** @type {() => void} */
+	let releaseDetail = () => {};
+	detailFetchGate = new Promise((resolve) => {
+		releaseDetail = () => resolve(undefined);
+	});
+
+	const pending = openApplication("a1");
+
+	if (slot.detailStatus !== "error")
+		throw new Error(
+			`FAIL: a cache miss must surface an explicit error state, got detailStatus=${slot.detailStatus}`,
+		);
+	if (slot.detail !== null)
+		throw new Error(
+			`FAIL: a cache miss must not leave a seeded detail, got ${JSON.stringify(slot.detail)}`,
+		);
+	if (!slot.detailError.includes("a1"))
+		throw new Error(
+			`FAIL: the cache-miss error must name the application id, got ${JSON.stringify(slot.detailError)}`,
+		);
+	if (!slot.detailError.toLowerCase().includes("cache"))
+		throw new Error(
+			`FAIL: the cache-miss error must say what was missed, got ${JSON.stringify(slot.detailError)}`,
+		);
+	const detailErr = doc.getElementById("apps-detail-error");
+	if (!detailErr)
+		throw new Error("harness: #apps-detail-error missing from index.html");
+	if (detailErr.hidden)
+		throw new Error(
+			"FAIL: the cache-miss error banner must be visible while the detail is unresolved",
+		);
+	if (!detailErr.innerText.includes("a1"))
+		throw new Error(
+			`FAIL: the banner must carry the raw cache-miss details, got ${JSON.stringify(detailErr.innerText)}`,
+		);
+
+	releaseDetail();
+	await pending;
+
+	const settledStatus = /** @type {string} */ (slot.detailStatus);
+	if (settledStatus !== "done")
+		throw new Error(
+			`FAIL: a successful fetch must recover the detail, got detailStatus=${slot.detailStatus}`,
+		);
+	const settledDetail = /** @type {Application | null} */ (slot.detail);
+	if (settledDetail?.company_name !== "OldCo")
+		throw new Error(
+			`FAIL: the fetched detail must fill the pane after the cache miss, got ${JSON.stringify(slot.detail)}`,
+		);
+	if (slot.detailError !== "")
+		throw new Error(
+			`FAIL: the cache-miss error must clear once the fetch succeeds, got ${JSON.stringify(slot.detailError)}`,
+		);
+	if (!detailErr.hidden)
+		throw new Error(
+			"FAIL: the error banner must hide once the detail recovers",
+		);
+});
+
+Deno.test("cache miss plus a 404 detail fetch: the raw backend error surfaces and the view stays navigable", async () => {
+	resetAppsSlot();
+	detailFetchFailStatus = 404;
+	const slot = JD.state.applications;
+
+	await openApplication("a1");
+
+	if (slot.detailStatus !== "error")
+		throw new Error(
+			`FAIL: the 404 must leave the detail in the error state, got detailStatus=${slot.detailStatus}`,
+		);
+	if (slot.detail !== null)
+		throw new Error(
+			`FAIL: the 404 must not leave a seeded detail, got ${JSON.stringify(slot.detail)}`,
+		);
+	if (!slot.detailError.includes("404"))
+		throw new Error(
+			`FAIL: the surfaced error must carry the raw HTTP status, got ${JSON.stringify(slot.detailError)}`,
+		);
+	if (!slot.detailError.includes("a1"))
+		throw new Error(
+			`FAIL: the surfaced error must name the application id, got ${JSON.stringify(slot.detailError)}`,
+		);
+	const detailErr = doc.getElementById("apps-detail-error");
+	if (!detailErr)
+		throw new Error("harness: #apps-detail-error missing from index.html");
+	if (detailErr.hidden)
+		throw new Error("FAIL: the error banner must be visible");
+	const backBtn = doc.getElementById("apps-back-btn");
+	if (!backBtn)
+		throw new Error("harness: #apps-back-btn missing from index.html");
+	if (backBtn.hidden)
+		throw new Error(
+			"FAIL: the user must still be able to navigate back to the list after the error",
+		);
+});
+
+Deno.test("edit entry lands on a filled form without a flash: the cached record fills the edit form during the pending fetch, then the fresh fetch overwrites it in place", async () => {
+	resetAppsSlot();
+	const slot = JD.state.applications;
+	slot.items = [APP_DETAIL_FIXTURE];
+	detailFetchBodyOverride = {
+		...APP_DETAIL_FIXTURE,
+		company_name: "FreshCo",
+	};
+	/** @type {() => void} */
+	let releaseDetail = () => {};
+	detailFetchGate = new Promise((resolve) => {
+		releaseDetail = () => resolve(undefined);
+	});
+
+	const pending = openApplicationEdit("a1");
+
+	if (slot.detailStatus !== "pending")
+		throw new Error(
+			`FAIL: the detail fetch must still be in flight, got detailStatus=${slot.detailStatus}`,
+		);
+	const editForm = doc.getElementById("apps-detail-edit-form");
+	const detailPending = doc.getElementById("apps-detail-pending");
+	const companyInput = /** @type {HTMLInputElement | null} */ (
+		editForm?.querySelector('[name="company_name"]')
+	);
+	if (!editForm || !detailPending || !companyInput)
+		throw new Error("harness: edit form controls missing from index.html");
+	if (!slot.editing)
+		throw new Error(
+			"FAIL: the edit form must be in edit mode the moment edit entry lands, not after the fetch",
+		);
+	if (editForm.hidden)
+		throw new Error(
+			"FAIL: the edit form must be visible during the pending fetch (the cache holds the full record)",
+		);
+	if (companyInput.value !== "OldCo")
+		throw new Error(
+			`FAIL: the form must be seeded from the list cache before the fetch lands, got ${JSON.stringify(companyInput.value)}`,
+		);
+	if (!detailPending.hidden)
+		throw new Error(
+			"FAIL: the loading frame must not show once the form content is already on screen",
+		);
+
+	releaseDetail();
+	await pending;
+
+	const settledStatus = /** @type {string} */ (slot.detailStatus);
+	if (settledStatus !== "done")
+		throw new Error(
+			`FAIL: releasing the gate must settle the detail, got detailStatus=${slot.detailStatus}`,
+		);
+	const settledDetail = /** @type {Application | null} */ (slot.detail);
+	if (settledDetail?.company_name !== "FreshCo")
+		throw new Error(
+			`FAIL: the fresh fetch result must overwrite the seeded detail, got ${JSON.stringify(slot.detail)}`,
+		);
+	const settledCompany = /** @type {string} */ (companyInput.value);
+	if (settledCompany !== "FreshCo")
+		throw new Error(
+			`FAIL: the fresh fetch result must overwrite the seeded form value in place, got ${JSON.stringify(companyInput.value)}`,
+		);
+	const companyInputAfter = /** @type {HTMLInputElement | null} */ (
+		editForm.querySelector('[name="company_name"]')
+	);
+	if (companyInputAfter !== companyInput)
+		throw new Error(
+			"FAIL: the overwrite must be in place; the form control node must be the same one the user saw during the fetch",
+		);
+});
+
+Deno.test("edit entry over a cache miss: the explicit error surfaces while the fetch runs, and a successful fetch recovers into the edit form", async () => {
+	resetAppsSlot();
+	const slot = JD.state.applications;
+	/** @type {() => void} */
+	let releaseDetail = () => {};
+	detailFetchGate = new Promise((resolve) => {
+		releaseDetail = () => resolve(undefined);
+	});
+
+	const pending = openApplicationEdit("a1");
+
+	if (slot.detailStatus !== "error")
+		throw new Error(
+			`FAIL: a cache miss on the edit-entry path must surface an explicit error state, got detailStatus=${slot.detailStatus}`,
+		);
+	if (slot.detail !== null)
+		throw new Error(
+			`FAIL: a cache miss must not leave a seeded detail, got ${JSON.stringify(slot.detail)}`,
+		);
+	if (!slot.detailError.includes("a1"))
+		throw new Error(
+			`FAIL: the cache-miss error must name the application id, got ${JSON.stringify(slot.detailError)}`,
+		);
+	if (!slot.detailError.toLowerCase().includes("cache"))
+		throw new Error(
+			`FAIL: the cache-miss error must say what was missed, got ${JSON.stringify(slot.detailError)}`,
+		);
+	const detailErr = doc.getElementById("apps-detail-error");
+	const editForm = doc.getElementById("apps-detail-edit-form");
+	const backBtn = doc.getElementById("apps-back-btn");
+	if (!detailErr || !editForm || !backBtn)
+		throw new Error("harness: apps detail elements missing from index.html");
+	if (detailErr.hidden)
+		throw new Error(
+			"FAIL: the cache-miss error banner must be visible while the detail is unresolved",
+		);
+	if (!detailErr.innerText.includes("a1"))
+		throw new Error(
+			`FAIL: the banner must carry the raw cache-miss details, got ${JSON.stringify(detailErr.innerText)}`,
+		);
+	if (slot.editing)
+		throw new Error(
+			"FAIL: a cache miss must not open the edit form; there is no content to edit",
+		);
+	if (!editForm.hidden)
+		throw new Error(
+			"FAIL: the edit form must stay hidden when the seed missed",
+		);
+	if (backBtn.hidden)
+		throw new Error(
+			"FAIL: the user must still be able to navigate back to the list after the error",
+		);
+
+	releaseDetail();
+	await pending;
+
+	const settledStatus = /** @type {string} */ (slot.detailStatus);
+	if (settledStatus !== "done")
+		throw new Error(
+			`FAIL: a successful fetch must recover the detail, got detailStatus=${slot.detailStatus}`,
+		);
+	const settledDetail = /** @type {Application | null} */ (slot.detail);
+	if (settledDetail?.company_name !== "OldCo")
+		throw new Error(
+			`FAIL: the fetched detail must fill the form after the cache miss, got ${JSON.stringify(slot.detail)}`,
+		);
+	if (slot.detailError !== "")
+		throw new Error(
+			`FAIL: the cache-miss error must clear once the fetch succeeds, got ${JSON.stringify(slot.detailError)}`,
+		);
+	if (!detailErr.hidden)
+		throw new Error(
+			"FAIL: the error banner must hide once the detail recovers",
+		);
+	if (!slot.editing)
+		throw new Error("FAIL: recovery must land the user in the edit form");
+	if (editForm.hidden)
+		throw new Error(
+			"FAIL: the edit form must be visible once the fetch recovers the record",
+		);
+	const companyInput = /** @type {HTMLInputElement | null} */ (
+		editForm.querySelector('[name="company_name"]')
+	);
+	if (!companyInput) throw new Error("harness: edit form company_name missing");
+	if (companyInput.value !== "OldCo")
+		throw new Error(
+			`FAIL: the recovered form must carry the fetched record, got ${JSON.stringify(companyInput.value)}`,
+		);
+});
+
+Deno.test("chip click over a dirty detail edit form: the form is on screen before the prompt; Yes discards and lands on the chip's detail", async () => {
+	resetAppsSlot();
+	confirmAnswer = true;
+	const slot = JD.state.applications;
+	slot.selectedId = "a1";
+	slot.detailStatus = "done";
+	slot.detail = APP_DETAIL_FIXTURE;
+	openDetailEdit();
+	const editForm = doc.getElementById("apps-detail-edit-form");
+	if (!editForm)
+		throw new Error("harness: #apps-detail-edit-form missing from index.html");
+	const companyInput = /** @type {HTMLInputElement | null} */ (
+		editForm.querySelector('[name="company_name"]')
+	);
+	if (!companyInput) throw new Error("harness: edit form company_name missing");
+	companyInput.value = "NewCo";
+	window.switchView("conversation");
+	const requestsBefore = sentRequests.length;
+
+	await openApplication("a1");
+
+	if (confirmLog.length !== 1)
+		throw new Error(
+			`FAIL: a dirty detail edit form must prompt exactly once on chip navigation, got ${JSON.stringify(confirmLog)}`,
+		);
+	if (!confirmLog[0].includes("Discard"))
+		throw new Error(
+			`FAIL: the chip-navigation prompt must ask about discarding, got ${JSON.stringify(confirmLog[0])}`,
+		);
+	if (confirmSnaps.length !== 1)
+		throw new Error("harness: the confirm snapshot was not captured");
+	if (confirmSnaps[0].activeViewId !== "applications-view")
+		throw new Error(
+			`FAIL: the user must arrive at the form before the alert appears; at prompt time the active view was ${JSON.stringify(confirmSnaps[0].activeViewId)}`,
+		);
+	if (confirmSnaps[0].editFormHidden !== false)
+		throw new Error(
+			"FAIL: the detail edit form must be visible at prompt time (the alert preceded the form)",
+		);
+	if (slot.editing) throw new Error("FAIL: answering Yes must exit edit mode");
+	if (slot.selectedId !== "a1" || slot.detailStatus !== "done")
+		throw new Error(
+			`FAIL: answering Yes must land on the chip's application detail, got selectedId=${JSON.stringify(slot.selectedId)} detailStatus=${slot.detailStatus}`,
+		);
+	if (!editForm.hidden)
+		throw new Error("FAIL: the edit form must be hidden once edit mode exits");
+	const detailFetches = sentRequests
+		.slice(requestsBefore)
+		.filter((r) => r.method === "GET" && r.path === "/applications/a1");
+	if (detailFetches.length !== 1)
+		throw new Error(
+			`FAIL: answering Yes must fetch the chip's detail exactly once, got ${detailFetches.length} request(s)`,
+		);
+});
+
+Deno.test("chip click over a dirty detail edit form: cancel keeps the user on the form with their input intact", async () => {
+	resetAppsSlot();
+	confirmAnswer = false;
+	const slot = JD.state.applications;
+	slot.selectedId = "a1";
+	slot.detailStatus = "done";
+	slot.detail = APP_DETAIL_FIXTURE;
+	openDetailEdit();
+	const editForm = doc.getElementById("apps-detail-edit-form");
+	if (!editForm)
+		throw new Error("harness: #apps-detail-edit-form missing from index.html");
+	const companyInput = /** @type {HTMLInputElement | null} */ (
+		editForm.querySelector('[name="company_name"]')
+	);
+	if (!companyInput) throw new Error("harness: edit form company_name missing");
+	companyInput.value = "NewCo";
+	window.switchView("conversation");
+	const requestsBefore = sentRequests.length;
+
+	await openApplication("a1");
+
+	if (confirmLog.length !== 1)
+		throw new Error(
+			`FAIL: a dirty detail edit form must prompt exactly once on chip navigation, got ${JSON.stringify(confirmLog)}`,
+		);
+	if (confirmSnaps.length !== 1)
+		throw new Error("harness: the confirm snapshot was not captured");
+	if (confirmSnaps[0].activeViewId !== "applications-view")
+		throw new Error(
+			`FAIL: the user must arrive at the form before the alert appears; at prompt time the active view was ${JSON.stringify(confirmSnaps[0].activeViewId)}`,
+		);
+	if (confirmSnaps[0].editFormHidden !== false)
+		throw new Error(
+			"FAIL: the detail edit form must be visible at prompt time (the alert preceded the form)",
+		);
+	if (!slot.editing)
+		throw new Error(
+			"FAIL: answering cancel must keep edit mode so the user can save their changes",
+		);
+	if (companyInput.value !== "NewCo")
+		throw new Error(
+			"FAIL: answering cancel must preserve the edited value untouched",
+		);
+	if (slot.detail?.company_name !== "OldCo")
+		throw new Error(
+			`FAIL: answering cancel must not touch the loaded detail, got ${JSON.stringify(slot.detail)}`,
+		);
+	if (editForm.hidden)
+		throw new Error(
+			"FAIL: answering cancel must leave the edit form visible so the user can save it",
+		);
+	const detailFetches = sentRequests
+		.slice(requestsBefore)
+		.filter((r) => r.method === "GET" && r.path === "/applications/a1");
+	if (detailFetches.length !== 0)
+		throw new Error(
+			`FAIL: answering cancel must not navigate to another detail; got ${detailFetches.length} request(s)`,
+		);
 });

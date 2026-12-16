@@ -180,13 +180,13 @@
                 <form id="apps-create-form" hidden novalidate>
                     <fieldset class="apps-field-group">
                         <legend>Role &amp; company</legend>
-                        <label>Company name <span class="req">*</span><input type="text" name="company_name" placeholder="Required"></label>
-                        <label>Job title <span class="req">*</span><input type="text" name="job_title" placeholder="Required"></label>
-                        <label>Normalized role <span class="req">*</span><input type="text" name="normalized_role" placeholder="e.g. backend_engineer"></label>
-                        <label>Seniority <span class="req">*</span><select name="seniority"><option value="">(choose)</option><option value="entry">entry</option><option value="mid">mid</option><option value="senior">senior</option><option value="lead_mgmt">lead_mgmt</option><option value="general">general</option></select></label>
-                        <label>Work arrangement <span class="req">*</span><select name="work_arrangement"><option value="">(choose)</option><option value="onsite">onsite</option><option value="hybrid">hybrid</option><option value="remote">remote</option></select></label>
-                        <label>Employment type <span class="req">*</span><select name="employment_type"><option value="">(choose)</option><option value="full_time">full_time</option><option value="part_time">part_time</option><option value="contract">contract</option><option value="shift_temp">shift_temp</option></select></label>
-                        <label>Location <span class="req">*</span><input type="text" name="location" placeholder="City/region"></label>
+                        <label><span class="apps-label-text">Company name <span class="req">*</span></span><input type="text" name="company_name" placeholder="Required"></label>
+                        <label><span class="apps-label-text">Job title <span class="req">*</span></span><input type="text" name="job_title" placeholder="Required"></label>
+                        <label><span class="apps-label-text">Normalized role <span class="req">*</span></span><input type="text" name="normalized_role" placeholder="e.g. backend_engineer"></label>
+                        <label><span class="apps-label-text">Seniority <span class="req">*</span></span><select name="seniority"><option value="">(choose)</option><option value="entry">entry</option><option value="mid">mid</option><option value="senior">senior</option><option value="lead_mgmt">lead_mgmt</option><option value="general">general</option></select></label>
+                        <label><span class="apps-label-text">Work arrangement <span class="req">*</span></span><select name="work_arrangement"><option value="">(choose)</option><option value="onsite">onsite</option><option value="hybrid">hybrid</option><option value="remote">remote</option></select></label>
+                        <label><span class="apps-label-text">Employment type <span class="req">*</span></span><select name="employment_type"><option value="">(choose)</option><option value="full_time">full_time</option><option value="part_time">part_time</option><option value="contract">contract</option><option value="shift_temp">shift_temp</option></select></label>
+                        <label><span class="apps-label-text">Location <span class="req">*</span></span><input type="text" name="location" placeholder="City/region"></label>
                         <label>Industry<input type="text" name="industry" placeholder="Inferred industry (optional)"></label>
                         <label>Company size<select name="company_size"><option value="">(not set)</option><option value="1-10">1-10</option><option value="11-50">11-50</option><option value="51-250">51-250</option><option value="251-1000">251-1000</option><option value="1000+">1000+</option><option value="unknown">unknown</option></select></label>
                         <label>Applicants (count)<input type="number" name="applicants" step="1" min="0"></label>
@@ -196,20 +196,20 @@
                     </fieldset>
                     <fieldset class="apps-field-group">
                         <legend>Sourcing</legend>
-                        <label>Discovery source <span class="req">*</span><select name="discovery_source"><option value="">(choose)</option><option value="linkedin">linkedin</option><option value="indeed">indeed</option><option value="company_site">company_site</option><option value="referral">referral</option><option value="agency">agency</option><option value="walk_in">walk_in</option><option value="other">other</option></select></label>
+                        <label><span class="apps-label-text">Discovery source <span class="req">*</span></span><select name="discovery_source"><option value="">(choose)</option><option value="linkedin">linkedin</option><option value="indeed">indeed</option><option value="company_site">company_site</option><option value="referral">referral</option><option value="agency">agency</option><option value="walk_in">walk_in</option><option value="other">other</option></select></label>
                         <p class="apps-form-hint">Resume version, cover letter type, application method, referral contact, work sample and prep time are update_progress fields - recorded through chat after creation, not offered on this form.</p>
                     </fieldset>
                     <fieldset class="apps-field-group">
                         <legend>Scores &amp; verdict (1.0 - 10.0)</legend>
-                        <label>Verdict score <span class="req">*</span><input type="number" name="verdict_score" step="0.1" min="1" max="10"></label>
-                        <label>Company score <span class="req">*</span><input type="number" name="company_score" step="0.1" min="1" max="10" title="Create-only: no tool revises it later"></label>
-                        <label>Boilerplate <span class="req">*</span><select name="boilerplate"><option value="">(choose)</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option></select></label>
-                        <label>Integrity <span class="req">*</span><select name="integrity"><option value="">(choose)</option><option value="performed">performed</option><option value="mixed">mixed</option><option value="substantiated">substantiated</option></select></label>
-                        <label>Energy draw <span class="req">*</span><select name="energy_draw"><option value="">(choose)</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option></select></label>
+                        <label><span class="apps-label-text">Verdict score <span class="req">*</span></span><input type="number" name="verdict_score" step="0.1" min="1" max="10"></label>
+                        <label><span class="apps-label-text">Company score <span class="req">*</span></span><input type="number" name="company_score" step="0.1" min="1" max="10" title="Create-only: no tool revises it later"></label>
+                        <label><span class="apps-label-text">Boilerplate <span class="req">*</span></span><select name="boilerplate"><option value="">(choose)</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option></select></label>
+                        <label><span class="apps-label-text">Integrity <span class="req">*</span></span><select name="integrity"><option value="">(choose)</option><option value="performed">performed</option><option value="mixed">mixed</option><option value="substantiated">substantiated</option></select></label>
+                        <label><span class="apps-label-text">Energy draw <span class="req">*</span></span><select name="energy_draw"><option value="">(choose)</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option></select></label>
                     </fieldset>
                     <fieldset class="apps-field-group">
                         <legend>Lifecycle</legend>
-                        <label>Action state <span class="req">*</span><select name="action_state"><option value="">(choose)</option><option value="to_apply">to_apply</option><option value="ball_in_our_court">ball_in_our_court</option><option value="awaiting_reply">awaiting_reply</option><option value="closed">closed</option><option value="reopened">reopened</option></select></label>
+                        <label><span class="apps-label-text">Action state <span class="req">*</span></span><select name="action_state"><option value="">(choose)</option><option value="to_apply">to_apply</option><option value="ball_in_our_court">ball_in_our_court</option><option value="awaiting_reply">awaiting_reply</option><option value="closed">closed</option><option value="reopened">reopened</option></select></label>
                         <label>Outcome (required iff action state is closed/reopened)<select name="outcome"><option value="">(none)</option><option value="offer_accepted">offer_accepted</option><option value="offer_declined">offer_declined</option><option value="rejected">rejected</option><option value="withdrawn">withdrawn</option><option value="ghosted">ghosted</option></select></label>
                         <label>Next action (not stored when action state is awaiting_reply)<input type="text" name="next_action" placeholder="Specific pending task"></label>
                     </fieldset>
@@ -217,7 +217,7 @@
                         <legend>Posting &amp; description</legend>
                         <label>Date posted (YYYY-MM-DD)<input type="text" name="date_posted" placeholder="e.g. 2026-12-14 - immutable after creation"></label>
                         <label>Date applied (YYYY-MM-DD)<input type="text" name="date_applied" placeholder="e.g. 2026-12-14 - only if already applied"></label>
-                        <label>Job description text <span class="req">*</span><textarea name="job_description_text" rows="4" placeholder="The full archived JD text - required"></textarea></label>
+                        <label><span class="apps-label-text">Job description text <span class="req">*</span></span><textarea name="job_description_text" rows="4" placeholder="The full archived JD text - required"></textarea></label>
                     </fieldset>
                     <div id="apps-create-error" class="view-error" hidden></div>
                     <div class="view-actions">
@@ -243,19 +243,72 @@
                     </div>
                     <form id="apps-detail-edit-form" hidden novalidate>
                         <fieldset class="apps-field-group">
-                            <legend>Editable</legend>
+                            <legend>Role &amp; company</legend>
                             <label>Company name<input type="text" name="company_name"></label>
                             <label>Job title<input type="text" name="job_title"></label>
-                            <label>Resume version<input type="text" name="resume_version"></label>
-                            <label>Date applied<input type="text" name="date_applied"></label>
-                            <label>Discovery source<select name="discovery_source"><option value="">(not set)</option><option value="linkedin">linkedin</option><option value="indeed">indeed</option><option value="company_site">company_site</option><option value="referral">referral</option><option value="agency">agency</option><option value="walk_in">walk_in</option><option value="other">other</option></select></label>
-                            <label>Cover letter type<select name="cover_letter_type"><option value="">(not set)</option><option value="none">none</option><option value="template">template</option><option value="light_edit">light_edit</option><option value="tailored">tailored</option></select></label>
+                            <label>Normalized role<input type="text" name="normalized_role"></label>
+                            <label>Seniority<select name="seniority"><option value="">(not set)</option><option value="entry">entry</option><option value="mid">mid</option><option value="senior">senior</option><option value="lead_mgmt">lead_mgmt</option><option value="general">general</option></select></label>
+                            <label>Work arrangement<select name="work_arrangement"><option value="">(not set)</option><option value="onsite">onsite</option><option value="hybrid">hybrid</option><option value="remote">remote</option></select></label>
+                            <label>Company size<select name="company_size"><option value="">(not set)</option><option value="1-10">1-10</option><option value="11-50">11-50</option><option value="51-250">51-250</option><option value="251-1000">251-1000</option><option value="1000+">1000+</option><option value="unknown">unknown</option></select></label>
+                            <label>Industry<input type="text" name="industry"></label>
+                            <label>Location<input type="text" name="location"></label>
+                            <label>Commute (minutes)<input type="number" name="commute_minutes" step="1" min="0"></label>
+                            <label>Employment type<select name="employment_type"><option value="">(not set)</option><option value="full_time">full_time</option><option value="part_time">part_time</option><option value="contract">contract</option><option value="shift_temp">shift_temp</option></select></label>
+                            <label>Compensation listed<input type="text" name="compensation_listed"></label>
                             <label>Applicants (count)<input type="number" name="applicants" step="1" min="0"></label>
-                            <label>Company score<input type="number" name="company_score" step="0.1" min="1" max="10"></label>
-                            <label>Verdict score<input type="number" name="verdict_score" step="0.1" min="1" max="10"></label>
+                        </fieldset>
+                        <fieldset class="apps-field-group">
+                            <legend>Timeline</legend>
+                            <label>Date posted (YYYY-MM-DD)<input type="text" name="date_posted"></label>
+                            <label>Date applied (YYYY-MM-DD)<input type="text" name="date_applied"></label>
+                            <label>Date first response (YYYY-MM-DD)<input type="text" name="date_first_response"></label>
+                            <label>Date last activity (YYYY-MM-DD)<input type="text" name="date_last_activity"></label>
+                        </fieldset>
+                        <fieldset class="apps-field-group">
+                            <legend>Sourcing</legend>
+                            <label>Discovery source<select name="discovery_source"><option value="">(not set)</option><option value="linkedin">linkedin</option><option value="indeed">indeed</option><option value="company_site">company_site</option><option value="referral">referral</option><option value="agency">agency</option><option value="walk_in">walk_in</option><option value="other">other</option></select></label>
+                            <label>Application method<select name="application_method"><option value="">(not set)</option><option value="easy_apply">easy_apply</option><option value="ats_portal">ats_portal</option><option value="direct_email">direct_email</option><option value="in_person">in_person</option></select></label>
+                            <label>Referral contact<input type="text" name="referral_contact"></label>
+                            <label>Resume version<input type="text" name="resume_version"></label>
+                            <label>Cover letter type<select name="cover_letter_type"><option value="">(not set)</option><option value="none">none</option><option value="template">template</option><option value="light_edit">light_edit</option><option value="tailored">tailored</option></select></label>
+                            <label>Work sample sent<input type="text" name="work_sample_sent"></label>
+                            <label>Prep time (minutes)<input type="number" name="prep_time_minutes" step="1" min="0"></label>
+                        </fieldset>
+                        <fieldset class="apps-field-group">
+                            <legend>State &amp; stages</legend>
+                            <label>Action state<select name="action_state"><option value="to_apply">to_apply</option><option value="ball_in_our_court">ball_in_our_court</option><option value="awaiting_reply">awaiting_reply</option><option value="closed">closed</option><option value="reopened">reopened</option></select></label>
+                            <label>Next action<input type="text" name="next_action"></label>
+                            <label>Stage: screen<select name="stage_screen"><option value="">(not yet reached)</option><option value="not_applicable">not_applicable</option><option value="scheduled">scheduled</option><option value="passed">passed</option><option value="failed">failed</option></select></label>
+                            <label>Stage: interview 1<select name="stage_interview_1"><option value="">(not yet reached)</option><option value="not_applicable">not_applicable</option><option value="scheduled">scheduled</option><option value="passed">passed</option><option value="failed">failed</option></select></label>
+                            <label>Stage: interview 2<select name="stage_interview_2"><option value="">(not yet reached)</option><option value="not_applicable">not_applicable</option><option value="scheduled">scheduled</option><option value="passed">passed</option><option value="failed">failed</option></select></label>
+                            <label>Stage: interview 3<select name="stage_interview_3"><option value="">(not yet reached)</option><option value="not_applicable">not_applicable</option><option value="scheduled">scheduled</option><option value="passed">passed</option><option value="failed">failed</option></select></label>
+                            <label>Stage: trial<select name="stage_trial"><option value="">(not yet reached)</option><option value="not_applicable">not_applicable</option><option value="scheduled">scheduled</option><option value="passed">passed</option><option value="failed">failed</option></select></label>
+                            <label>Trial effort (minutes)<input type="number" name="trial_effort_minutes" step="1" min="0"></label>
+                        </fieldset>
+                        <fieldset class="apps-field-group">
+                            <legend>Outcomes</legend>
+                            <label>Outcome<select name="outcome"><option value="">(not set)</option><option value="offer_accepted">offer_accepted</option><option value="offer_declined">offer_declined</option><option value="rejected">rejected</option><option value="withdrawn">withdrawn</option><option value="ghosted">ghosted</option></select></label>
+                            <label>Rejection reason<select name="rejection_reason_enum"><option value="">(not set)</option><option value="automated">automated</option><option value="filled_internally">filled_internally</option><option value="underqualified">underqualified</option><option value="overqualified">overqualified</option><option value="salary_mismatch">salary_mismatch</option><option value="location_schedule">location_schedule</option><option value="cancelled">cancelled</option><option value="unknown">unknown</option></select></label>
+                            <label>Rejection wording<input type="text" name="rejection_wording"></label>
+                            <label>Interview key takeaway<input type="text" name="interview_key_takeaway"></label>
+                            <label>Offer details<input type="text" name="offer_details"></label>
+                            <label>Vibe: user to company (1.0 - 10.0)<input type="number" name="vibe_user_to_company_score" step="0.1" min="1" max="10"></label>
+                            <label>Vibe: company to user (1.0 - 10.0)<input type="number" name="vibe_company_to_user_score" step="0.1" min="1" max="10"></label>
+                        </fieldset>
+                        <fieldset class="apps-field-group">
+                            <legend>Scores &amp; verdict</legend>
+                            <label>Verdict score (1.0 - 10.0)<input type="number" name="verdict_score" step="0.1" min="1" max="10"></label>
+                            <label>Company score (1.0 - 10.0)<input type="number" name="company_score" step="0.1" min="1" max="10"></label>
+                            <label>Boilerplate<select name="boilerplate"><option value="">(not set)</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option></select></label>
+                            <label>Integrity<select name="integrity"><option value="">(not set)</option><option value="performed">performed</option><option value="mixed">mixed</option><option value="substantiated">substantiated</option></select></label>
+                            <label>Energy draw<select name="energy_draw"><option value="">(not set)</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option></select></label>
+                        </fieldset>
+                        <fieldset class="apps-field-group">
+                            <legend>Posting &amp; description</legend>
+                            <label>Job posting URL<input type="text" name="job_posting_url" placeholder="https://..."></label>
                             <label>Job description text<textarea name="job_description_text" rows="4"></textarea></label>
                         </fieldset>
-                        <p class="apps-edit-hint">Save sends ONLY the fields you changed (PUT partial update). Text fields: empty sets the column to the empty string. Numeric fields (applicants, company_score, verdict_score): empty clears the stored value (sent as an explicit null). Discovery source / cover letter type cannot be cleared back to NULL via update - change them, do not expect blanking.</p>
+                        <p class="apps-edit-hint">Save sends ONLY the fields you changed (PUT partial update): untouched fields are omitted, and a field you emptied is sent as an explicit null, clearing the column to NULL. Every save presents the revision you observed - if the application changed since you opened the form (for example through a chat tool path), the write guard rejects the stale save with a 400 naming both revisions; cancel and reopen to resync.</p>
                         <div id="apps-edit-error" class="view-error" hidden></div>
                         <div id="apps-notice-edit" class="view-notice" hidden></div>
                         <div class="view-actions">

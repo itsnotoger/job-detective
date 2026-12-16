@@ -159,7 +159,15 @@ pub async fn linked_app_ids(client: &Client, base_url: &str, conv_id: &str) -> V
 }
 
 pub async fn bump_app(client: &Client, base_url: &str, app_id: &str, body: &Value) -> Value {
-    let (status, text) = put_json_status(client, &format!("{base_url}/applications/{app_id}"), body).await;
+    let (status, text) = get_parsed(client, &format!("{base_url}/applications/{app_id}")).await;
+    asserts::status(status, StatusCode::OK);
+    let live_revision = text["revision"].as_i64().expect("the fetched application row carries a revision");
+    let mut guarded = body.clone();
+    guarded
+        .as_object_mut()
+        .expect("the bump body is a JSON object")
+        .insert("observed_revision".to_string(), Value::from(live_revision));
+    let (status, text) = put_json_status(client, &format!("{base_url}/applications/{app_id}"), &guarded).await;
     let resp: Value =
         serde_json::from_str(&text).unwrap_or_else(|e| panic!("the update response is valid JSON ({e}): {text}"));
     asserts::status(status, StatusCode::OK);

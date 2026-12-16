@@ -11,7 +11,7 @@ declare const APPS_CREATE_SCORE_FIELDS: Array<keyof Application>;
 declare const APPS_CREATE_COUNT_FIELDS: Array<keyof Application>;
 declare const APPS_EDIT_TEXT_FIELDS: Array<keyof Application>;
 declare const APPS_EDIT_SELECT_FIELDS: Array<keyof Application>;
-declare const APPS_EDIT_TRISTATE_FIELDS: Array<keyof Application>;
+declare const APPS_EDIT_NUMERIC_FIELDS: Array<keyof Application>;
 declare const APPS_DETAIL_GROUPS: Array<{
 	title: string;
 	fields: Array<[string, keyof Application]>;
@@ -50,7 +50,7 @@ declare interface Window {
 	APPS_CREATE_COUNT_FIELDS: Array<keyof Application>;
 	APPS_EDIT_TEXT_FIELDS: Array<keyof Application>;
 	APPS_EDIT_SELECT_FIELDS: Array<keyof Application>;
-	APPS_EDIT_TRISTATE_FIELDS: Array<keyof Application>;
+	APPS_EDIT_NUMERIC_FIELDS: Array<keyof Application>;
 	APPS_DETAIL_GROUPS: Array<{
 		title: string;
 		fields: Array<[string, keyof Application]>;

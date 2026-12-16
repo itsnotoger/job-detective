@@ -87,6 +87,55 @@ interface ApplicationInput {
 	next_action?: string;
 }
 
+interface ApplicationUpdate {
+	observed_revision: number;
+	company_name?: string | null;
+	job_title?: string | null;
+	normalized_role?: string | null;
+	seniority?: string | null;
+	work_arrangement?: string | null;
+	company_size?: string | null;
+	industry?: string | null;
+	location?: string | null;
+	commute_minutes?: number | null;
+	employment_type?: string | null;
+	compensation_listed?: string | null;
+	applicants?: number | null;
+	date_posted?: string | null;
+	date_applied?: string | null;
+	date_first_response?: string | null;
+	date_last_activity?: string | null;
+	discovery_source?: string | null;
+	application_method?: string | null;
+	referral_contact?: string | null;
+	resume_version?: string | null;
+	cover_letter_type?: string | null;
+	work_sample_sent?: string | null;
+	prep_time_minutes?: number | null;
+	action_state?: string;
+	next_action?: string | null;
+	stage_screen?: StageLabel | null;
+	stage_interview_1?: StageLabel | null;
+	stage_interview_2?: StageLabel | null;
+	stage_interview_3?: StageLabel | null;
+	stage_trial?: StageLabel | null;
+	trial_effort_minutes?: number | null;
+	outcome?: string | null;
+	rejection_reason_enum?: string | null;
+	rejection_wording?: string | null;
+	interview_key_takeaway?: string | null;
+	offer_details?: string | null;
+	vibe_user_to_company_score?: number | null;
+	vibe_company_to_user_score?: number | null;
+	verdict_score?: number | null;
+	company_score?: number | null;
+	boilerplate?: string | null;
+	integrity?: string | null;
+	energy_draw?: string | null;
+	job_posting_url?: string | null;
+	job_description_text?: string | null;
+}
+
 interface JDApplicationsState {
 	listStatus: JDViewStatus;
 	items: Array<ApplicationListItem>;
