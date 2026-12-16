@@ -42,14 +42,15 @@ window.refetchConversationsIfClosed = () => {};
 
 /**
  * @param {string} id
+ * @param {string | null} [runId]
  * @returns {Message}
  */
-function uMsg(id) {
+function uMsg(id, runId = null) {
 	return {
 		id,
 		role: "user",
 		content: [{ type: "text", text: "hello" }],
-		run_id: null,
+		run_id: runId,
 		stop_reason: null,
 		variant: 0,
 		parent_id: null,
@@ -129,6 +130,28 @@ Deno.test("user-run chrome: [U, N] shows Continue on the head U card (DD-1, DD-3
 		throw new Error("the head U chrome must carry Delete");
 	if (document.querySelector(".message.notice.user-run-notice"))
 		throw new Error("normal mode must NOT render the notice block");
+});
+
+Deno.test("user-run chrome: the stamped U (run_id = 'r_' || U.id, 0105) renders the same chrome as the NULL one", () => {
+	JD.state.developerMode = false;
+	const u1 = uMsg("u1", "r_u1");
+	const n1 = nMsg("n1", "u1", "r_u1");
+	seed({ u1, n1 });
+	appendUserRun(u1, n1, true);
+	const uCard = document.querySelector(
+		`#messages .message.user[data-msg-id="u1"]`,
+	);
+	if (!uCard) throw new Error("the user-run head card must render");
+	if (!uCard.querySelector(".continue-action"))
+		throw new Error("[U, N]: the stamped head U chrome must carry Continue");
+	if (uCard.querySelector(".branch-action"))
+		throw new Error("the stamped head U chrome must NOT carry Branch");
+	if (!uCard.querySelector(".edit-action"))
+		throw new Error("the stamped head U chrome must carry Edit");
+	if (!uCard.querySelector(".fork-action"))
+		throw new Error("the stamped head U chrome must carry Fork");
+	if (!uCard.querySelector(".delete-action"))
+		throw new Error("the stamped head U chrome must carry Delete");
 });
 
 Deno.test("user-run chrome: [U, N, A] hides Continue on the head U card (DD-3)", () => {

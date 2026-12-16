@@ -36,6 +36,23 @@ async fn test_insight_kind_notice_creation_and_persisted() {
 }
 
 #[tokio::test]
+async fn test_insight_user_row_is_the_user_run_head() {
+    let forest = Forest::fresh().await;
+
+    let forest = forest
+        .grow(
+            TreeSpec::new("Insight User Run Head")
+                .root_user(format!("hi {}", mock::shape()))
+                .root_assy("ignored — the mock decides the shape")
+                .root_kind("insight"),
+        )
+        .await;
+
+    let tree = forest.first_tree();
+    tree.assert_same_run("$root_user", &["$root_notice"]);
+}
+
+#[tokio::test]
 async fn test_chat_conversation_has_no_kind_notice() {
     let forest = Forest::fresh().await;
 
@@ -52,6 +69,7 @@ async fn test_chat_conversation_has_no_kind_notice() {
     let tree = forest.first_tree();
     forest.assert_node_count(2);
     tree.assert_role("$root_user", "user");
+    tree.assert_run_id_null("$root_user");
     tree.assert_role("$root_assistant", "assistant");
     tree.assert_parent("$root_assistant", "$root_user");
 }

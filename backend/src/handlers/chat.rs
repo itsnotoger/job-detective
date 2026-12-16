@@ -405,15 +405,18 @@ async fn persist_chat_unit0(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
-    // `stop_reason` is written explicitly NULL: a non-assistant row must be
-    // NULL per the role-based CHECK — the column's `DEFAULT 'end_turn'` must
-    // never apply here.
+    // Insight conversations are user-runs: stamp the U row with the run's id
+    // ('r_' || U.id) so it heads the run, matching its N member. Only new
+    // insight conversations are stamped; legacy U rows stay NULL (no backfill).
+    let u_run_id: Option<String> =
+        if is_new_conv && conversation_kind == "insight" { Some(format!("r_{u_id}")) } else { None };
     sqlx::query!(
-        "INSERT INTO conversation_messages (id, conversation_id, role, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, 0, NULL, 1, NULL)",
+        "INSERT INTO conversation_messages (id, conversation_id, role, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, 0, ?, 1, NULL)",
         u_id,
         conversation_id,
         "user",
         parent_id,
+        u_run_id,
     )
     .execute(&mut *tx)
     .await

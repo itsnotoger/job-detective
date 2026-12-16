@@ -331,8 +331,8 @@ async fn fork_preserves_run_id_shape_insight_and_branch_flow() {
         );
         assert_eq!(
             u_clone["run_id"],
-            json!(Value::Null),
-            "the cloned U (the user run's head) is a run-boundary node (run_id NULL): {u_clone}"
+            json!(format!("r_{n_parent_id}")),
+            "the cloned U (the user run's head) carries the cloned user run's run_id ('r_' || the cloned U's id): {u_clone}"
         );
     }
 
