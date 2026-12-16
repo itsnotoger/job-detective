@@ -233,6 +233,7 @@ pub async fn apply_job_details_edit<'e, E: Executor<'e, Database = sqlx::Sqlite>
     push_clearable!("applicants", e.applicants);
     push_clearable!("job_description_text", e.job_description_text);
     push_clearable!("job_posting_url", e.job_posting_url);
+    push_clearable!("date_posted", e.date_posted);
 
     if let Some(note) = &e.note {
         if fields_updated > 0 {
