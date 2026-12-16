@@ -451,16 +451,20 @@ async fn app_query_order_by_stored_column_desc() {
     let _guard = AppSeedGuard::new(marker.clone());
 
     // Id order deliberately differs from score order so the ordering lever is observable.
+    // Shared marker company_name scopes the query to these rows only (live DB has unrelated rows).
     let a = format!("{marker}-a");
     let b = format!("{marker}-b");
     let c = format!("{marker}-c");
     let d = format!("{marker}-d");
-    seed_app(&pool, &a, "aaa co", 3.0, "scheduled", "2026-05-10 00:00:00", 1).await;
-    seed_app(&pool, &b, "bbb co", 9.0, "scheduled", "2026-05-10 00:00:00", 2).await;
-    seed_app(&pool, &c, "ccc co", 5.0, "scheduled", "2026-05-10 00:00:00", 3).await;
-    seed_app(&pool, &d, "ddd co", 7.0, "scheduled", "2026-05-10 00:00:00", 4).await;
+    seed_app(&pool, &a, &marker, 3.0, "scheduled", "2026-05-10 00:00:00", 1).await;
+    seed_app(&pool, &b, &marker, 9.0, "scheduled", "2026-05-10 00:00:00", 2).await;
+    seed_app(&pool, &c, &marker, 5.0, "scheduled", "2026-05-10 00:00:00", 3).await;
+    seed_app(&pool, &d, &marker, 7.0, "scheduled", "2026-05-10 00:00:00", 4).await;
 
-    let input = json!({"order_by": {"column": "verdict_score", "direction": "desc"}});
+    let input = json!({
+        "filters": {"company_name": marker.clone()},
+        "order_by": {"column": "verdict_score", "direction": "desc"}
+    });
     let block = run_query_tool_turn(
         "App Query Order By Stored Column Desc",
         &format!("Rank them. {}", mock::app_query_input(&input.to_string())),
@@ -520,9 +524,12 @@ async fn app_query_zero_filter_top_n_cap() {
             .expect("seed zero-filter row");
     }
 
-    let block =
-        run_query_tool_turn("App Query Zero Filter Top N Cap", &format!("List everything. {}", mock::app_query("{}")))
-            .await;
+    // Scope to the seeded marker company_name so live-DB rows cannot shift global ORDER BY id position.
+    let block = run_query_tool_turn(
+        "App Query Zero Filter Top N Cap",
+        &format!("List everything. {}", mock::app_query(&format!("{{\"company_name\":\"{marker}\"}}"))),
+    )
+    .await;
     assert_eq!(block["is_error"], json!(false), "a zero-filter query must succeed: {block}");
     let content = block["content"].as_str().expect("tool_result content is a string");
     let (marker_block, detail) = split_query_result(content);
