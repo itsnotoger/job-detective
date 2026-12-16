@@ -1102,6 +1102,49 @@ async fn edit_job_details_note_appends_and_stamps_activity() {
 }
 
 #[tokio::test]
+async fn edit_job_details_date_posted_set_clear_and_absent() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+    let app = write_tool_record(
+        &state,
+        &mut tx,
+        "edit_job_details",
+        "app-1",
+        1,
+        serde_json::json!({ "application_id": "app-1", "location": "Berlin" }),
+    )
+    .await
+    .expect("edit without a date_posted param");
+    assert_eq!(app.date_posted, None, "absent param leaves date_posted untouched");
+    assert_eq!(app.revision, 2);
+    let app = write_tool_record(
+        &state,
+        &mut tx,
+        "edit_job_details",
+        "app-1",
+        2,
+        serde_json::json!({ "application_id": "app-1", "date_posted": "2026-01-02" }),
+    )
+    .await
+    .expect("set date_posted");
+    assert_eq!(app.date_posted.as_deref(), Some("2026-01-02"));
+    assert_eq!(app.revision, 3);
+    let app = write_tool_record(
+        &state,
+        &mut tx,
+        "edit_job_details",
+        "app-1",
+        3,
+        serde_json::json!({ "application_id": "app-1", "date_posted": null }),
+    )
+    .await
+    .expect("explicit-null clear of date_posted");
+    assert_eq!(app.date_posted, None);
+    assert_eq!(app.revision, 4);
+    drop(tx);
+}
+
+#[tokio::test]
 async fn create_closed_without_outcome_surfaces_the_raw_check_error() {
     let state = seeded_applications_state().await;
     let mut tx = tool_tx(&state).await;

@@ -172,6 +172,8 @@ pub struct JobDetailsEdit {
     #[serde(default, deserialize_with = "wrap_some")]
     pub applicants: Option<Option<i64>>,
     #[serde(default, deserialize_with = "wrap_some")]
+    pub date_posted: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
     pub job_description_text: Option<Option<String>>,
     #[serde(default, deserialize_with = "wrap_some")]
     pub job_posting_url: Option<Option<String>>,
