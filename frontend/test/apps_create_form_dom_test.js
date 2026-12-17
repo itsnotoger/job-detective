@@ -236,6 +236,10 @@ const openApplicationEdit = /** @type {(id: string) => Promise<void>} */ (
 	// biome-ignore lint/complexity/useLiteralKeys: undeclared browser global
 	/** @type {Record<string, unknown>} */ (globalThis)["openApplicationEdit"]
 );
+const isAppsEditFormDirty = /** @type {() => boolean} */ (
+	// biome-ignore lint/complexity/useLiteralKeys: undeclared browser global
+	/** @type {Record<string, unknown>} */ (globalThis)["isAppsEditFormDirty"]
+);
 
 // --- Static guards ----------------------------------------------------------
 
@@ -276,9 +280,7 @@ const REQUIRED_FIELDS = [
 	"discovery_source",
 ];
 
-// The 45 editable PUT fields, grouped by the DOM control type that reads them
-// (mirrors APPS_EDIT_TEXT_FIELDS / APPS_EDIT_SELECT_FIELDS /
-// APPS_EDIT_NUMERIC_FIELDS in applications_fields.js).
+// Mirrors APPS_EDIT_*_FIELDS in applications_fields.js; activity_note is append-only, sent only when typed.
 const UPDATE_TEXT_FIELDS = [
 	"company_name",
 	"job_title",
@@ -333,10 +335,13 @@ const UPDATE_NUMERIC_FIELDS = [
 	"company_score",
 ];
 
+const UPDATE_APPEND_ONLY_FIELDS = ["activity_note"];
+
 const UPDATE_FIELDS = [
 	...UPDATE_TEXT_FIELDS,
 	...UPDATE_SELECT_FIELDS,
 	...UPDATE_NUMERIC_FIELDS,
+	...UPDATE_APPEND_ONLY_FIELDS,
 ];
 
 /**
@@ -405,12 +410,12 @@ Deno.test("create form marks exactly the 4 manual-required fields with the req s
 	}
 });
 
-Deno.test("edit form offers exactly the 45 ApplicationUpdate fields (full editable wire)", () => {
+Deno.test("edit form offers exactly the 46 ApplicationUpdate fields (full editable wire)", () => {
 	const names = controlNames("apps-detail-edit-form");
 	const { missing, extra } = diffNames(names, UPDATE_FIELDS);
 	if (missing.length > 0 || extra.length > 0) {
 		throw new Error(
-			`FAIL: #apps-detail-edit-form drifted from the ApplicationUpdate wire shape — missing: ${JSON.stringify(missing)}, extra: ${JSON.stringify(extra)}. The expanded PUT /applications/:id accepts all 45 editable fields (each tristate: absent = untouched, explicit null = clear, value = set); the form must mirror the wire 1:1.`,
+			`FAIL: #apps-detail-edit-form drifted from the ApplicationUpdate wire shape — missing: ${JSON.stringify(missing)}, extra: ${JSON.stringify(extra)}. The expanded PUT /applications/:id accepts all 45 tristate fields (absent = untouched, explicit null = clear, value = set) plus the append-only activity_note; the form must mirror the wire 1:1.`,
 		);
 	}
 });
@@ -547,6 +552,113 @@ Deno.test("handleAppsSave: tristate wire + observed_revision write-guard handsha
 	if ("next_action" in body) {
 		throw new Error(
 			"FAIL: an untouched field must be omitted from the body, not sent as null (absent = leave untouched)",
+		);
+	}
+});
+
+Deno.test("handleAppsSave: activity_note is append-only - opens empty, sent trimmed when non-empty, omitted when blank, cleared after save", async () => {
+	resetAppsSlot();
+	const slot = JD.state.applications;
+	slot.selectedId = "a1";
+	slot.detailStatus = "done";
+	slot.detail = /** @type {ApplicationListItem} */ (
+		/** @type {unknown} */ ({
+			...APP_DETAIL_FIXTURE,
+			activity_log: "[2026-12-01] called recruiter",
+		})
+	);
+	slot.createFormOpen = false;
+	slot.editing = false;
+	slot.editError = "";
+	slot.detailError = "";
+	slot.notice = "";
+
+	openDetailEdit();
+
+	const form = doc.getElementById("apps-detail-edit-form");
+	if (!form)
+		throw new Error("harness: #apps-detail-edit-form missing from index.html");
+	const noteInput = /** @type {HTMLInputElement | null} */ (
+		form.querySelector('[name="activity_note"]')
+	);
+	if (!noteInput) {
+		throw new Error(
+			"FAIL: the edit form must carry an append-only activity_note input (the manual PUT's append instruction, 0084 Increment C)",
+		);
+	}
+	if (
+		noteInput.tagName !== "INPUT" ||
+		noteInput.getAttribute("type") !== "text"
+	) {
+		throw new Error(
+			`FAIL: activity_note must be an input[type=text] like the other plain-text fields, found ${noteInput.tagName}${noteInput.tagName === "INPUT" ? `[type=${noteInput.getAttribute("type")}]` : ""}`,
+		);
+	}
+	if (noteInput.value !== "") {
+		throw new Error(
+			`FAIL: activity_note must open EMPTY - append-only means the form never displays or rewrites the stored log, got ${JSON.stringify(noteInput.value)}`,
+		);
+	}
+	if (isAppsEditFormDirty()) {
+		throw new Error(
+			"FAIL: a freshly opened form (empty note) must not be dirty",
+		);
+	}
+
+	noteInput.value = "typed but unsaved";
+	if (!isAppsEditFormDirty()) {
+		throw new Error(
+			"FAIL: a typed activity_note is an unsaved change; isAppsEditFormDirty must report it (the cancel confirm depends on it)",
+		);
+	}
+	noteInput.value = "";
+	if (isAppsEditFormDirty()) {
+		throw new Error("FAIL: clearing the note must return the form to clean");
+	}
+
+	sentRequests.length = 0;
+	noteInput.value = "   ";
+	await handleAppsSave(
+		/** @type {Event} */ (/** @type {unknown} */ ({ preventDefault() {} })),
+	);
+	let puts = sentRequests.filter((r) => r.method === "PUT");
+	if (puts.length !== 0) {
+		throw new Error(
+			`FAIL: a whitespace-only note is not a change; the save must be blocked by the "No fields changed." guard, got ${puts.length} PUT(s)`,
+		);
+	}
+	if (slot.editError !== "No fields changed.") {
+		throw new Error(
+			`FAIL: a blank note must leave the empty-save guard in place, got ${JSON.stringify(slot.editError)}`,
+		);
+	}
+
+	noteInput.value = "  called back re: referral  ";
+	await handleAppsSave(
+		/** @type {Event} */ (/** @type {unknown} */ ({ preventDefault() {} })),
+	);
+	puts = sentRequests.filter((r) => r.method === "PUT");
+	if (puts.length !== 1) {
+		throw new Error(
+			`FAIL: a note-only save must fire exactly one PUT (the empty-save guard must not block it), got ${puts.length}`,
+		);
+	}
+	const body = /** @type {Record<string, unknown>} */ (
+		/** @type {unknown} */ (puts[0].body)
+	);
+	if (body.activity_note !== "called back re: referral") {
+		throw new Error(
+			`FAIL: the save body must carry the trimmed note as activity_note, got ${JSON.stringify(body.activity_note)}`,
+		);
+	}
+	if ("job_title" in body || "company_name" in body) {
+		throw new Error(
+			`FAIL: a note-only save must omit untouched tristate fields, got ${JSON.stringify(body)}`,
+		);
+	}
+	if (noteInput.value !== "") {
+		throw new Error(
+			`FAIL: the note input must be cleared after a successful save (the form stays open; a stale value would double-append), got ${JSON.stringify(noteInput.value)}`,
 		);
 	}
 });

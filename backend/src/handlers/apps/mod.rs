@@ -12,6 +12,7 @@ mod messages;
 pub use messages::{delete_message, delete_run, update_message};
 
 mod tool_writes;
+use tool_writes::{append_log_line, today};
 pub use tool_writes::{apply_job_details_edit, apply_progress_update};
 
 pub async fn create_application(
@@ -192,18 +193,18 @@ pub async fn update_application(
 ) -> AppResult<Json<serde_json::Value>> {
     let mut tx = state.db.begin().await.map_err(crate::error::AppError::DatabaseError)?;
 
-    let live_revision = sqlx::query_scalar!("SELECT revision FROM applications WHERE id = ?", app_id)
+    let live = sqlx::query!("SELECT revision, activity_log FROM applications WHERE id = ?", app_id)
         .fetch_optional(&mut *tx)
         .await
         .map_err(crate::error::AppError::DatabaseError)?
         .ok_or_else(|| crate::error::AppError::NotFound(format!("application {app_id} not found")))?;
-    if payload.observed_revision != live_revision {
+    if payload.observed_revision != live.revision {
         return Err(crate::error::AppError::ValidationError(format!(
-            "Application {app_id} changed since you last saw it (you observed revision {}, live is {live_revision}) — reload the application before editing.",
-            payload.observed_revision
+            "Application {app_id} changed since you last saw it (you observed revision {}, live is {}) — reload the application before editing.",
+            payload.observed_revision, live.revision
         )));
     }
-    let fields_updated = apply_application_update(&mut *tx, &app_id, &payload).await?;
+    let fields_updated = apply_application_update(&mut *tx, &app_id, &payload, live.activity_log.as_deref()).await?;
     tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
 
     Ok(Json(serde_json::json!({
@@ -217,6 +218,7 @@ pub async fn apply_application_update<'e, E: Executor<'e, Database = sqlx::Sqlit
     db: E,
     app_id: &str,
     fields: &ApplicationUpdate,
+    existing_activity_log: Option<&str>,
 ) -> AppResult<usize> {
     for (col, val) in [
         ("stage_screen", fields.stage_screen.as_ref()),
@@ -297,6 +299,20 @@ pub async fn apply_application_update<'e, E: Executor<'e, Database = sqlx::Sqlit
     push_tristate!(qb, "boilerplate", &fields.boilerplate);
     push_tristate!(qb, "integrity", &fields.integrity);
     push_tristate!(qb, "energy_draw", &fields.energy_draw);
+
+    if let Some(note) = fields.activity_note.as_deref().map(str::trim) {
+        if note.is_empty() {
+            return Err(crate::error::AppError::ValidationError(
+                "activity_note must be non-empty when supplied — a blank line leaves no meaningful trail".to_string(),
+            ));
+        }
+        if fields_updated > 0 {
+            qb.push(", ");
+        }
+        qb.push("activity_log = ");
+        qb.push_bind(append_log_line(existing_activity_log, &format!("[{}] {}", today(), note)));
+        fields_updated += 1;
+    }
 
     if fields_updated == 0 {
         return Ok(0);
@@ -547,5 +563,139 @@ mod tests {
         assert_eq!(escape_like("a_b"), "a\\_b");
         assert_eq!(escape_like("back\\"), "back\\\\");
         assert_eq!(escape_like("%_\\mix"), "\\%\\_\\\\mix");
+    }
+
+    async fn note_test_pool() -> sqlx::SqlitePool {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("open in-memory sqlite pool");
+        sqlx::query(
+            "CREATE TABLE applications (id TEXT PRIMARY KEY, activity_log TEXT, revision INTEGER NOT NULL, job_title TEXT)",
+        )
+        .execute(&pool)
+        .await
+        .expect("create the applications fixture table");
+        pool
+    }
+
+    async fn seed_app(pool: &sqlx::SqlitePool, id: &str, activity_log: Option<&str>, revision: i64) {
+        sqlx::query("INSERT INTO applications (id, activity_log, revision) VALUES (?, ?, ?)")
+            .bind(id)
+            .bind(activity_log)
+            .bind(revision)
+            .execute(pool)
+            .await
+            .expect("seed the fixture row");
+    }
+
+    async fn fetch_activity_log(pool: &sqlx::SqlitePool, id: &str) -> Option<String> {
+        sqlx::query_scalar("SELECT activity_log FROM applications WHERE id = ?")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .expect("read back activity_log")
+    }
+
+    async fn fetch_revision(pool: &sqlx::SqlitePool, id: &str) -> i64 {
+        sqlx::query_scalar("SELECT revision FROM applications WHERE id = ?")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .expect("read back revision")
+    }
+
+    #[tokio::test]
+    async fn activity_note_appends_a_server_dated_line_preserving_prior_lines() {
+        let pool = note_test_pool().await;
+        seed_app(&pool, "a1", Some("[2026-12-01] called recruiter"), 0).await;
+        let payload: ApplicationUpdate =
+            serde_json::from_str(r#"{"observed_revision": 0, "activity_note": "  spaced note  "}"#)
+                .expect("deserialize the update payload");
+
+        let fields_updated = {
+            let mut tx = pool.begin().await.expect("begin the transaction");
+            let n = apply_application_update(&mut *tx, "a1", &payload, Some("[2026-12-01] called recruiter"))
+                .await
+                .expect("the note-only save");
+            tx.commit().await.expect("commit the note-only save");
+            n
+        };
+        assert_eq!(fields_updated, 1, "a note-only save updates exactly one column (activity_log)");
+
+        let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+        let stored = fetch_activity_log(&pool, "a1").await.expect("activity_log must be set");
+        let lines: Vec<&str> = stored.split('\n').collect();
+        assert_eq!(lines.len(), 2, "append-only: the prior line survives and exactly one line is added: {stored:?}");
+        assert_eq!(lines[0], "[2026-12-01] called recruiter", "append-only: prior lines are preserved verbatim");
+        assert_eq!(
+            lines[1],
+            format!("[{today}] spaced note"),
+            "the appended line uses the LLM path's [YYYY-MM-DD] format and the trimmed note"
+        );
+        assert_eq!(fetch_revision(&pool, "a1").await, 1, "a note-only save bumps the revision exactly once");
+    }
+
+    #[tokio::test]
+    async fn blank_activity_note_is_rejected_loudly_and_writes_nothing() {
+        for blank in ["", "   ", "\t\n"] {
+            let pool = note_test_pool().await;
+            seed_app(&pool, "a1", Some("[2026-12-01] called recruiter"), 3).await;
+            let payload: ApplicationUpdate = serde_json::from_value(serde_json::json!({
+                "observed_revision": 3,
+                "activity_note": blank,
+            }))
+            .expect("deserialize the update payload");
+
+            let err = {
+                let mut tx = pool.begin().await.expect("begin the transaction");
+                apply_application_update(&mut *tx, "a1", &payload, Some("[2026-12-01] called recruiter")).await
+            }
+            .expect_err("a blank activity_note must be rejected");
+            match &err {
+                crate::error::AppError::ValidationError(msg) => {
+                    assert!(msg.contains("activity_note"), "the rejection must name the offending field: {msg}");
+                }
+                other => panic!("expected ValidationError, got {other:?}"),
+            }
+            assert_eq!(fetch_revision(&pool, "a1").await, 3, "the rejected save must not bump the revision");
+            assert_eq!(
+                fetch_activity_log(&pool, "a1").await.as_deref(),
+                Some("[2026-12-01] called recruiter"),
+                "the rejected save must not touch the stored log"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn activity_note_with_a_tristate_field_bumps_the_revision_once() {
+        let pool = note_test_pool().await;
+        seed_app(&pool, "a1", None, 0).await;
+        let payload: ApplicationUpdate = serde_json::from_str(
+            r#"{"observed_revision": 0, "activity_note": "referred by a colleague", "job_title": "NewTitle"}"#,
+        )
+        .expect("deserialize the update payload");
+
+        let fields_updated = {
+            let mut tx = pool.begin().await.expect("begin the transaction");
+            let n = apply_application_update(&mut *tx, "a1", &payload, None).await.expect("the save");
+            tx.commit().await.expect("commit the save");
+            n
+        };
+        assert_eq!(fields_updated, 2, "the note and the tristate field each count as one updated column");
+
+        let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+        assert_eq!(
+            fetch_activity_log(&pool, "a1").await.as_deref(),
+            Some(format!("[{today}] referred by a colleague").as_str()),
+            "a NULL stored log receives the bare dated line (no leading newline)"
+        );
+        assert_eq!(fetch_revision(&pool, "a1").await, 1, "the combined save bumps the revision exactly once");
+        let title: Option<String> = sqlx::query_scalar("SELECT job_title FROM applications WHERE id = 'a1'")
+            .fetch_one(&pool)
+            .await
+            .expect("read back job_title");
+        assert_eq!(title.as_deref(), Some("NewTitle"), "the tristate field is still applied");
     }
 }

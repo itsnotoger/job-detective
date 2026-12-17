@@ -665,6 +665,11 @@ function enterEditMode() {
 			input.value = detail[f] == null ? "" : String(detail[f]);
 		}
 	}
+	// activity_note is an append-only channel, not a mirrored column: it opens empty
+	// and each save appends exactly one server-dated line backend-side - the form
+	// must never display or rewrite the stored log.
+	const noteInput = form.elements.namedItem("activity_note");
+	if (noteInput instanceof HTMLInputElement) noteInput.value = "";
 
 	slot.editing = true;
 	slot.editError = "";
@@ -695,6 +700,10 @@ function isAppsEditFormDirty() {
 		const raw = input instanceof HTMLInputElement ? input.value.trim() : "";
 		const shown = detail[f] == null ? "" : String(detail[f]);
 		if (raw !== shown) return true;
+	}
+	const noteInput = form.elements.namedItem("activity_note");
+	if (noteInput instanceof HTMLInputElement && noteInput.value.trim() !== "") {
+		return true;
 	}
 	return false;
 }
@@ -779,6 +788,12 @@ async function handleAppsSave(e) {
 		changed += 1;
 	}
 
+	const note = readAppFieldText(form, "activity_note").trim();
+	if (note !== "") {
+		body.activity_note = note;
+		changed += 1;
+	}
+
 	if (changed === 0) {
 		slot.editError = "No fields changed.";
 		renderApplicationsView();
@@ -832,6 +847,8 @@ async function handleAppsSave(e) {
 				await response.json()
 			);
 			slot.notice = `Updated ${data.fields_updated} field(s).`;
+			const noteInput = form.elements.namedItem("activity_note");
+			if (noteInput instanceof HTMLInputElement) noteInput.value = "";
 			await loadAppDetail(id);
 			await fetchApplications();
 		}

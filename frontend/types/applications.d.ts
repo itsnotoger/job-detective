@@ -134,6 +134,7 @@ interface ApplicationUpdate {
 	energy_draw?: string | null;
 	job_posting_url?: string | null;
 	job_description_text?: string | null;
+	activity_note?: string;
 }
 
 interface JDApplicationsState {
