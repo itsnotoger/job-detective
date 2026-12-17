@@ -4,10 +4,11 @@ description: >
   Takes one source file and evaluates which code comments are worth their weight.
   Runs an empirical comment-stripped quiz, to determine which comments' subjects
   require a comment, and which are dead weight.
-  Invoke with JSON object like: {"file": "path/to/file.ext", "line_range": "120-250", "plan": ".plans/1234_plan.md"}, no prose.
+  Invoke with JSON object like: {"file": "path/to/file.ext", "line_ranges": ["120-250"], "plan": ".plans/1234_plan.md", "diff_only": true}, no prose.
   "plan" optional, only supply to contextualize a file's recent changes.
-  "line_range" optional, to limit scope of the file.
-  If the source file has a split nature, such that implementation file is separate from a header or type definition file, you must supply both counterparts, using array arguments for "file" and "line_range".
+  "line_ranges" optional, to limit scope of the file.
+  "diff_only" optional, true to review only comments added in current git diff. Absent: review all line ranges, or whole file.
+  If the source file has a split nature, such that implementation file is separate from a header or type definition file, you must supply both counterparts, using array arguments for "file" and "line_ranges".
 effort: low
 ---
 
@@ -19,7 +20,7 @@ Definition: Code comments are attached to "subjects", e.g. classes, variables or
 Out of scope: Editing the input file.
 
 The quiz proceeds as follows:
-1. Read the file(s) and try to understand it. You read connected files, and plan files, but no git diff. Build a solid understanding. Ask your caller agent for clarification if necessary.
+1. Read the file(s) and try to understand it. You read connected files, and plan files. Read git diff only if the option is true. Build a solid understanding of the whole file. Ask your caller agent for clarification if necessary.
 2. Strip the input file(s) (using `.claude/agents/CommentQuizzer/strip-comments.sh`, read its first 28 lines for usage).
 3. For each comment (note the count from strip invocation) in the original file(s), write 1-3 reader-relevant (free-form) quiz questions to test understanding of the subject. The questions should be challenging and probe greater understanding of the subject, within both low level algorithmic functionality, and high level understanding of the file and the application at large. They should be relevant for understanding the code though, rather than trivia about how the subject came to be. For file subject comments (documentation headers), aim for more than 3 questions and probe deeper. Type definitions in comments are considered essential and non-removable; do not quiz on pure type definitions.
 4. Spawn a `subagent_type=general-purpose` agent, its sole input being the stripped file(s), and strict instructions to not read any other files, nor modify any file except the answers file. Explain its blind role within the quiz context, and to provide best guess answers, not absolute truth, stating its confidence (high/medium/low) per answer and showing the reasoning. Instruct: if long reasoning is required, move on with a low confidence guess. The agent appends its answers incrementally to `backend/target/tmp/comment-quiz/answers_<filename>.<ext>.md` (per comment or per batch, not one long final write), and hands back only the file path and completion status. Do not use any tool to wait for the agent, just end your turn.
