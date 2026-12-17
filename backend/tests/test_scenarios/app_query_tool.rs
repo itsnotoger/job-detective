@@ -197,14 +197,14 @@ async fn app_query_filters_and_read_markers() {
     let c = format!("{marker}-c");
     let d = format!("{marker}-d");
     let e = format!("{marker}-e");
-    seed_app(&pool, &a, "acme", 8.0, "scheduled", "2026-05-10 00:00:00", 1).await;
-    seed_app(&pool, &b, "acme", 8.5, "scheduled", "2025-01-01 00:00:00", 2).await;
-    seed_app(&pool, &c, "acme", 2.0, "scheduled", "2026-05-10 00:00:00", 3).await;
-    seed_app(&pool, &d, "globex", 8.0, "scheduled", "2026-05-10 00:00:00", 4).await;
-    seed_app(&pool, &e, "acme", 8.0, "not_applicable", "2026-05-10 00:00:00", 5).await;
+    seed_app(&pool, &a, &format!("{marker}-acme"), 8.0, "scheduled", "2026-05-10 00:00:00", 1).await;
+    seed_app(&pool, &b, &format!("{marker}-acme"), 8.5, "scheduled", "2025-01-01 00:00:00", 2).await;
+    seed_app(&pool, &c, &format!("{marker}-acme"), 2.0, "scheduled", "2026-05-10 00:00:00", 3).await;
+    seed_app(&pool, &d, &format!("{marker}-globex"), 8.0, "scheduled", "2026-05-10 00:00:00", 4).await;
+    seed_app(&pool, &e, &format!("{marker}-acme"), 8.0, "not_applicable", "2026-05-10 00:00:00", 5).await;
 
     let query = json!({
-        "company_name": "ACME",
+        "company_name": format!("{marker}-ACME"),
         "score_min": 7.5,
         "score_max": 9.0,
         "stage_screen": "scheduled",
@@ -250,7 +250,7 @@ async fn app_query_filters_and_read_markers() {
     let apps = detail["apps"].as_array().expect("apps is an array");
     assert_eq!(apps.len(), 1, "exactly one app satisfies all five filters");
     assert_eq!(apps[0]["id"], json!(a));
-    assert_eq!(apps[0]["company_name"], json!("acme"));
+    assert_eq!(apps[0]["company_name"], json!(format!("{marker}-acme")));
     assert_eq!(apps[0]["verdict_score"], json!(8.0));
     assert_eq!(apps[0]["stage_screen"], json!("scheduled"));
     assert_eq!(apps[0]["revision"], json!(1));
@@ -362,11 +362,11 @@ async fn app_query_or_within_field_multi_values() {
     let acme = format!("{marker}-acme");
     let globex = format!("{marker}-globex");
     let initech = format!("{marker}-initech");
-    seed_app(&pool, &acme, "acme", 8.0, "scheduled", "2026-05-10 00:00:00", 1).await;
-    seed_app(&pool, &globex, "globex", 9.0, "passed", "2026-05-10 00:00:00", 2).await;
-    seed_app(&pool, &initech, "initech", 7.0, "scheduled", "2026-05-10 00:00:00", 3).await;
+    seed_app(&pool, &acme, &format!("{marker}-acme"), 8.0, "scheduled", "2026-05-10 00:00:00", 1).await;
+    seed_app(&pool, &globex, &format!("{marker}-globex"), 9.0, "passed", "2026-05-10 00:00:00", 2).await;
+    seed_app(&pool, &initech, &format!("{marker}-initech"), 7.0, "scheduled", "2026-05-10 00:00:00", 3).await;
 
-    let query = json!({"company_name": ["acme", "globex"]});
+    let query = json!({"company_name": [format!("{marker}-acme"), format!("{marker}-globex")]});
     let block = run_query_tool_turn(
         "App Query Or Within Field Multi Values",
         &format!("Find the matching applications. {}", mock::app_query(&query.to_string())),
@@ -405,11 +405,14 @@ async fn app_query_and_across_fields() {
     let acme = format!("{marker}-acme");
     let globex = format!("{marker}-globex");
     let initech = format!("{marker}-initech");
-    seed_app(&pool, &acme, "acme", 8.0, "scheduled", "2026-05-10 00:00:00", 1).await;
-    seed_app(&pool, &globex, "globex", 9.0, "passed", "2026-05-10 00:00:00", 2).await;
-    seed_app(&pool, &initech, "initech", 7.0, "scheduled", "2026-05-10 00:00:00", 3).await;
+    seed_app(&pool, &acme, &format!("{marker}-acme"), 8.0, "scheduled", "2026-05-10 00:00:00", 1).await;
+    seed_app(&pool, &globex, &format!("{marker}-globex"), 9.0, "passed", "2026-05-10 00:00:00", 2).await;
+    seed_app(&pool, &initech, &format!("{marker}-initech"), 7.0, "scheduled", "2026-05-10 00:00:00", 3).await;
 
-    let query = json!({"company_name": ["acme", "globex"], "stage_screen": ["passed"]});
+    let query = json!({
+        "company_name": [format!("{marker}-acme"), format!("{marker}-globex")],
+        "stage_screen": ["passed"]
+    });
     let block = run_query_tool_turn(
         "App Query And Across Fields",
         &format!("Find the matching applications. {}", mock::app_query(&query.to_string())),
