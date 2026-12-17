@@ -826,7 +826,7 @@ async function handleAppsSave(e) {
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
 			slot.detailStatus = "done";
-			slot.detailError = `PUT /applications/${id} failed (HTTP ${response.status}): ${errMsg}`;
+			slot.editError = `PUT /applications/${id} failed (HTTP ${response.status}): ${errMsg}`;
 		} else {
 			const data = /** @type {JDApplicationUpdateResponse} */ (
 				await response.json()
@@ -838,7 +838,7 @@ async function handleAppsSave(e) {
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		slot.detailStatus = "done";
-		slot.detailError = `PUT /applications/${id} failed: ${msg}`;
+		slot.editError = `PUT /applications/${id} failed: ${msg}`;
 	} finally {
 		if (saveBtn) saveBtn.disabled = false;
 	}
