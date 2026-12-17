@@ -142,69 +142,8 @@ function appendRunCard(members, onPath) {
 		el.classList.add("on-path");
 	}
 
-	const toolNameById = /** @type {Record<string, string>} */ ({});
-	for (const node of members) {
-		for (const block of node.content) {
-			if (block.type === "tool_use") toolNameById[block.id] = block.name;
-		}
-	}
-
-	/** @type {HTMLElement | null} */
-	let activity = null;
 	const body = isTerminalAssistant ? members.slice(0, -1) : members;
-	for (const node of body) {
-		if (node.role === "tool_use" || node.role === "tool_result") {
-			if (!activity) {
-				activity = document.createElement("div");
-				activity.className = "turn-activity";
-				el.appendChild(activity);
-			}
-			for (const block of node.content) {
-				if (block.type === "text") {
-					if (block.text) {
-						const text = document.createElement("div");
-						text.className = "activity-text";
-						text.innerText = block.text;
-						activity.appendChild(text);
-					}
-				} else if (block.type === "reasoning") {
-					activity.appendChild(buildReasoningEntry(block));
-				} else {
-					activity.appendChild(
-						buildActivityEntry(
-							block,
-							node.id,
-							block.type === "tool_result"
-								? toolNameById[block.tool_use_id]
-								: undefined,
-						),
-					);
-				}
-			}
-		} else if (node.role === "assistant") {
-			activity = null;
-			for (const block of node.content) {
-				if (block.type === "reasoning") {
-					el.appendChild(buildReasoningEntry(block));
-				}
-			}
-			const trunc = document.createElement("div");
-			trunc.className = "auto-continue-text";
-			trunc.setAttribute("data-msg-id", node.id);
-			trunc.innerText = plainTextBlocks(node.content);
-			el.appendChild(trunc);
-		} else {
-			activity = null;
-			if (JD.state.developerMode) {
-				const noticeBody = buildNoticeBody(splitNoticeContent(node));
-				if (noticeBody) {
-					noticeBody.className = "notice";
-					noticeBody.setAttribute("data-msg-id", node.id);
-					el.appendChild(noticeBody);
-				}
-			}
-		}
-	}
+	appendCardBody(el, body, members);
 
 	if (isTerminalAssistant) {
 		for (const block of terminal.content) {

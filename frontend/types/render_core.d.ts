@@ -11,6 +11,11 @@ declare function buildActivityEntry(
 	toolName: string | undefined,
 ): HTMLDetailsElement;
 declare function buildReasoningEntry(block: JDContentBlock): HTMLDetailsElement;
+declare function appendCardBody(
+	cardEl: HTMLElement,
+	body: Array<Message>,
+	mapNodes: Array<Message>,
+): void;
 // Declared var (not function): the DOM test harness reassigns it with a capture-spy (render_cards_dom_test.js); declare function globals aren't assignable (TS2630).
 declare var attachMessageChrome: (
 	messageEl: HTMLElement,

@@ -119,7 +119,6 @@ function plainTextBlocks(blocks) {
  * @param {string | undefined} toolName
  * @returns {HTMLDetailsElement}
  */
-// biome-ignore lint/correctness/noUnusedVariables: cross-file call - render_turn.js / render_cards.js
 function buildActivityEntry(block, nodeId, toolName) {
 	if (block.type !== "tool_use" && block.type !== "tool_result") {
 		throw new Error(
@@ -166,7 +165,6 @@ function buildActivityEntry(block, nodeId, toolName) {
  * @param {JDContentBlock} block - a reasoning block.
  * @returns {HTMLDetailsElement}
  */
-// biome-ignore lint/correctness/noUnusedVariables: cross-file call - render_turn.js / render_cards.js
 function buildReasoningEntry(block) {
 	if (block.type !== "reasoning") {
 		throw new Error(
@@ -185,6 +183,77 @@ function buildReasoningEntry(block) {
 	details.appendChild(summary);
 	details.appendChild(body);
 	return details;
+}
+
+/**
+ * @param {HTMLElement} cardEl - the card element to append the body into.
+ * @param {Array<Message>} body - the body nodes, in path order.
+ * @param {Array<Message>} mapNodes - nodes scanned for tool_use blocks to build the tool-name map.
+ */
+// biome-ignore lint/correctness/noUnusedVariables: cross-file call - render_turn.js / render_cards.js
+function appendCardBody(cardEl, body, mapNodes) {
+	const toolNameById = /** @type {Record<string, string>} */ ({});
+	for (const node of mapNodes) {
+		for (const block of node.content) {
+			if (block.type === "tool_use") toolNameById[block.id] = block.name;
+		}
+	}
+
+	/** @type {HTMLElement | null} */
+	let activity = null;
+	for (const node of body) {
+		if (node.role === "tool_use" || node.role === "tool_result") {
+			if (!activity) {
+				activity = document.createElement("div");
+				activity.className = "turn-activity";
+				cardEl.appendChild(activity);
+			}
+			for (const block of node.content) {
+				if (block.type === "text") {
+					if (block.text) {
+						const text = document.createElement("div");
+						text.className = "activity-text";
+						text.innerText = block.text;
+						activity.appendChild(text);
+					}
+				} else if (block.type === "reasoning") {
+					activity.appendChild(buildReasoningEntry(block));
+				} else {
+					activity.appendChild(
+						buildActivityEntry(
+							block,
+							node.id,
+							block.type === "tool_result"
+								? toolNameById[block.tool_use_id]
+								: undefined,
+						),
+					);
+				}
+			}
+		} else if (node.role === "assistant") {
+			activity = null;
+			for (const block of node.content) {
+				if (block.type === "reasoning") {
+					cardEl.appendChild(buildReasoningEntry(block));
+				}
+			}
+			const trunc = document.createElement("div");
+			trunc.className = "auto-continue-text";
+			trunc.setAttribute("data-msg-id", node.id);
+			trunc.innerText = plainTextBlocks(node.content);
+			cardEl.appendChild(trunc);
+		} else {
+			activity = null;
+			if (JD.state.developerMode) {
+				const noticeBody = buildNoticeBody(splitNoticeContent(node));
+				if (noticeBody) {
+					noticeBody.className = "notice";
+					noticeBody.setAttribute("data-msg-id", node.id);
+					cardEl.appendChild(noticeBody);
+				}
+			}
+		}
+	}
 }
 
 /**
