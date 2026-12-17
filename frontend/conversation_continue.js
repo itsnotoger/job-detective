@@ -84,21 +84,6 @@ function extractAskCalibrationInput(block) {
 
 /**
  * @param {Message} leaf the run's leaf node (a C or R leaf)
- * @returns {{id: string, question: string, choices: string[], preamble: string, tab_name: string} | null}
- */
-function pendingAskCalibration(leaf) {
-	const pending = pendingToolUses(leaf);
-	if (pending.length !== 1 || pending[0].name !== "ask_calibration")
-		return null;
-	const block = findToolUseBlockById(leaf, pending[0].id);
-	if (!block) return null;
-	const { question, choices, preamble, tab_name } =
-		extractAskCalibrationInput(block);
-	return { id: block.id, question, choices, preamble, tab_name };
-}
-
-/**
- * @param {Message} leaf the run's leaf node (a C or R leaf)
  * @returns {Array<{id: string, question: string, choices: string[], preamble: string, tab_name: string}>}
  */
 function pendingAskCalibrations(leaf) {
@@ -337,7 +322,6 @@ async function continueRun(nodeId, preAnswers) {
 
 window.pendingToolUses = pendingToolUses;
 window.isContinuationTool = isContinuationTool;
-window.pendingAskCalibration = pendingAskCalibration;
 window.pendingAskCalibrations = pendingAskCalibrations;
 window.isTruncatedStopReason = isTruncatedStopReason;
 window.isTruncatedALeaf = isTruncatedALeaf;

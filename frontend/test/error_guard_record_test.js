@@ -20,7 +20,6 @@ import {
 	setOpenConversation,
 	settle,
 	statusOf,
-	w,
 	wait,
 } from "./error_guard_helpers.js";
 
@@ -32,7 +31,7 @@ st.midRunDetails[CONVB] = [];
 
 Deno.test("U11 A (not-open): an error for a non-open conversation is recorded (viewed=false) and shown on the sidebar, not bubbled", () => {
 	setOpenConversation(CONVB);
-	w.showRunFailure(CONVA, CONV_A_ERROR);
+	globalThis.showRunFailure(CONVA, CONV_A_ERROR);
 
 	expectRecord(CONVA, CONV_A_ERROR, false);
 	const status = statusOf(CONVA);
@@ -55,7 +54,7 @@ Deno.test("U11 A (not-open): an error for a non-open conversation is recorded (v
 
 Deno.test("U11 B (open): an error for the open conversation bubbles now, is recorded viewed, and leaves the sidebar clean", () => {
 	setOpenConversation(CONVB);
-	w.showRunFailure(CONVB, CONV_B_ERROR);
+	globalThis.showRunFailure(CONVB, CONV_B_ERROR);
 
 	if (!bubbleContains(CONV_B_ERROR)) {
 		throw new Error("FAIL: an open conversation's error must bubble now");
@@ -142,10 +141,10 @@ Deno.test("U11 F (DOM clear): clearRunFailure HOLDS the rendered error bubble (g
 	setOpenConversation(CONVA);
 
 	const gray = "U11-F gray notice";
-	w.showHint(gray);
+	globalThis.showHint(gray);
 	window.appendTurnDiagnostic([["n1", 1]], new Error("diag-boom-F"));
 	const err = "Generation error: convA-boom-F";
-	w.showRunFailure(CONVA, err);
+	globalThis.showRunFailure(CONVA, err);
 
 	if (!bubbleContains(gray)) {
 		throw new Error("precondition: the gray notice stray is missing");
@@ -161,7 +160,7 @@ Deno.test("U11 F (DOM clear): clearRunFailure HOLDS the rendered error bubble (g
 	}
 	expectRecord(CONVA, err, true);
 
-	w.clearRunFailure(CONVA);
+	globalThis.clearRunFailure(CONVA);
 
 	if (!bubbleContains(err)) {
 		throw new Error(
@@ -176,7 +175,7 @@ Deno.test("U11 F (DOM clear): clearRunFailure HOLDS the rendered error bubble (g
 		throw new Error("FAIL: the render-diagnostic stray must survive the clear");
 	}
 
-	w.armHoldExpiry(CONVA);
+	globalThis.armHoldExpiry(CONVA);
 	await wait(500);
 	if (bubbleContains(err)) {
 		throw new Error(
@@ -200,7 +199,7 @@ Deno.test("U11 G (re-show): a new error for a not-yet-viewed conversation (re)sh
 	expectNoRecord(CONVA);
 	setOpenConversation(CONVB);
 	const err = "Generation error: convA-boom-G";
-	w.showRunFailure(CONVA, err);
+	globalThis.showRunFailure(CONVA, err);
 
 	expectRecord(CONVA, err, false);
 	const status = statusOf(CONVA);
@@ -271,9 +270,9 @@ Deno.test("U11 H (sibling switch): navigateBranch (the real entry point) clears 
 	window.renderTree();
 
 	const errA = "Generation error: convA-boom-H";
-	w.showRunFailure(CONVA, errA);
+	globalThis.showRunFailure(CONVA, errA);
 	const errB = "Generation error: convB-boom-H";
-	w.showRunFailure(CONVB, errB);
+	globalThis.showRunFailure(CONVB, errB);
 	expectRecord(CONVA, errA, true);
 	expectRecord(CONVB, errB, false);
 	if (!bubbleContains(errA)) {

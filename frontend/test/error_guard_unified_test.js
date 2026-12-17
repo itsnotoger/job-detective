@@ -15,7 +15,6 @@ import {
 	resetSurfaces,
 	setOpenConversation,
 	settle,
-	w,
 	wait,
 } from "./error_guard_helpers.js";
 
@@ -29,16 +28,16 @@ Deno.test("U11 L (clear triggers): an authoritative op start clears ALL transien
 	const transient = "U11-L transient";
 	const runFail = "U11-L run failure";
 
-	w.showHint(hint);
-	w.showTransientError(transient);
-	w.showTransientError("U11-L 400", {
+	globalThis.showHint(hint);
+	globalThis.showTransientError(transient);
+	globalThis.showTransientError("U11-L 400", {
 		label: "Show validation",
 		title:
 			"Inspect this conversation for violations (validate) and read their solutions",
 		onclick: () => window.openValidation(),
 	});
 	await window.openValidation();
-	w.showRunFailure(CONVA, runFail);
+	globalThis.showRunFailure(CONVA, runFail);
 
 	if (!bubbleContains(hint))
 		throw new Error("precondition: hint surface missing");
@@ -111,9 +110,9 @@ Deno.test("U11 L2 (deleteMessage keeps records): transients are persistent recor
 	const transient = "U11-L2 transient";
 	const hint = "U11-L2 hint";
 	const runFail = "U11-L2 run failure";
-	w.showTransientError(transient);
-	w.showHint(hint);
-	w.showRunFailure(CONVA, runFail);
+	globalThis.showTransientError(transient);
+	globalThis.showHint(hint);
+	globalThis.showRunFailure(CONVA, runFail);
 
 	if (!bubbleContains(transient))
 		throw new Error("precondition: transient-error surface missing");
@@ -509,15 +508,16 @@ Deno.test("U11 N-branch (honest label): a failed branch's record starts with 'Br
 Deno.test("U11 N-timeout (honest label): a timed-out send's record carries the raw 'timed out after' detail — never 'connecting to backend'", async () => {
 	resetSurfaces();
 	setOpenConversation(CONVA);
-	const orig = w.REQUEST_TIMEOUT_SECS;
-	w.REQUEST_TIMEOUT_SECS = 0.05;
+	const g = /** @type {Window & typeof globalThis} */ (globalThis);
+	const orig = g.REQUEST_TIMEOUT_SECS;
+	g.REQUEST_TIMEOUT_SECS = 0.05;
 	st.nextSendConvId = CONVA;
 	st.nextSendHang = true;
 	const p = window.sendMessage("N timeout");
 	await wait(150);
 	const ok = await p;
 	await settle();
-	w.REQUEST_TIMEOUT_SECS = orig;
+	g.REQUEST_TIMEOUT_SECS = orig;
 	if (ok !== false) throw new Error("a timed-out send resolves false");
 	const rec = JD.state.conversationErrors[CONVA];
 	if (rec === undefined)
@@ -576,13 +576,13 @@ Deno.test("U11 N-network (honest label): a network-throwing send's record carrie
 Deno.test("U11 P1 (persistence by meaning): every transient error creates a record (latest wins per convId); a hint does not", () => {
 	resetSurfaces();
 	setOpenConversation(CONVA);
-	w.showTransientError("P1 transient");
+	globalThis.showTransientError("P1 transient");
 	expectRecord(CONVA, "P1 transient", true);
-	w.showHint("P1 hint");
+	globalThis.showHint("P1 hint");
 	expectRecord(CONVA, "P1 transient", true);
-	w.showTransientError("P1 second transient");
+	globalThis.showTransientError("P1 second transient");
 	expectRecord(CONVA, "P1 second transient", true);
-	w.showRunFailure(CONVA, "P1 run failure");
+	globalThis.showRunFailure(CONVA, "P1 run failure");
 	expectRecord(CONVA, "P1 run failure", true);
 	if (hasErrorStatus(CONVA)) {
 		throw new Error(
@@ -595,14 +595,14 @@ Deno.test("U11 T1 (transient becomes a record): a transient error records agains
 	resetSurfaces();
 	setOpenConversation(CONVA);
 
-	w.showTransientError("T1 first");
+	globalThis.showTransientError("T1 first");
 	expectRecord(CONVA, "T1 first", true);
 	if (!bubbleContains("T1 first"))
 		throw new Error(
 			"precondition: the transient bubble must render while open",
 		);
 
-	w.showTransientError("T1 second");
+	globalThis.showTransientError("T1 second");
 	expectRecord(CONVA, "T1 second", true);
 
 	/** @type {JDWireMessage} */
@@ -646,7 +646,9 @@ Deno.test("U11 P2 (API contract): the old U11 names are removed from the public 
 		"clearConversationError",
 	];
 	for (const name of oldNames) {
-		if (w[name] !== undefined) {
+		if (
+			/** @type {Record<string, unknown>} */ (globalThis)[name] !== undefined
+		) {
 			throw new Error(
 				`FAIL: the old name ${name} must be removed from the public API in the unified framework`,
 			);
@@ -657,8 +659,8 @@ Deno.test("U11 P2 (API contract): the old U11 names are removed from the public 
 Deno.test("U11 P3 (identity-based clearing): the registry is the sole clear source — an unregistered raw bubble survives clearRunFailure + clearTransientSurfaces", async () => {
 	resetSurfaces();
 	setOpenConversation(CONVA);
-	w.showTransientError("P3 transient");
-	w.showRunFailure(CONVA, "P3 run failure");
+	globalThis.showTransientError("P3 transient");
+	globalThis.showRunFailure(CONVA, "P3 run failure");
 
 	const messagesEl = /** @type {HTMLElement | null} */ (
 		document.getElementById("messages")
@@ -670,10 +672,10 @@ Deno.test("U11 P3 (identity-based clearing): the registry is the sole clear sour
 	raw.textContent = "P3 raw unregistered";
 	messagesEl.appendChild(raw);
 
-	w.clearRunFailure(CONVA);
-	w.clearTransientSurfaces(CONVA);
+	globalThis.clearRunFailure(CONVA);
+	globalThis.clearTransientSurfaces(CONVA);
 
-	w.clearInflightGuard(CONVA);
+	globalThis.clearInflightGuard(CONVA);
 	await wait(500);
 	if (bubbleContains("P3 transient"))
 		throw new Error(
