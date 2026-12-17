@@ -12,7 +12,6 @@ import {
 	resetSurfaces,
 	setOpenConversation,
 	settle,
-	w,
 	wait,
 } from "./error_guard_helpers.js";
 
@@ -21,8 +20,8 @@ const st = await setup();
 Deno.test("U11 lock-in 1 (wiggle preserved): a repeated identical transient error wiggles, never duplicates", () => {
 	resetSurfaces();
 	setOpenConversation(CONVA);
-	w.showTransientError("LW transient");
-	w.showTransientError("LW transient");
+	globalThis.showTransientError("LW transient");
+	globalThis.showTransientError("LW transient");
 	const matches = [
 		...document.querySelectorAll('#messages [data-msg-id=""]'),
 	].filter((el) => el.textContent.trim() === "LW transient");
@@ -41,8 +40,8 @@ Deno.test("U11 lock-in 1 (wiggle preserved): a repeated identical transient erro
 Deno.test("U11 lock-in 2 (wiggle preserved): a repeated identical hint wiggles, never duplicates", () => {
 	resetSurfaces();
 	setOpenConversation(CONVA);
-	w.showHint("LW hint");
-	w.showHint("LW hint");
+	globalThis.showHint("LW hint");
+	globalThis.showHint("LW hint");
 	const matches = [
 		...document.querySelectorAll('#messages [data-msg-id=""]'),
 	].filter((el) => el.textContent.trim() === "LW hint");
@@ -61,8 +60,8 @@ Deno.test("U11 lock-in 2 (wiggle preserved): a repeated identical hint wiggles, 
 Deno.test("U11 lock-in 3 (wiggle preserved): a repeated identical validation error wiggles, never duplicates", () => {
 	resetSurfaces();
 	setOpenConversation(CONVA);
-	w.showTransientError("LW validation error");
-	w.showTransientError("LW validation error");
+	globalThis.showTransientError("LW validation error");
+	globalThis.showTransientError("LW validation error");
 	const matches = [
 		...document.querySelectorAll('#messages [data-msg-id=""]'),
 	].filter((el) => el.textContent.trim() === "LW validation error");
@@ -129,7 +128,7 @@ Deno.test("U11 Q2 (grace expiry): a held transient fades out after CLEAR_GRACE_M
 	resetSurfaces();
 	setOpenConversation(CONVA);
 	const T = "Q2 grace transient";
-	w.showTransientError(T);
+	globalThis.showTransientError(T);
 	const matches0 = [
 		...document.querySelectorAll('#messages [data-msg-id=""]'),
 	].filter((el) => el.textContent.trim() === T);
@@ -139,14 +138,14 @@ Deno.test("U11 Q2 (grace expiry): a held transient fades out after CLEAR_GRACE_M
 		);
 	const X = matches0[0];
 
-	w.clearRunFailure(CONVA);
+	globalThis.clearRunFailure(CONVA);
 	if (!X.isConnected)
 		throw new Error(
 			"FAIL: a held transient must stay in the DOM within the grace window",
 		);
 
-	w.armHoldExpiry(CONVA);
-	w.showTransientError(T);
+	globalThis.armHoldExpiry(CONVA);
+	globalThis.showTransientError(T);
 	const wiggleCount = [
 		...document.querySelectorAll('#messages [data-msg-id=""]'),
 	].filter((el) => el.textContent.trim() === T).length;
@@ -161,17 +160,17 @@ Deno.test("U11 Q2 (grace expiry): a held transient fades out after CLEAR_GRACE_M
 	if (!X.isConnected)
 		throw new Error("FAIL: the wiggle must target the held element");
 
-	w.clearRunFailure(CONVA);
+	globalThis.clearRunFailure(CONVA);
 	if (!X.isConnected)
 		throw new Error("FAIL: the re-hold must keep the element in the DOM");
-	w.armHoldExpiry(CONVA);
+	globalThis.armHoldExpiry(CONVA);
 	await wait(500);
 	if (X.isConnected)
 		throw new Error(
 			"FAIL: the expired held transient must be removed from the DOM after grace + fade",
 		);
 
-	w.showTransientError(T);
+	globalThis.showTransientError(T);
 	const matches1 = [
 		...document.querySelectorAll('#messages [data-msg-id=""]'),
 	].filter((el) => el.textContent.trim() === T);
@@ -190,7 +189,7 @@ Deno.test("U11 Q3 (grace scoping): a different failure appends fresh; the held T
 	setOpenConversation(CONVA);
 	const T = "Q3 held transient";
 	const T2 = "Q3 fresh failure";
-	w.showTransientError(T);
+	globalThis.showTransientError(T);
 	const matches0 = [
 		...document.querySelectorAll('#messages [data-msg-id=""]'),
 	].filter((el) => el.textContent.trim() === T);
@@ -200,9 +199,9 @@ Deno.test("U11 Q3 (grace scoping): a different failure appends fresh; the held T
 		);
 	const X = matches0[0];
 
-	w.clearRunFailure(CONVA);
-	w.armHoldExpiry(CONVA);
-	w.showTransientError(T2);
+	globalThis.clearRunFailure(CONVA);
+	globalThis.armHoldExpiry(CONVA);
+	globalThis.showTransientError(T2);
 	const t2s = [
 		...document.querySelectorAll('#messages [data-msg-id=""]'),
 	].filter((el) => el.textContent.trim() === T2);
@@ -223,18 +222,18 @@ Deno.test("U11 Q3 (grace scoping): a different failure appends fresh; the held T
 Deno.test("U11 Q4 (grace precedence): the owner's removal of a held surface is immediate — no fade", async () => {
 	resetSurfaces();
 	setOpenConversation(CONVA);
-	w.showInflightGuard(CONVA);
+	globalThis.showInflightGuard(CONVA);
 	const guard = document.querySelector(".inflight-guard-bubble");
 	if (!guard)
 		throw new Error("precondition: the inflight guard bubble is missing");
 
-	w.clearTransientSurfaces(CONVA);
+	globalThis.clearTransientSurfaces(CONVA);
 	if (!guard.isConnected)
 		throw new Error(
 			"precondition: the held guard must stay in the DOM within grace",
 		);
 
-	w.clearInflightGuard(CONVA);
+	globalThis.clearInflightGuard(CONVA);
 	if (guard.isConnected)
 		throw new Error(
 			"FAIL: the owner's removal must be immediate (no grace, no fade)",
@@ -646,12 +645,12 @@ Deno.test("U11 NC (new chat, backend down): a repeated failed send wiggles the S
 	await wait(500);
 	assertOneBubble("op2-survive");
 
-	w.clearTransientSurfaces("");
+	globalThis.clearTransientSurfaces("");
 	if (!bubble1.isConnected)
 		throw new Error(
 			"FAIL (NC clear): a held new-chat transient must stay in the DOM within the grace window",
 		);
-	w.clearInflightGuard("");
+	globalThis.clearInflightGuard("");
 	await wait(500);
 	if (bubble1.isConnected)
 		throw new Error(

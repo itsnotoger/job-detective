@@ -8,8 +8,6 @@ function requireSt() {
 	return s;
 }
 
-export const w = /** @type {any} */ (globalThis);
-
 /**
  * @returns {JDWireMessage | null}
  */
