@@ -154,9 +154,10 @@ pub async fn fork_conversation(
 
     let new_ids: Vec<String> = (0..messages.len()).map(|_| Uuid::new_v4().to_string()).collect();
 
-    // A source node NOT in the cloned prefix (fork point is the branch-flow notice,
-    // so its head is truncated out) leaves no map entry: its member clones with
-    // `run_id` NULL (a boundary marker with no following run) — not a panic.
+    // A source node whose run head is NOT in the cloned prefix (e.g., the head
+    // was deleted via the messages route, leaving later run members behind)
+    // leaves no map entry: its member clones with `run_id` NULL (a boundary
+    // marker with no following run) — not a panic.
     let mut head_clone: HashMap<String, String> = HashMap::new();
     for msg in messages.iter() {
         let Some(run_id) = &msg.run_id else { continue };
