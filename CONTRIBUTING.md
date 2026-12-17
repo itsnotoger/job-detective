@@ -37,6 +37,7 @@ By submitting a pull request or other contribution to this repository, you agree
 
 Some obvious parts to iron out, before adding new features:
 
+* import flow
 * onboarding improvements
 * better conversations
   * Markdown rendering - but without creating a dependency
