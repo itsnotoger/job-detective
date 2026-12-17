@@ -96,19 +96,166 @@ fn resolve_database_url(project_root: &str) -> String {
     }
 }
 
-fn provider_trio(provider: usize) -> (&'static str, &'static str, &'static str) {
-    if provider == 0 {
-        ("anthropic_compatible", "sk-ant-your-api-key-here", "https://api.anthropic.com")
-    } else {
-        ("openai_compatible", "any-non-empty-string", "http://localhost:1234")
+/// `chat_path` is Some only for presets whose provider serves chat at a
+/// non-default path (Gemini); it becomes the CHAT_PATH override the backend
+/// applies on top of any provider type.
+struct Preset {
+    label: &'static str,
+    provider_type: &'static str,
+    base_url: &'static str,
+    chat_path: Option<&'static str>,
+}
+
+const LOCAL_PRESETS: [Preset; 5] = [
+    Preset {
+        label: "LM Studio (http://localhost:1234)",
+        provider_type: "openai_compatible",
+        base_url: "http://localhost:1234",
+        chat_path: None,
+    },
+    Preset {
+        label: "Strata CLI (http://localhost:8080)",
+        provider_type: "openai_compatible",
+        base_url: "http://localhost:8080",
+        chat_path: None,
+    },
+    Preset {
+        label: "Strata Desktop (http://localhost:47831)",
+        provider_type: "openai_compatible",
+        base_url: "http://localhost:47831",
+        chat_path: None,
+    },
+    Preset {
+        label: "vLLM (http://localhost:8000)",
+        provider_type: "openai_compatible",
+        base_url: "http://localhost:8000",
+        chat_path: None,
+    },
+    Preset {
+        label: "Ollama (http://localhost:11434)",
+        provider_type: "openai_compatible",
+        base_url: "http://localhost:11434",
+        chat_path: None,
+    },
+];
+
+const CLOUD_PRESETS: [Preset; 3] = [
+    Preset {
+        label: "ChatGPT (OpenAI)",
+        provider_type: "openai_compatible",
+        base_url: "https://api.openai.com",
+        chat_path: None,
+    },
+    Preset {
+        label: "Claude (Anthropic)",
+        provider_type: "anthropic_compatible",
+        base_url: "https://api.anthropic.com",
+        chat_path: None,
+    },
+    Preset {
+        label: "Gemini (Google)",
+        provider_type: "openai_compatible",
+        base_url: "https://generativelanguage.googleapis.com",
+        chat_path: Some("/v1beta/openai/chat/completions"),
+    },
+];
+
+struct ProviderChoice {
+    provider_type: String,
+    api_key: String,
+    base_url: String,
+    chat_path: Option<String>,
+}
+
+fn default_provider_choice() -> ProviderChoice {
+    ProviderChoice {
+        provider_type: "anthropic_compatible".to_string(),
+        api_key: "sk-ant-your-api-key-here".to_string(),
+        base_url: "https://api.anthropic.com".to_string(),
+        chat_path: None,
     }
 }
 
-fn provider_index_for(value: &str) -> Option<usize> {
-    match value.trim() {
-        "anthropic_compatible" => Some(0),
-        "openai_compatible" => Some(1),
-        _ => None,
+fn prompt_non_empty(prompt: &str) -> Result<String, String> {
+    Input::<String>::new()
+        .with_prompt(prompt)
+        .validate_with(
+            |value: &String| {
+                if value.trim().is_empty() {
+                    Err(format!("{prompt} must not be empty"))
+                } else {
+                    Ok(())
+                }
+            },
+        )
+        .interact_text()
+        .map_err(|e| format!("{prompt} input failed: {e}"))
+}
+
+fn choice_from_preset(preset: &Preset, api_key: String) -> ProviderChoice {
+    ProviderChoice {
+        provider_type: preset.provider_type.to_string(),
+        api_key,
+        base_url: preset.base_url.to_string(),
+        chat_path: preset.chat_path.map(str::to_string),
+    }
+}
+
+/// All prompts require a TTY; the caller gates this on interactivity and
+/// falls back to [`default_provider_choice`] otherwise.
+fn prompt_provider_choice() -> Result<ProviderChoice, Box<dyn std::error::Error>> {
+    let location = Select::new()
+        .with_prompt("Where does your LLM run?")
+        .items(&["Local", "Cloud", "Custom"])
+        .default(1) // Fresh-install default: cloud.
+        .interact()
+        .map_err(|e| format!("Provider location selection failed: {e}"))?;
+
+    match location {
+        0 => {
+            let labels: Vec<&str> = LOCAL_PRESETS.iter().map(|p| p.label).collect();
+            let preset = Select::new()
+                .with_prompt("Choose your local provider")
+                .items(&labels)
+                .default(0)
+                .interact()
+                .map_err(|e| format!("Local provider selection failed: {e}"))?;
+            // Local servers commonly need no real key: offer a press-enter default.
+            let api_key = Input::<String>::new()
+                .with_prompt("API key (press enter to accept the default)")
+                .default("any-non-empty-string".to_string())
+                .interact_text()
+                .map_err(|e| format!("API key input failed: {e}"))?;
+            Ok(choice_from_preset(&LOCAL_PRESETS[preset], api_key))
+        }
+        1 => {
+            let labels: Vec<&str> = CLOUD_PRESETS.iter().map(|p| p.label).collect();
+            let preset = Select::new()
+                .with_prompt("Choose your cloud provider")
+                .items(&labels)
+                .default(1)
+                .interact()
+                .map_err(|e| format!("Cloud provider selection failed: {e}"))?;
+            let api_key = prompt_non_empty("API key")?;
+            Ok(choice_from_preset(&CLOUD_PRESETS[preset], api_key))
+        }
+        _ => {
+            let api_key = prompt_non_empty("API key")?;
+            let type_labels = ["openai_compatible", "anthropic_compatible"];
+            let type_idx = Select::new()
+                .with_prompt("Provider type")
+                .items(&type_labels)
+                .default(0)
+                .interact()
+                .map_err(|e| format!("Provider type selection failed: {e}"))?;
+            let base_url = prompt_non_empty("Base URL")?;
+            Ok(ProviderChoice {
+                provider_type: type_labels[type_idx].to_string(),
+                api_key,
+                base_url,
+                chat_path: None, // Advanced knob: set CHAT_PATH in .env.local by hand if needed.
+            })
+        }
     }
 }
 
@@ -131,12 +278,26 @@ fn env_file_value(content: &str, key: &str) -> Option<String> {
     None
 }
 
-fn generate_env_file(project_root: &str, port: u16, provider: usize) {
+fn provider_choice_from_env_local(content: &str) -> ProviderChoice {
+    ProviderChoice {
+        provider_type: env_file_value(content, "PROVIDER_TYPE").unwrap_or_else(|| "anthropic_compatible".to_string()),
+        api_key: "<stored in backend/.env.local>".to_string(),
+        base_url: env_file_value(content, "BASE_URL").unwrap_or_default(),
+        chat_path: env_file_value(content, "CHAT_PATH"),
+    }
+}
+
+fn generate_env_file(project_root: &str, port: u16, choice: &ProviderChoice) {
     let env_path = Path::new(project_root).join("backend").join(".env");
 
     let _ = std::fs::create_dir_all(env_path.parent().unwrap());
 
-    let (provider_type, api_key_placeholder, base_url) = provider_trio(provider);
+    let chat_path_doc = match choice.chat_path.as_deref() {
+        Some(path) => format!("\n# CHAT_PATH={path}\n"),
+        None => String::new(),
+    };
+    let provider_type = &choice.provider_type;
+    let base_url = &choice.base_url;
 
     let content = format!(
         "# Job Detective backend configuration, generated by the provisioner.
@@ -164,25 +325,31 @@ MAX_COMPLETION_TOKENS={MAX_COMPLETION_TOKENS}
 # below MAX_COMPLETION_TOKENS; the backend validates this at startup.
 THINKING_BUDGET_TOKENS={THINKING_BUDGET_TOKENS}
 
-# The provider connection trio is owned by backend/.env.local and is never
-# supplied actively by this file; the commented lines below are documentation
-# only. Put your real API key in .env.local (setup does not prompt for it).
+# The provider connection values are owned by backend/.env.local; setup prompts
+# for them once and writes them there. The commented lines below are
+# documentation only.
 # PROVIDER_TYPE={provider_type}
-# API_KEY={api_key_placeholder}
+# API_KEY=<your key, stored in .env.local>
 # BASE_URL={base_url}
-"
+{chat_path_doc}"
     );
 
     std::fs::write(&env_path, content).expect("failed to write .env file");
     status("36", "--- Generated backend/.env (regenerated on every setup run) ---");
 }
 
-fn create_env_local_skeleton(env_local_path: &Path, provider: usize) {
+fn create_env_local(env_local_path: &Path, choice: &ProviderChoice) {
     if env_local_path.exists() {
         return;
     }
 
-    let (provider_type, api_key_placeholder, base_url) = provider_trio(provider);
+    let chat_path_line = match choice.chat_path.as_deref() {
+        Some(path) => format!("CHAT_PATH={path}"),
+        None => "# CHAT_PATH=  # advanced: set to override the provider's default chat path".to_string(),
+    };
+    let api_key = &choice.api_key;
+    let base_url = &choice.base_url;
+    let provider_type = &choice.provider_type;
 
     let content = format!(
         "# Job Detective user configuration: your permanent settings and secrets.
@@ -194,23 +361,27 @@ fn create_env_local_skeleton(env_local_path: &Path, provider: usize) {
 #     Precedence: terminal env > .env.local > .env.
 #   - Coming from a legacy single backend/.env? Migrate any hand-edited values
 #     you want to keep into this file manually, once.
-#
-# Replace the placeholder values below before your first generation run.
 
-# Your LLM provider API key. The placeholder below is not a real key: until you
-# replace it, the first generation fails with a raw provider auth error.
-API_KEY={api_key_placeholder}
+# Your LLM provider API key.
+API_KEY={api_key}
 
-# Provider endpoint. anthropic_compatible: https://api.anthropic.com;
-# openai_compatible local servers: e.g. http://localhost:1234 (LMStudio/Ollama).
+# Provider endpoint. A host root: the backend appends the chat path to it.
+# anthropic_compatible: https://api.anthropic.com; openai_compatible local
+# servers: e.g. http://localhost:1234 (LM Studio).
 BASE_URL={base_url}
 
 # Provider type: anthropic_compatible or openai_compatible.
 PROVIDER_TYPE={provider_type}
+
+# Advanced override: replaces the provider's default chat path
+# (openai_compatible/mock default: /v1/chat/completions;
+# anthropic_compatible default: /v1/messages). Written actively only when
+# setup selected a preset that needs it (e.g. Gemini).
+{chat_path_line}
 "
     );
 
-    std::fs::write(env_local_path, content).expect("failed to write .env.local skeleton");
+    std::fs::write(env_local_path, content).expect("failed to write .env.local");
     status("32", "--- Created backend/.env.local (user-owned; setup never touches it again) ---");
 }
 
@@ -264,54 +435,46 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::fs::remove_file(&env_path)?;
         status("36", "--- Removed backend/.env ---");
     }
+    if cli.clean && env_local_path.exists() {
+        std::fs::remove_file(&env_local_path)?;
+        status("36", "--- Removed backend/.env.local ---");
+    }
 
     // Reading the stale .env before regeneration preserves .claude/worktree_seed.sh's per-worktree BACKEND_PORT rewrite.
     let stale_env_content = std::fs::read_to_string(&env_path).unwrap_or_default();
     let local_env_content = std::fs::read_to_string(&env_local_path).unwrap_or_default();
-
-    let stale_provider = env_file_value(&stale_env_content, "PROVIDER_TYPE").and_then(|v| provider_index_for(&v));
-    let local_provider = env_file_value(&local_env_content, "PROVIDER_TYPE").and_then(|v| provider_index_for(&v));
-    let default_provider = local_provider.or(stale_provider).unwrap_or(0);
 
     let stale_port = env_file_value(&stale_env_content, "BACKEND_PORT").and_then(|v| v.parse::<u16>().ok());
     let local_port = env_file_value(&local_env_content, "BACKEND_PORT").and_then(|v| v.parse::<u16>().ok());
     let default_port = local_port.or(stale_port).unwrap_or(3000);
 
     let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-    let (provider, port) = if interactive {
-        let provider = Select::new()
-            .with_prompt("Choose your LLM provider")
-            .items(&["Anthropic API (anthropic_compatible)", "Local (LMStudio / Ollama) (openai_compatible)"])
-            .default(default_provider)
-            .interact()
-            .map_err(|e| format!("Provider selection failed: {}", e))?;
 
-        let port = Input::new()
-            .with_prompt("Backend port")
-            .default(default_port)
-            .interact_text()
-            .map_err(|e| format!("Port input failed: {}", e))?;
-
-        (provider, port)
+    let (choice, port) = if env_local_path.exists() {
+        println!();
+        status("36", "--- Provider setup skipped ---");
+        println!("backend/.env.local already exists; your provider settings come from it.");
+        println!("To reconfigure, edit backend/.env.local, or delete it");
+        println!("(or run setup with --clean) to re-run the provider prompts.");
+        (provider_choice_from_env_local(&local_env_content), default_port)
     } else {
-        (default_provider, default_port)
+        println!();
+        println!("Your provider choices are written to backend/.env.local; you can edit them there later.");
+        let choice = if interactive { prompt_provider_choice()? } else { default_provider_choice() };
+        let port = if interactive {
+            Input::new()
+                .with_prompt("Backend port")
+                .default(default_port)
+                .interact_text()
+                .map_err(|e| format!("Port input failed: {}", e))?
+        } else {
+            default_port
+        };
+        (choice, port)
     };
 
-    if let Some(local_pt) = env_file_value(&local_env_content, "PROVIDER_TYPE") {
-        let selected_pt = provider_trio(provider).0;
-        if local_pt.trim() != selected_pt {
-            status_err("33", "--- .env.local provider conflict ---");
-            eprintln!(
-                "backend/.env.local has PROVIDER_TYPE={}, but this setup selected PROVIDER_TYPE={}.",
-                local_pt.trim(),
-                selected_pt
-            );
-            eprintln!("Your .env.local was left untouched; edit it manually if you want to switch providers.");
-        }
-    }
-
-    generate_env_file(&project_root, port, provider);
-    create_env_local_skeleton(&env_local_path, provider);
+    generate_env_file(&project_root, port, &choice);
+    create_env_local(&env_local_path, &choice);
 
     let config_path = Path::new(&project_root).join("frontend").join(".jd-config.js");
     if cli.clean && config_path.exists() {
