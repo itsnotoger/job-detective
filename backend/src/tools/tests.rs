@@ -360,6 +360,55 @@ async fn execute_tool_query_applications_null_filters_are_absent_not_zero_match(
     assert_eq!(ids, vec!["app-1", "app-2", "app-3", "app-4"], "null filters constrain nothing: {out}");
 }
 
+#[tokio::test]
+async fn execute_tool_query_applications_rejects_unknown_top_level_keys() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+
+    let err = execute_tool(
+        &mut tx,
+        &state.db_ro,
+        "query_applications",
+        &serde_json::json!({"fliters": {"company_name": "Acme"}}),
+        &[],
+        "conv-test",
+    )
+    .await
+    .expect_err("unknown top-level keys must be rejected");
+    assert!(matches!(err, AppError::ValidationError(_)), "{err}");
+    let msg = err.to_string();
+    assert!(msg.contains("fliters"), "the error names the offending key: {msg}");
+    assert!(msg.contains("accepted top-level keys"), "the error lists accepted keys: {msg}");
+    for key in ["filters", "linked_only", "order_by"] {
+        assert!(msg.contains(key), "the accepted-key list includes `{key}`: {msg}");
+    }
+
+    let err = execute_tool(
+        &mut tx,
+        &state.db_ro,
+        "query_applications",
+        &serde_json::json!({"top_n": 5, "fliters": {}}),
+        &[],
+        "conv-test",
+    )
+    .await
+    .expect_err("unknown top-level keys must be rejected");
+    let msg = err.to_string();
+    assert!(msg.contains("fliters") && msg.contains("top_n"), "all unknown keys are named: {msg}");
+
+    let out = execute_tool(
+        &mut tx,
+        &state.db_ro,
+        "query_applications",
+        &serde_json::json!({"filters": {"company_name": "Acme"}}),
+        &[],
+        "conv-test",
+    )
+    .await
+    .expect("valid input still succeeds");
+    assert!(out.contains("app-1"), "valid queries still return rows: {out}");
+}
+
 fn sample_query_row(id: &str, score: i64, revision: i64) -> ApplicationQueryRow {
     ApplicationQueryRow {
         id: id.to_string(),
