@@ -38,8 +38,8 @@ async function fetchApplications() {
  */
 function appStateBadgeClass(state) {
 	if (state === "to_apply") return " apps-state-toapply";
-	if (state === "ball_in_our_court") return " apps-state-active";
-	if (state === "awaiting_reply") return " apps-state-awaiting";
+	if (state === "our_turn") return " apps-state-active";
+	if (state === "their_turn") return " apps-state-awaiting";
 	if (state === "reopened") return " apps-state-reopened";
 	if (state === "closed") return " apps-state-closed";
 	return "";
@@ -556,14 +556,12 @@ async function handleAppsCreate(e) {
 		return;
 	}
 	if (outcome !== "") body.outcome = outcome;
-	// Backend forces next_action to NULL at insert when action_state is 'awaiting_reply'; refuse
-	// loudly instead of letting the input vanish silently.
 	if (
-		actionState === "awaiting_reply" &&
+		actionState === "their_turn" &&
 		readAppFieldText(form, "next_action").trim() !== ""
 	) {
 		slot.createError =
-			"next_action is not stored when action_state is 'awaiting_reply' - the backend forces it to NULL at insert. Clear the field or choose a different state.";
+			"next_action is not stored when action_state is 'their_turn' - the backend forces it to NULL at insert. Clear the field or choose a different state.";
 		renderApplicationsView();
 		return;
 	}

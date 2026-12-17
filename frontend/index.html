@@ -209,9 +209,9 @@
                     </fieldset>
                     <fieldset class="apps-field-group">
                         <legend>Lifecycle</legend>
-                        <label><span class="apps-label-text">Action state <span class="req">*</span></span><select name="action_state"><option value="">(choose)</option><option value="to_apply">to_apply</option><option value="ball_in_our_court">ball_in_our_court</option><option value="awaiting_reply">awaiting_reply</option><option value="closed">closed</option><option value="reopened">reopened</option></select></label>
+                        <label><span class="apps-label-text">Action state <span class="req">*</span></span><select name="action_state"><option value="">(choose)</option><option value="to_apply">to_apply</option><option value="our_turn">our_turn</option><option value="their_turn">their_turn</option><option value="closed">closed</option><option value="reopened">reopened</option></select></label>
                         <label>Outcome (required iff action state is closed/reopened)<select name="outcome"><option value="">(none)</option><option value="offer_accepted">offer_accepted</option><option value="offer_declined">offer_declined</option><option value="rejected">rejected</option><option value="withdrawn">withdrawn</option><option value="ghosted">ghosted</option></select></label>
-                        <label>Next action (not stored when action state is awaiting_reply)<input type="text" name="next_action" placeholder="Specific pending task"></label>
+                        <label>Next action (not stored when action state is their_turn)<input type="text" name="next_action" placeholder="Specific pending task"></label>
                     </fieldset>
                     <fieldset class="apps-field-group">
                         <legend>Posting &amp; description</legend>
@@ -276,7 +276,7 @@
                         </fieldset>
                         <fieldset class="apps-field-group">
                             <legend>State &amp; stages</legend>
-                            <label>Action state<select name="action_state"><option value="to_apply">to_apply</option><option value="ball_in_our_court">ball_in_our_court</option><option value="awaiting_reply">awaiting_reply</option><option value="closed">closed</option><option value="reopened">reopened</option></select></label>
+                            <label>Action state<select name="action_state"><option value="to_apply">to_apply</option><option value="our_turn">our_turn</option><option value="their_turn">their_turn</option><option value="closed">closed</option><option value="reopened">reopened</option></select></label>
                             <label>Next action<input type="text" name="next_action"></label>
                             <label>Stage: screen<select name="stage_screen"><option value="">(not yet reached)</option><option value="not_applicable">not_applicable</option><option value="scheduled">scheduled</option><option value="passed">passed</option><option value="failed">failed</option></select></label>
                             <label>Stage: interview 1<select name="stage_interview_1"><option value="">(not yet reached)</option><option value="not_applicable">not_applicable</option><option value="scheduled">scheduled</option><option value="passed">passed</option><option value="failed">failed</option></select></label>
