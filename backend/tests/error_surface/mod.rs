@@ -129,6 +129,37 @@ async fn branch_cross_conversation_is_404() {
 }
 
 #[tokio::test]
+async fn fork_cross_conversation_is_400() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+
+    let (conv_a, _, _) = root_chat(&client, &base_url).await;
+    let (conv_b, _, assistant_b) = root_chat(&client, &base_url).await;
+    let mut guard = crate::testkit::ConvGuard::new();
+    guard.track(&conv_a);
+    guard.track(&conv_b);
+    let body_a = conversation_body(&client, &base_url, &conv_a).await;
+    let bvcv_a = body_a["branch_viewed_child_variant"].clone();
+
+    let (status, text) = post_json_status(
+        &client,
+        &format!("{base_url}/conversations/{conv_a}/fork"),
+        &json!({
+            "forking_point_id": assistant_b,
+            "branch_viewed_child_variant": bvcv_a,
+        }),
+    )
+    .await;
+
+    asserts::status(status, StatusCode::BAD_REQUEST);
+    assert!(
+        details(&text).contains(&format!("forking point {assistant_b} is not in conversation {conv_a}")),
+        "the 400 must name the forking point and the target conversation: {text}"
+    );
+}
+
+#[tokio::test]
 async fn chat_missing_conversation_is_400() {
     let client = Client::new();
     let base_url = get_backend_url();

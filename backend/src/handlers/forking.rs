@@ -22,7 +22,7 @@ pub async fn fork_conversation(
     let forking_point_id = &payload.forking_point_id;
 
     let forking_msg = sqlx::query!(
-        "SELECT id, conversation_id, role, parent_message_id, variant
+        "SELECT id, conversation_id, role, parent_message_id, variant, run_id
          FROM conversation_messages WHERE id = ?",
         forking_point_id
     )
@@ -75,6 +75,20 @@ pub async fn fork_conversation(
         if child_count == 0 {
             return Err(crate::error::AppError::ValidationError(format!(
                 "forking point {forking_point_id} is a childless U (the run has not started): it is not a divergence point, so fork is not legal here — the clone would be a duplicate of the source's pre-run state (a conversation ending at a childless U, which is not chat-able; only `continue` can start it, which the source already offers). To start this question, use `continue`; to abandon it and ask a different question, delete the U (DELETE /conversations/:id/messages/:msg_id) and chat a new one"
+            )));
+        }
+    }
+
+    let fp_group = run_group_key(forking_msg.run_id.as_deref(), &forking_msg.role, forking_point_id);
+    if let Some(group) = fp_group {
+        let witness = selected_path[fp_idx + 1..]
+            .iter()
+            .filter_map(|(id, _)| validated.rows.iter().find(|row| &row.id == id))
+            .find(|row| run_group_key(row.run_id.as_deref(), &row.role, &row.id).as_deref() == Some(group.as_str()));
+        if let Some(witness) = witness {
+            let witness_id = witness.id.as_str();
+            return Err(crate::error::AppError::ValidationError(format!(
+                "forking point {forking_point_id} is not a run tail: its run ({group}) continues later on the selected path (member {witness_id}); fork is only legal at a run's tail - fork at the run's tail instead"
             )));
         }
     }
@@ -260,6 +274,14 @@ pub async fn fork_conversation(
     }
 
     Ok(Json(ForkResponse { id: new_conv_id, selected_path_variants, branch_viewed_child_variant }))
+}
+
+fn run_group_key(run_id: Option<&str>, role: &str, id: &str) -> Option<String> {
+    match run_id {
+        Some(run_id) => Some(run_id.to_string()),
+        None if role == "user" => Some(format!("r_{id}")),
+        None => None,
+    }
 }
 
 async fn fetch_messages_by_ids(
