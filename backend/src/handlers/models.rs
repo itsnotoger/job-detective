@@ -77,10 +77,41 @@ pub struct ModelsQuery {
     pub debug: Option<bool>,
 }
 
-fn provider_label(provider: crate::db::ProviderType) -> &'static str {
+/// True when the BASE_URL host is a loopback address: IPv4 127.0.0.0/8,
+/// IPv6 ::1, or the hostname `localhost` (case-insensitive). Malformed URLs
+/// parse-fail to false rather than panicking; the label then falls back to the
+/// generic "OpenAI-compatible", which is the safe side of the guess.
+fn is_loopback_host(base_url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(base_url) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    // url::Url reports IPv6 hosts in bracketed form ("[::1]").
+    let host = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
+    if let Ok(ipv4) = host.parse::<std::net::Ipv4Addr>() {
+        return ipv4.is_loopback();
+    }
+    if let Ok(ipv6) = host.parse::<std::net::Ipv6Addr>() {
+        return ipv6.is_loopback();
+    }
+    host.eq_ignore_ascii_case("localhost")
+}
+
+fn provider_label(provider: crate::db::ProviderType, base_url: &str) -> &'static str {
     match provider {
         crate::db::ProviderType::AnthropicCompatible => "Anthropic",
-        crate::db::ProviderType::OpenAiCompatible => "Local",
+        // Local vs OpenAI-compatible is derived from the BASE_URL host, not
+        // the provider type: an openai_compatible provider can be a cloud
+        // endpoint (ChatGPT, Gemini) just as easily as a local server.
+        crate::db::ProviderType::OpenAiCompatible => {
+            if is_loopback_host(base_url) {
+                "Local"
+            } else {
+                "OpenAI-compatible"
+            }
+        }
         crate::db::ProviderType::Mock => "Mock",
     }
 }
@@ -149,7 +180,7 @@ pub async fn get_models(
         return Ok(Json(serde_json::json!({ "raw": raw })));
     }
 
-    let models = match parse_models(&raw, provider_label(state.provider_type), &url_str) {
+    let models = match parse_models(&raw, provider_label(state.provider_type, &state.api_url), &url_str) {
         Ok(models) => models,
         Err(err) => {
             error!(
@@ -229,6 +260,39 @@ mod tests {
     }
 
     #[test]
+    fn loopback_host_predicate() {
+        assert!(is_loopback_host("http://127.0.0.1:1234"));
+        assert!(is_loopback_host("http://127.1.2.3:8000"));
+        assert!(is_loopback_host("http://127.255.255.255"));
+        assert!(is_loopback_host("http://[::1]:8080"));
+        assert!(is_loopback_host("http://[::1]"));
+        assert!(is_loopback_host("http://localhost:1234"));
+        assert!(is_loopback_host("http://LOCALHOST:1234"));
+        assert!(!is_loopback_host("https://api.openai.com"));
+        assert!(!is_loopback_host("https://generativelanguage.googleapis.com"));
+        assert!(!is_loopback_host("http://192.168.1.10:1234"));
+        assert!(!is_loopback_host("http://[::2]:8080"));
+        assert!(!is_loopback_host("not a url"));
+        assert!(!is_loopback_host(""));
+        assert!(!is_loopback_host("file:///tmp/socket"));
+    }
+
+    #[test]
+    fn provider_label_openai_compatible_depends_on_base_url() {
+        assert_eq!(provider_label(crate::db::ProviderType::OpenAiCompatible, "http://localhost:1234"), "Local");
+        assert_eq!(provider_label(crate::db::ProviderType::OpenAiCompatible, "http://127.0.0.1:8000"), "Local");
+        assert_eq!(
+            provider_label(crate::db::ProviderType::OpenAiCompatible, "https://api.openai.com"),
+            "OpenAI-compatible"
+        );
+        assert_eq!(
+            provider_label(crate::db::ProviderType::AnthropicCompatible, "https://api.anthropic.com"),
+            "Anthropic"
+        );
+        assert_eq!(provider_label(crate::db::ProviderType::Mock, "http://localhost:1234"), "Mock");
+    }
+
+    #[test]
     fn missing_id_is_loud() {
         let raw: serde_json::Value = serde_json::from_str(r#"{"data":[{"object":"model"}]}"#).unwrap();
         let err = match parse_models(&raw, "Local", "http://test/v1/models") {
@@ -253,6 +317,7 @@ mod tests {
             db_ro: in_memory().await.expect("open in-memory sqlite pool"),
             api_key: "test".to_string(),
             api_url: "http://127.0.0.1:1".to_string(),
+            chat_path_override: None,
             provider_type: crate::db::ProviderType::OpenAiCompatible,
             max_completion_tokens: crate::llm::DEFAULT_MAX_COMPLETION_TOKENS,
             thinking_budget_tokens: crate::llm::anthropic::DEFAULT_THINKING_BUDGET_TOKENS,

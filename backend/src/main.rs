@@ -99,6 +99,11 @@ async fn main() {
 
     let api_url: String = env::var("BASE_URL").expect("BASE_URL must be set (in .env.local or .env)");
 
+    // Optional: replaces the provider-default chat path when set and non-empty
+    // (see db::effective_chat_path). Unset/empty keeps the per-provider default.
+    let chat_path_override: Option<String> =
+        env::var("CHAT_PATH").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+
     let llm_timeout_secs: u64 = env::var("LLM_TIMEOUT_SECS")
         .expect("LLM_TIMEOUT_SECS must be set (in .env.local or .env)")
         .parse()
@@ -185,6 +190,7 @@ async fn main() {
         api_key,
         api_url,
         provider_type,
+        chat_path_override,
         max_completion_tokens,
         thinking_budget_tokens,
         client: reqwest::Client::builder()

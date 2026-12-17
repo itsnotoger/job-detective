@@ -42,7 +42,10 @@ impl ProviderType {
         }
     }
 
-    pub fn chat_path(&self) -> &str {
+    /// Default chat endpoint path appended to the base URL for this provider
+    /// type. The `CHAT_PATH` env override replaces this via
+    /// [`effective_chat_path`].
+    pub fn chat_path(&self) -> &'static str {
         match self {
             Self::AnthropicCompatible => "v1/messages",
             Self::OpenAiCompatible => "v1/chat/completions",
@@ -66,12 +69,24 @@ impl ProviderType {
     }
 }
 
+/// Effective chat endpoint path selection: the `CHAT_PATH` override wins when
+/// set and non-empty (whitespace-only counts as unset), for ANY provider type;
+/// otherwise the per-provider default from [`ProviderType::chat_path`].
+pub fn effective_chat_path(provider: ProviderType, override_path: Option<&str>) -> &str {
+    match override_path.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(path) => path,
+        None => provider.chat_path(),
+    }
+}
+
 pub struct AppState {
     pub db: SqlitePool,
     pub db_ro: SqlitePool,
     pub api_key: String,
     pub api_url: String,
     pub provider_type: ProviderType,
+    /// `CHAT_PATH` override (see [`effective_chat_path`]).
+    pub chat_path_override: Option<String>,
     pub max_completion_tokens: u64,
     pub thinking_budget_tokens: u64,
     pub client: reqwest::Client,
@@ -80,6 +95,13 @@ pub struct AppState {
     pub inclusion_prompt: String,
     pub generations: std::sync::Arc<crate::generation::GenerationRegistry>,
     pub tools: Vec<crate::tools::ToolBagSpec>,
+}
+
+impl AppState {
+    /// See [`effective_chat_path`].
+    pub fn chat_path(&self) -> &str {
+        effective_chat_path(self.provider_type, self.chat_path_override.as_deref())
+    }
 }
 
 pub async fn health_check(State(state): State<Arc<AppState>>) -> Json<Value> {
@@ -203,7 +225,7 @@ pub async fn bump_node_revision(tx: &mut SqliteConnection, node_id: &str) -> App
 
 #[cfg(test)]
 mod tests {
-    use super::ProviderType;
+    use super::{effective_chat_path, ProviderType};
 
     #[test]
     fn provider_type_from_str() {
@@ -213,5 +235,31 @@ mod tests {
 
         assert!(ProviderType::from_str("openai").is_err());
         assert!(ProviderType::from_str("bogus").is_err());
+    }
+
+    #[test]
+    fn chat_path_defaults_per_provider_type() {
+        assert_eq!(effective_chat_path(ProviderType::OpenAiCompatible, None), "v1/chat/completions");
+        assert_eq!(effective_chat_path(ProviderType::Mock, None), "v1/chat/completions");
+        assert_eq!(effective_chat_path(ProviderType::AnthropicCompatible, None), "v1/messages");
+    }
+
+    #[test]
+    fn chat_path_override_wins_for_every_provider_type() {
+        for provider in [ProviderType::OpenAiCompatible, ProviderType::Mock, ProviderType::AnthropicCompatible] {
+            assert_eq!(
+                effective_chat_path(provider, Some("/v1beta/openai/chat/completions")),
+                "/v1beta/openai/chat/completions"
+            );
+        }
+    }
+
+    #[test]
+    fn chat_path_override_empty_or_whitespace_falls_back_to_default() {
+        for provider in [ProviderType::OpenAiCompatible, ProviderType::Mock, ProviderType::AnthropicCompatible] {
+            assert_eq!(effective_chat_path(provider, Some("")), provider.chat_path());
+            assert_eq!(effective_chat_path(provider, Some("   ")), provider.chat_path());
+            assert_eq!(effective_chat_path(provider, None), provider.chat_path());
+        }
     }
 }
