@@ -44,7 +44,7 @@ cd job-detective
 
 ### Configuration
 
-Most users need only configure the AI provider one time, by editing `backend/.env.local`.
+Setup takes you through the AI provider configuration, with common provider options offered.
 
 For advanced configuration options, see `backend/.env`.
 Configuration is layered, first loader wins:
