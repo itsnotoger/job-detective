@@ -182,11 +182,11 @@
                         <legend>Role &amp; company</legend>
                         <label><span class="apps-label-text">Company name <span class="req">*</span></span><input type="text" name="company_name" placeholder="Required"></label>
                         <label><span class="apps-label-text">Job title <span class="req">*</span></span><input type="text" name="job_title" placeholder="Required"></label>
-                        <label><span class="apps-label-text">Normalized role <span class="req">*</span></span><input type="text" name="normalized_role" placeholder="e.g. backend_engineer"></label>
-                        <label><span class="apps-label-text">Seniority <span class="req">*</span></span><select name="seniority"><option value="">(choose)</option><option value="entry">entry</option><option value="mid">mid</option><option value="senior">senior</option><option value="lead_mgmt">lead_mgmt</option><option value="general">general</option></select></label>
-                        <label><span class="apps-label-text">Work arrangement <span class="req">*</span></span><select name="work_arrangement"><option value="">(choose)</option><option value="onsite">onsite</option><option value="hybrid">hybrid</option><option value="remote">remote</option></select></label>
-                        <label><span class="apps-label-text">Employment type <span class="req">*</span></span><select name="employment_type"><option value="">(choose)</option><option value="full_time">full_time</option><option value="part_time">part_time</option><option value="contract">contract</option><option value="shift_temp">shift_temp</option></select></label>
-                        <label><span class="apps-label-text">Location <span class="req">*</span></span><input type="text" name="location" placeholder="City/region"></label>
+                        <label>Normalized role<input type="text" name="normalized_role" placeholder="e.g. backend_engineer"></label>
+                        <label>Seniority<select name="seniority"><option value="">(choose)</option><option value="entry">entry</option><option value="mid">mid</option><option value="senior">senior</option><option value="lead_mgmt">lead_mgmt</option><option value="general">general</option></select></label>
+                        <label>Work arrangement<select name="work_arrangement"><option value="">(choose)</option><option value="onsite">onsite</option><option value="hybrid">hybrid</option><option value="remote">remote</option></select></label>
+                        <label>Employment type<select name="employment_type"><option value="">(choose)</option><option value="full_time">full_time</option><option value="part_time">part_time</option><option value="contract">contract</option><option value="shift_temp">shift_temp</option></select></label>
+                        <label>Location<input type="text" name="location" placeholder="City/region"></label>
                         <label>Industry<input type="text" name="industry" placeholder="Inferred industry (optional)"></label>
                         <label>Company size<select name="company_size"><option value="">(not set)</option><option value="1-10">1-10</option><option value="11-50">11-50</option><option value="51-250">51-250</option><option value="251-1000">251-1000</option><option value="1000+">1000+</option><option value="unknown">unknown</option></select></label>
                         <label>Applicants (count)<input type="number" name="applicants" step="1" min="0"></label>
@@ -201,11 +201,11 @@
                     </fieldset>
                     <fieldset class="apps-field-group">
                         <legend>Scores &amp; verdict (1.0 - 10.0)</legend>
-                        <label><span class="apps-label-text">Verdict score <span class="req">*</span></span><input type="number" name="verdict_score" step="0.1" min="1" max="10"></label>
-                        <label><span class="apps-label-text">Company score <span class="req">*</span></span><input type="number" name="company_score" step="0.1" min="1" max="10" title="Create-only: no tool revises it later"></label>
-                        <label><span class="apps-label-text">Boilerplate <span class="req">*</span></span><select name="boilerplate"><option value="">(choose)</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option></select></label>
-                        <label><span class="apps-label-text">Integrity <span class="req">*</span></span><select name="integrity"><option value="">(choose)</option><option value="performed">performed</option><option value="mixed">mixed</option><option value="substantiated">substantiated</option></select></label>
-                        <label><span class="apps-label-text">Energy draw <span class="req">*</span></span><select name="energy_draw"><option value="">(choose)</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option></select></label>
+                        <label>Verdict score<input type="number" name="verdict_score" step="0.1" min="1" max="10" title="Optional: 1.0 - 10.0"></label>
+                        <label>Company score<input type="number" name="company_score" step="0.1" min="1" max="10" title="Create-only: no tool revises it later"></label>
+                        <label>Boilerplate<select name="boilerplate"><option value="">(choose)</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option></select></label>
+                        <label>Integrity<select name="integrity"><option value="">(choose)</option><option value="performed">performed</option><option value="mixed">mixed</option><option value="substantiated">substantiated</option></select></label>
+                        <label>Energy draw<select name="energy_draw"><option value="">(choose)</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option></select></label>
                     </fieldset>
                     <fieldset class="apps-field-group">
                         <legend>Lifecycle</legend>
@@ -215,9 +215,9 @@
                     </fieldset>
                     <fieldset class="apps-field-group">
                         <legend>Posting &amp; description</legend>
-                        <label>Date posted (YYYY-MM-DD)<input type="text" name="date_posted" placeholder="e.g. 2026-12-14 - immutable after creation"></label>
+                        <label>Date posted (YYYY-MM-DD)<input type="text" name="date_posted" placeholder="e.g. 2026-12-14 - correctable later via the edit form"></label>
                         <label>Date applied (YYYY-MM-DD)<input type="text" name="date_applied" placeholder="e.g. 2026-12-14 - only if already applied"></label>
-                        <label><span class="apps-label-text">Job description text <span class="req">*</span></span><textarea name="job_description_text" rows="4" placeholder="The full archived JD text - required"></textarea></label>
+                        <label>Job description text<textarea name="job_description_text" rows="4" placeholder="The full archived JD text"></textarea></label>
                     </fieldset>
                     <div id="apps-create-error" class="view-error" hidden></div>
                     <div class="view-actions">

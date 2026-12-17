@@ -84,17 +84,30 @@ pub struct ApplicationInput {
     pub company_name: String,
     pub job_title: String,
     pub action_state: String,
-    pub verdict_score: f64,
-    pub company_score: f64,
-    pub boilerplate: String,
-    pub integrity: String,
-    pub energy_draw: String,
-    pub normalized_role: String,
-    pub seniority: String,
-    pub work_arrangement: String,
-    pub employment_type: String,
-    pub location: String,
-    pub job_description_text: String,
+    // Optional only on the manual create path; the LLM create_application tool
+    // requires all 11 (presence-checked in tools.rs).
+    #[serde(default)]
+    pub verdict_score: Option<f64>,
+    #[serde(default)]
+    pub company_score: Option<f64>,
+    #[serde(default)]
+    pub boilerplate: Option<String>,
+    #[serde(default)]
+    pub integrity: Option<String>,
+    #[serde(default)]
+    pub energy_draw: Option<String>,
+    #[serde(default)]
+    pub normalized_role: Option<String>,
+    #[serde(default)]
+    pub seniority: Option<String>,
+    #[serde(default)]
+    pub work_arrangement: Option<String>,
+    #[serde(default)]
+    pub employment_type: Option<String>,
+    #[serde(default)]
+    pub location: Option<String>,
+    #[serde(default)]
+    pub job_description_text: Option<String>,
     pub discovery_source: String,
     pub outcome: Option<String>,
     pub industry: Option<String>,

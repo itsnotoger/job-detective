@@ -238,7 +238,7 @@ async fn get_tools_200() {
                     "commute_minutes": { "type": ["integer", "null"], "description": "One-way estimated commute in minutes." },
                     "compensation_listed": { "type": ["string", "null"], "description": "Raw salary/hourly string or range as listed." },
                     "job_posting_url": { "type": ["string", "null"] },
-                    "date_posted": { "type": ["string", "null"], "description": "YYYY-MM-DD the posting went live. Create-only: immutable afterwards." },
+                    "date_posted": { "type": ["string", "null"], "description": "YYYY-MM-DD the posting went live. Correctable later via edit_job_details (sparse patch)." },
                     "date_applied": { "type": ["string", "null"], "description": "YYYY-MM-DD, optionally with HH:MM:SS, UTC — set only if already applied; otherwise update_progress owns the timeline." },
                     "next_action": { "type": ["string", "null"], "description": "Specific pending task when action_state requires user action ('our_turn'). Forced NULL for 'their_turn' (a state that waits on them has no pending task of ours)." }
                 },

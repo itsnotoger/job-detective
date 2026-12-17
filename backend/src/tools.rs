@@ -221,6 +221,30 @@ pub async fn execute_tool(
         "create_application" => {
             let fields: crate::models::ApplicationInput = serde_json::from_value(input.clone())
                 .map_err(|e| AppError::ValidationError(format!("create_application: invalid input: {e}")))?;
+            const DOSSIER_FIELDS: [&str; 11] = [
+                "verdict_score",
+                "company_score",
+                "boilerplate",
+                "integrity",
+                "energy_draw",
+                "normalized_role",
+                "seniority",
+                "work_arrangement",
+                "employment_type",
+                "location",
+                "job_description_text",
+            ];
+            let missing: Vec<&str> = DOSSIER_FIELDS
+                .iter()
+                .filter(|name| input.get(*name).is_none_or(serde_json::Value::is_null))
+                .copied()
+                .collect();
+            if !missing.is_empty() {
+                return Err(AppError::ValidationError(format!(
+                    "create_application: missing required dossier field(s): {} - the LLM tool requires the full dossier per create_application.json; do not omit or fabricate them",
+                    missing.join(", ")
+                )));
+            }
             let app_id = create_application_row(&mut *db, &fields).await?;
             link_conversation_application(&mut *db, conversation_id, &app_id).await?;
             let app = fetch_application(&mut *db, &app_id).await?;

@@ -580,18 +580,13 @@ async function handleAppsCreate(e) {
 	}
 	for (const f of APPS_CREATE_SCORE_FIELDS) {
 		const raw = readAppFieldText(form, f).trim();
-		if (raw === "") {
-			slot.createError = `${f} is required.`;
-			renderApplicationsView();
-			return;
-		}
 		const err = appScoreValidationError(raw);
 		if (err !== "") {
 			slot.createError = `Invalid ${f}: ${err}.`;
 			renderApplicationsView();
 			return;
 		}
-		body[f] = Number(raw);
+		if (raw !== "") body[f] = Number(raw);
 	}
 	for (const f of APPS_CREATE_COUNT_FIELDS) {
 		const raw = readAppFieldText(form, f).trim();
