@@ -2,7 +2,7 @@
 # Run this after cloning or pulling to set up and migrate the database.
 # Delegates all logic to the provisioner (opportunistic by default).
 # Auto-detects developer environment and optionally installs deno.
-# Works from any working directory — resolves all paths relative to script location.
+# Works from any working directory - resolves all paths relative to script location.
 
 Write-Host "--- Job Detective Setup ---" -ForegroundColor Cyan
 
@@ -25,13 +25,13 @@ $installDeveloper = $false
 if (Get-Command deno -ErrorAction SilentlyContinue) {
     Write-Host "--- Deno is already installed ---" -ForegroundColor Green
 } elseif (Get-Command rustc -ErrorAction SilentlyContinue) {
-    # Dev environment detected — ask for consent before installing deno.
+    # Dev environment detected - ask for consent before installing deno.
     $response = Read-Host "Install developer tools (deno)? [Y/n]"
     if ($response -eq "" -or $response -match "^[Yy]$") {
         $installDeveloper = $true
     }
 } elseif (Test-Path (Join-Path $scriptDir "data\provisioner\Cargo.toml")) {
-    # Provisioner source tree present — ask for consent.
+    # Provisioner source tree present - ask for consent.
     $response = Read-Host "Install developer tools (deno)? [Y/n]"
     if ($response -eq "" -or $response -match "^[Yy]$") {
         $installDeveloper = $true
@@ -63,7 +63,7 @@ if (Get-Command cargo -ErrorAction SilentlyContinue) {
     }
 
     if ($provisioner) {
-        Write-Warning "No Rust toolchain found — using prebuilt binary which may be stale. Run 'cargo build' to rebuild."
+        Write-Warning "No Rust toolchain found - using prebuilt binary which may be stale. Run 'cargo build' to rebuild."
         & $provisioner --project-root $scriptDir @provisionerArgs
         if ($LASTEXITCODE -ne 0) {
             Write-Error "Error: Provisioner failed."
