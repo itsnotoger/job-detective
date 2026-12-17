@@ -214,3 +214,41 @@ Deno.test("resolveRunTarget: the walk stops at the first non-member - a U-run no
 		);
 	}
 });
+
+Deno.test("resolveRunTarget: a parent_id cycle (corruption) throws a corruption error instead of looping forever", () => {
+	const u1 = msg("u1", "user", 0, null);
+	u1.parent_id = "n1";
+	u1.run_id = "r_u1";
+	const n1 = msg("n1", "synthetic", 0, "u1");
+	n1.run_id = "r_u1";
+	seed({ u1, n1 });
+	JD.state.bvcv = { u1: 0, n1: 0 };
+	// Bound the synchronous walk from the test side - a hung test is not a
+	// failing one, so a missing guard must surface as an assertion, not a timeout.
+	const map = JD.state.childrenByParent;
+	const realGet = map.get.bind(map);
+	let calls = 0;
+	map.get = (key) => {
+		if (++calls > 100) {
+			throw new Error("walk did not terminate - no cycle guard");
+		}
+		return realGet(key);
+	};
+	/** @type {Error | null} */
+	let threw = null;
+	try {
+		resolveRunTarget("u1");
+	} catch (e) {
+		threw = e instanceof Error ? e : new Error(String(e));
+	} finally {
+		map.get = realGet;
+	}
+	if (
+		!(threw instanceof Error) ||
+		!threw.message.includes("not a tree (corruption)")
+	) {
+		throw new Error(
+			`expected a corruption error naming the cycle, got: ${threw instanceof Error ? threw.message : String(threw)}`,
+		);
+	}
+});

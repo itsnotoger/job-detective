@@ -383,7 +383,14 @@ function resolveRunTarget(messageId) {
 	const target = JD.state.messageById[messageId];
 	if (target?.role === "user") {
 		let cursor = messageId;
+		const seen = new Set();
 		while (true) {
+			if (seen.has(cursor)) {
+				throw new Error(
+					`resolveRunTarget: cycle in the parent chain at ${cursor} — the message graph is not a tree (corruption)`,
+				);
+			}
+			seen.add(cursor);
 			const children = JD.state.childrenByParent.get(cursor);
 			if (!children || children.length === 0) break;
 			const v = JD.state.bvcv[cursor];
