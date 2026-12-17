@@ -71,12 +71,14 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
 - Error Handling: Use `Result` types and proper Axum responses; avoid `.expect()` in production routes
   - Never obfuscate errors — pass raw details (provider, URL, status, response body) to frontend. No default values, no silent fallbacks, no generic "something went wrong" messages. Assume frontend user is a developer who needs full diagnostic context to debug. 
   - Always prioritize correct error handling over fixing issues, which will speed up diagnosis.
+- Backend validates requests strictly, making sure all expected invariances hold
+- Tree walks: When our data requires iterating through a tree, always use cycle guards, do not rely on clean input
 - Database updates:
   - Updating a schema means creating a migration. Migrations are handled by the standalone `data/provisioner` project
   - Canonical method of running migrations is through `setup.sh` (end users would use this flow)
   - Creating new table: update above (Architecture) table list, update `query_sql` tool's table whitelist, update `test-setup.sh`
   - DEFAULT values: Generally avoid. Default means the value can be accidentally omitted and results in unintended values. Only use defaults when you genuinely never want to initialize a custom value.
-- When encountering a bug, first aim to create an integration test that exposes it, *before* you try to fix it. The test should fail correctly before a fix is attempted
+- When encountering a bug, first aim to create a test that exposes it, *before* you try to fix it. The test should fail correctly before a fix is attempted. Indefinite hanging does not count as red
 - Builds: If a backend is currently running, blocking your build, just kill it
 - Integration tests use a custom-built tree DSL to create and validate branching conversations
   - Edit operations and explict navigations modify your navigation state, that is test-internally stored in a map `branch_viewed_child_variants` (analogous to how it is internally be stored in frontend)
