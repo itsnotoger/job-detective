@@ -1,5 +1,5 @@
 use crate::testkit::asserts;
-use crate::testkit::{find_row, list_questions, record_question, render};
+use crate::testkit::{find_row, list_questions, record_question, record_question_as, render};
 
 use super::*;
 
@@ -190,11 +190,12 @@ async fn calibration_delete_all() {
 
     let preexisting: Vec<Value> = list_questions(&client, &base_url).await;
 
-    let r1 = record_question(&client, &base_url, "Delete-all q1", "Delete-all a1").await;
-    let r2 = record_question(&client, &base_url, "Delete-all q2", "Delete-all a2").await;
+    let marker = format!("cal-del-{}", uuid::Uuid::new_v4());
+    let r1 = record_question_as(&client, &base_url, "Delete-all q1", "Delete-all a1", &marker).await;
+    let r2 = record_question_as(&client, &base_url, "Delete-all q2", "Delete-all a2", &marker).await;
 
-    let (status, del_text) =
-        delete_json_status(&client, &format!("{base_url}/calibration/questions?created_by=test"), &json!({})).await;
+    let del_url = format!("{base_url}/calibration/questions?created_by={marker}");
+    let (status, del_text) = delete_json_status(&client, &del_url, &json!({})).await;
     asserts::status(status, StatusCode::OK);
     let del: Value = serde_json::from_str(&del_text).expect("the delete-all body is valid JSON: {del_text}");
     asserts::field(&del, "/deleted", &json!(2));
