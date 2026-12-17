@@ -92,11 +92,14 @@ Deno.test("resolveRunTarget: an unknown id passes through unchanged", () => {
 	}
 });
 
-Deno.test("resolveRunTarget: a user target resolves to the viewed notice child via the bvcv", () => {
+Deno.test("resolveRunTarget: a user target remaps to its viewed child only when that child is a member of the U run (carries run_id r_{U.id}), selected via the bvcv", () => {
 	const u1 = msg("u1", "user", 0, null);
 	const n0 = msg("n0", "synthetic", 0, "u1");
 	const n1 = msg("n1", "synthetic", 1, "u1");
 	const n2 = msg("n2", "synthetic", 2, "u1");
+	n0.run_id = "r_u1";
+	n1.run_id = "r_u1";
+	n2.run_id = "r_u1";
 	seed({ u1, n0, n1, n2 });
 	JD.state.bvcv = { u1: 1 };
 	if (resolveRunTarget("u1") !== "n1") {
@@ -108,6 +111,45 @@ Deno.test("resolveRunTarget: a user target resolves to the viewed notice child v
 	if (resolveRunTarget("u1") !== "n2") {
 		throw new Error(
 			"the bvcv entry must select the child carrying that variant",
+		);
+	}
+});
+
+Deno.test("resolveRunTarget: a U whose viewed child is an assistant passes through - the fork point is the U itself", () => {
+	const u1 = msg("u1", "user", 0, null);
+	const a1 = msg("a1", "assistant", 0, "u1");
+	seed({ u1, a1 });
+	JD.state.bvcv = { u1: 0 };
+	if (resolveRunTarget("u1") !== "u1") {
+		throw new Error(
+			"a U whose viewed child is an assistant must pass through unchanged - the assistant is not a member of the U run, so fork must target the U itself",
+		);
+	}
+});
+
+Deno.test("resolveRunTarget: a U whose viewed synthetic child belongs to the next A run (run_id r_{A.id}) passes through - the notice role alone does not make it a U-run member", () => {
+	const u1 = msg("u1", "user", 0, null);
+	const staleness = msg("n1", "synthetic", 0, "u1");
+	staleness.run_id = "r_a1";
+	const a1 = msg("a1", "assistant", 0, "n1");
+	a1.run_id = "r_a1";
+	seed({ u1, staleness, a1 });
+	JD.state.bvcv = { u1: 0 };
+	if (resolveRunTarget("u1") !== "u1") {
+		throw new Error(
+			"a synthetic child parented on a U can belong to the next A run (staleness notice); only the shared run id r_{U.id} marks U-run membership, so fork must target the U itself",
+		);
+	}
+});
+
+Deno.test("resolveRunTarget: a U whose viewed synthetic child carries no run_id (legacy, never migrated) passes through", () => {
+	const u1 = msg("u1", "user", 0, null);
+	const n0 = msg("n0", "synthetic", 0, "u1");
+	seed({ u1, n0 });
+	JD.state.bvcv = { u1: 0 };
+	if (resolveRunTarget("u1") !== "u1") {
+		throw new Error(
+			"legacy rows never received the U-run id; mixed state is tolerated and only the invariant remaps",
 		);
 	}
 });
@@ -140,5 +182,35 @@ Deno.test("resolveRunTarget: a no-match bvcv variant is stale navigation (throws
 	}
 	if (!threw) {
 		throw new Error("a bvcv entry matching no child must throw");
+	}
+});
+
+Deno.test("resolveRunTarget: a U-run whose viewed chain nests deeper (U -> N1 -> N2, all carrying r_{U.id}) resolves to the last run member", () => {
+	const u1 = msg("u1", "user", 0, null);
+	const n1 = msg("n1", "synthetic", 0, "u1");
+	n1.run_id = "r_u1";
+	const n2 = msg("n2", "synthetic", 0, "n1");
+	n2.run_id = "r_u1";
+	seed({ u1, n1, n2 });
+	JD.state.bvcv = { u1: 0, n1: 0 };
+	if (resolveRunTarget("u1") !== "n2") {
+		throw new Error(
+			"the walk must descend the viewed chain to the last U-run member, not stop at the first",
+		);
+	}
+});
+
+Deno.test("resolveRunTarget: the walk stops at the first non-member - a U-run notice whose viewed child belongs to the next A run ends the run at the notice", () => {
+	const u1 = msg("u1", "user", 0, null);
+	const n1 = msg("n1", "synthetic", 0, "u1");
+	n1.run_id = "r_u1";
+	const a1 = msg("a1", "assistant", 0, "n1");
+	a1.run_id = "r_a1";
+	seed({ u1, n1, a1 });
+	JD.state.bvcv = { u1: 0, n1: 0 };
+	if (resolveRunTarget("u1") !== "n1") {
+		throw new Error(
+			"the walk must stop at the last U-run member; a1 carries the next A run's id, so the run ends at n1",
+		);
 	}
 });

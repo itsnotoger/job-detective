@@ -372,31 +372,36 @@ function isBranchingPoint(node) {
 }
 
 /**
- * Canonical remap from an action target to its run target: the run is the unit
- * of action, so a user-role target resolves to its viewed notice child; every
- * other case is identity.
+ * Canonical remap: run-granular actions act on the run, not the message. A U
+ * target walks the viewed chain while nodes are members of its run (the
+ * membership invariant isBranchingPoint enforces) and resolves to the last
+ * member; every other case is identity.
  * @param {string} messageId - the action-target message id
  * @returns {string} the id run-granular actions should act on
  */
 function resolveRunTarget(messageId) {
 	const target = JD.state.messageById[messageId];
 	if (target?.role === "user") {
-		const children = JD.state.childrenByParent.get(messageId);
-		if (children && children.length > 0) {
-			const v = JD.state.bvcv[messageId];
+		let cursor = messageId;
+		while (true) {
+			const children = JD.state.childrenByParent.get(cursor);
+			if (!children || children.length === 0) break;
+			const v = JD.state.bvcv[cursor];
 			if (v === undefined) {
 				throw new Error(
-					"The bvcv is dense over U nodes - every U node with at least one child carries an entry - so a missing entry is a bvcv contract violation.",
+					"The bvcv is dense over branching points - every branching point with at least one child carries an entry - so a missing entry is a bvcv contract violation.",
 				);
 			}
-			const found = children.find((c) => c.variant === v);
-			if (!found) {
+			const next = children.find((c) => c.variant === v);
+			if (!next) {
 				throw new Error(
-					`Stale navigation - the bvcv entry for U ${messageId} points at variant ${v}, but no child of U carries that variant.`,
+					`Stale navigation - the bvcv entry for ${cursor} points at variant ${v}, but no child of ${cursor} carries that variant.`,
 				);
 			}
-			return found.id;
+			if (next.run_id !== `r_${messageId}`) break;
+			cursor = next.id;
 		}
+		return cursor;
 	}
 	return messageId;
 }
