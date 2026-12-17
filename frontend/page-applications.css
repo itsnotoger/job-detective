@@ -1,4 +1,4 @@
-/* Applications page: list, detail, create/edit forms, linked conversations; table + field chrome in shared.css. */
+/* Applications page: list, detail, create/edit forms, linked conversations; field chrome in shared.css. */
 
 .danger-btn {
 	background: var(--jd-red);
@@ -32,26 +32,68 @@
 	gap: var(--jd-sp-sm);
 }
 
-.apps-table {
+.apps-grid {
+	display: grid;
+	grid-template-columns:
+		max-content
+		fit-content(30%)
+		minmax(8rem, 1fr)
+		max-content
+		max-content
+		max-content
+		max-content
+		max-content
+		max-content;
 	font-size: var(--jd-fs-md);
 }
 
-.apps-table th,
-.apps-table td {
-	padding: var(--jd-sp-xs) var(--jd-sp-sm);
-	vertical-align: baseline;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
+.apps-grid > * {
+	grid-column: 1 / -1;
 }
 
-.apps-table tbody tr {
+.apps-grid-row {
+	display: grid;
+	grid-template-columns: subgrid;
+}
+
+.apps-grid-row > * {
+	display: flex;
+	align-items: center;
+	padding: var(--jd-sp-xs) var(--jd-sp-sm);
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	border: 1px solid var(--jd-gray-200);
+}
+
+.apps-cell-clip {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.apps-grid-row + .apps-grid-row {
+	margin-top: -1px;
+}
+
+.apps-grid-row > * + * {
+	border-left-width: 0;
+}
+
+.apps-grid-row:not(.apps-grid-head) {
 	background: var(--jd-gray-25);
 	cursor: pointer;
 }
 
-.apps-table tbody tr:hover {
+.apps-grid-row:not(.apps-grid-head):hover {
 	background: var(--jd-blue-bg);
+}
+
+.apps-grid-head > * {
+	background: var(--jd-gray-800);
+	color: #fff;
+	font-weight: 600;
 }
 
 .apps-cell-company {
@@ -59,15 +101,7 @@
 	color: var(--jd-gray-800);
 }
 
-/* Job title is the elastic column: its width acts as a preferred share in
-   the auto table layout, so it takes free space and ellipsis-truncates
-   long titles first (generic .apps-table td rule). */
-.apps-cell-title {
-	width: 40%;
-}
-
 .apps-cell-score {
-	text-align: right;
 	color: var(--jd-gray-700);
 	font-variant-numeric: tabular-nums;
 }
@@ -189,24 +223,30 @@
 	color: var(--jd-gray-400);
 }
 
-.apps-table .apps-caret {
+.apps-grid-row .apps-caret {
 	width: 1.5rem;
-	text-align: center;
+	justify-content: center;
 	cursor: pointer;
 	user-select: none;
 	color: var(--jd-gray-500);
 }
 
-.apps-table tr.apps-expand-row {
+.apps-expand-row {
+	display: grid;
+	grid-template-columns: subgrid;
 	cursor: default;
 }
 
-.apps-table td.apps-expand-detail {
+.apps-expand-detail {
+	grid-column: 1 / -1;
+	padding: var(--jd-sp-xs) var(--jd-sp-sm);
+	border: 1px solid var(--jd-gray-200);
+	background: var(--jd-gray-50);
 	white-space: normal;
 	overflow: visible;
 	text-overflow: clip;
-	vertical-align: top;
-	background: var(--jd-gray-50);
+	margin-top: -1px;
+	margin-bottom: -1px;
 }
 
 .apps-detail-readonly {

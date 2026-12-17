@@ -134,6 +134,21 @@ function appDetailValue(app, field) {
 }
 
 /**
+ * Grid cells are flex containers (vertical centering), and an anonymous text
+ * item cannot ellipsize from the cell, so elastic-column text rides in this
+ * clipping span instead. Flex items are blockified, so the span's own
+ * overflow/text-overflow take effect.
+ * @param {string} text
+ * @returns {HTMLSpanElement}
+ */
+function buildCellClipSpan(text) {
+	const span = document.createElement("span");
+	span.className = "apps-cell-clip";
+	span.innerText = text;
+	return span;
+}
+
+/**
  * @param {HTMLElement} listEl
  */
 function renderAppsList(listEl) {
@@ -147,28 +162,28 @@ function renderAppsList(listEl) {
 		listEl.appendChild(empty);
 		return;
 	}
-	const table = document.createElement("table");
-	table.className = "apps-table";
-	const thead = document.createElement("thead");
-	const headRow = document.createElement("tr");
-	const caretHead = document.createElement("th");
+	const grid = document.createElement("div");
+	grid.className = "apps-grid";
+	const headRow = document.createElement("div");
+	headRow.className = "apps-grid-row apps-grid-head";
+	const caretHead = document.createElement("div");
 	caretHead.className = "apps-caret";
 	headRow.appendChild(caretHead);
 	for (const label of APPS_LIST_COLUMNS) {
-		const th = document.createElement("th");
-		th.innerText = label;
-		headRow.appendChild(th);
+		const headCell = document.createElement("div");
+		headCell.innerText = label;
+		headRow.appendChild(headCell);
 	}
-	const actionsHead = document.createElement("th");
+	const actionsHead = document.createElement("div");
 	actionsHead.className = "apps-actions";
 	actionsHead.innerText = "Actions";
 	headRow.appendChild(actionsHead);
-	thead.appendChild(headRow);
-	const tbody = document.createElement("tbody");
+	grid.appendChild(headRow);
 	for (const item of slot.items) {
-		const row = document.createElement("tr");
+		const row = document.createElement("div");
+		row.className = "apps-grid-row";
 		const isExpanded = slot.expandedId === item.id;
-		const caret = document.createElement("td");
+		const caret = document.createElement("div");
 		caret.className = "apps-caret";
 		caret.innerText = isExpanded ? "▾" : "▸";
 		caret.setAttribute("aria-label", isExpanded ? "Collapse" : "Expand");
@@ -177,28 +192,31 @@ function renderAppsList(listEl) {
 			slot.expandedId = isExpanded ? null : item.id;
 			renderApplicationsView();
 		};
-		const company = document.createElement("td");
+		const company = document.createElement("div");
 		company.className = "apps-cell-company";
-		company.innerText = item.company_name;
-		const title = document.createElement("td");
+		company.appendChild(buildCellClipSpan(item.company_name));
+		const title = document.createElement("div");
 		title.className = "apps-cell-title";
-		title.innerText = item.job_title;
-		const stateCell = document.createElement("td");
+		title.appendChild(buildCellClipSpan(item.job_title));
+		const stateCell = document.createElement("div");
+		stateCell.className = "apps-cell-state";
 		stateCell.appendChild(buildAppStateBadge(item.action_state));
-		const outcomeCell = document.createElement("td");
+		const outcomeCell = document.createElement("div");
+		outcomeCell.className = "apps-cell-outcome";
 		outcomeCell.appendChild(buildAppOutcomeBadge(item.outcome));
-		const stagesCell = document.createElement("td");
+		const stagesCell = document.createElement("div");
+		stagesCell.className = "apps-cell-stages";
 		stagesCell.appendChild(buildAppStageStrip(item));
-		const verdictCell = document.createElement("td");
+		const verdictCell = document.createElement("div");
 		verdictCell.className = "apps-cell-score";
 		verdictCell.innerText = formatAppScore(item.verdict_score);
-		const when = document.createElement("td");
+		const when = document.createElement("div");
 		when.className = "apps-cell-created";
 		when.innerText = formatAppDate(item.created_at);
-		const actionsCell = document.createElement("td");
+		const actionsCell = document.createElement("div");
 		actionsCell.className = "apps-actions";
 		const chatBtn = document.createElement("button");
-		chatBtn.className = "apps-action-btn";
+		chatBtn.className = "btn-sm";
 		chatBtn.innerText = "Chat";
 		chatBtn.title =
 			"Chat: reopen this job's most recent conversation, or start a fresh one and ask the model (the job links in when the conversation touches it)";
@@ -211,21 +229,20 @@ function renderAppsList(listEl) {
 			caret,
 			company,
 			title,
-			stateCell,
-			outcomeCell,
-			stagesCell,
 			verdictCell,
+			stateCell,
+			stagesCell,
+			outcomeCell,
 			when,
 			actionsCell,
 		);
 		row.onclick = () => selectApplication(item.id);
-		tbody.appendChild(row);
+		grid.appendChild(row);
 		if (isExpanded) {
-			const expandRow = document.createElement("tr");
+			const expandRow = document.createElement("div");
 			expandRow.className = "apps-expand-row";
-			const expandCell = document.createElement("td");
+			const expandCell = document.createElement("div");
 			expandCell.className = "apps-expand-detail";
-			expandCell.colSpan = APPS_LIST_COLUMNS.length + 2;
 			expandCell.appendChild(buildAppDetailReadonly(item));
 			const expandActions = document.createElement("div");
 			expandActions.className = "apps-expand-actions";
@@ -248,11 +265,10 @@ function renderAppsList(listEl) {
 			expandActions.append(expandDetailsBtn, expandEditBtn);
 			expandCell.appendChild(expandActions);
 			expandRow.appendChild(expandCell);
-			tbody.appendChild(expandRow);
+			grid.appendChild(expandRow);
 		}
 	}
-	table.append(thead, tbody);
-	listEl.appendChild(table);
+	listEl.appendChild(grid);
 }
 
 /**

@@ -244,10 +244,10 @@ const APPS_SCORE_FIELDS = new Set([
 const APPS_LIST_COLUMNS = [
 	"Company",
 	"Job title",
-	"State",
-	"Outcome",
-	"Stages",
 	"Verdict",
+	"State",
+	"Stages",
+	"Outcome",
 	"Created",
 ];
 
