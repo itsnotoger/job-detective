@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT revision, activity_log FROM applications WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "revision",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "revision"
+          }
+        }
+      },
+      {
+        "name": "activity_log",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "activity_log"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "07fefce674da391088c875bf3328c668ce0cfcabd7030cbb0e846ae53ed17ec2"
+}

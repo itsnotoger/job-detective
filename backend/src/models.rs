@@ -404,6 +404,8 @@ pub struct ApplicationUpdate {
     pub integrity: Option<Option<String>>,
     #[serde(default, deserialize_with = "wrap_some")]
     pub energy_draw: Option<Option<String>>,
+    #[serde(default)]
+    pub activity_note: Option<String>,
 }
 
 fn wrap_some<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>

@@ -292,6 +292,7 @@
                             <label>Rejection wording<input type="text" name="rejection_wording"></label>
                             <label>Interview key takeaway<input type="text" name="interview_key_takeaway"></label>
                             <label>Offer details<input type="text" name="offer_details"></label>
+                            <label>Add activity note (append-only; adds a [YYYY-MM-DD] line)<input type="text" name="activity_note"></label>
                             <label>Vibe: user to company (1.0 - 10.0)<input type="number" name="vibe_user_to_company_score" step="0.1" min="1" max="10"></label>
                             <label>Vibe: company to user (1.0 - 10.0)<input type="number" name="vibe_company_to_user_score" step="0.1" min="1" max="10"></label>
                         </fieldset>
@@ -308,7 +309,7 @@
                             <label>Job posting URL<input type="text" name="job_posting_url" placeholder="https://..."></label>
                             <label>Job description text<textarea name="job_description_text" rows="4"></textarea></label>
                         </fieldset>
-                        <p class="apps-edit-hint">Save sends ONLY the fields you changed (PUT partial update): untouched fields are omitted, and a field you emptied is sent as an explicit null, clearing the column to NULL. Every save presents the revision you observed - if the application changed since you opened the form (for example through a chat tool path), the write guard rejects the stale save with a 400 naming both revisions; cancel and reopen to resync.</p>
+                        <p class="apps-edit-hint">Save sends ONLY the fields you changed (PUT partial update): untouched fields are omitted, and a field you emptied is sent as an explicit null, clearing the column to NULL. The activity note is append-only: a non-empty note adds one new "[YYYY-MM-DD] note" line (date stamped server-side) to the stored activity log and never rewrites or deletes existing lines; an empty note is not sent. Every save presents the revision you observed - if the application changed since you opened the form (for example through a chat tool path), the write guard rejects the stale save with a 400 naming both revisions; cancel and reopen to resync.</p>
                         <div id="apps-edit-error" class="view-error" hidden></div>
                         <div id="apps-notice-edit" class="view-notice" hidden></div>
                         <div class="view-actions">

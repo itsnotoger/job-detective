@@ -5,11 +5,11 @@ use crate::error::{AppError, AppResult};
 use crate::models::{Application, JobDetailsEdit, ProgressUpdate, STAGE_LABELS};
 use sqlx::Executor;
 
-fn today() -> String {
+pub(crate) fn today() -> String {
     chrono::Utc::now().format("%Y-%m-%d").to_string()
 }
 
-fn append_log_line(existing: Option<&str>, line: &str) -> String {
+pub(crate) fn append_log_line(existing: Option<&str>, line: &str) -> String {
     match existing {
         Some(s) if !s.trim().is_empty() => format!("{s}\n{line}"),
         _ => line.to_string(),
