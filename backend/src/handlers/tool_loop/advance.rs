@@ -310,6 +310,7 @@ pub async fn continue_advance(
                     provider_type: state.provider_type,
                     api_key: &state.api_key,
                     base_url: &state.api_url,
+                    chat_path: state.chat_path(),
                     model: &model_id,
                     messages: &in_messages,
                     tools: &resolved_specs,

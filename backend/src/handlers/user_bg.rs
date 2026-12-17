@@ -302,6 +302,7 @@ async fn run_inclusion_pass(
             provider_type: state.provider_type,
             api_key: &state.api_key,
             base_url: &state.api_url,
+            chat_path: state.chat_path(),
             model: model_id,
             messages: &messages,
             tools: &[],

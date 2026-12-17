@@ -88,6 +88,9 @@ pub struct LlmCallParams<'a> {
     pub provider_type: ProviderType,
     pub api_key: &'a str,
     pub base_url: &'a str,
+    /// Effective chat endpoint path (CHAT_PATH override or provider default,
+    /// resolved by the caller from `AppState::chat_path`).
+    pub chat_path: &'a str,
     pub model: &'a str,
     pub messages: &'a [Message],
     pub tools: &'a [ToolSpec],
@@ -112,6 +115,7 @@ pub async fn call_llm(client: &Client, params: LlmCallParams<'_>) -> Result<LlmA
         provider_type,
         api_key,
         base_url,
+        chat_path,
         model,
         messages,
         tools,
@@ -138,11 +142,13 @@ pub async fn call_llm(client: &Client, params: LlmCallParams<'_>) -> Result<LlmA
         .await;
     }
 
-    let base =
-        base_url.parse::<url::Url>().map_err(|e| AppError::InternalError(anyhow::anyhow!("Invalid API URL: {}", e)))?;
-    let url = base
-        .join(provider_type.chat_path())
-        .map_err(|e| AppError::InternalError(anyhow::anyhow!("Invalid API URL: {}", e)))?;
+    // Chat URL = BASE_URL + chat path, string-concatenated with exactly one
+    // separating slash. Deliberately NOT Url::join: join has segment-replacement
+    // semantics (a base_url path would be clobbered); BASE_URL is a host root
+    // and the path appends verbatim.
+    let chat_url = format!("{}/{}", base_url.trim_end_matches('/'), chat_path.trim_start_matches('/'));
+    let url =
+        url::Url::parse(&chat_url).map_err(|e| AppError::InternalError(anyhow::anyhow!("Invalid API URL: {}", e)))?;
 
     let body = match provider_type {
         ProviderType::AnthropicCompatible => anthropic::anthropic_body(
