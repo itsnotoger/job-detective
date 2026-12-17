@@ -164,67 +164,7 @@ function appendTurn(run, onPath) {
 	}
 
 	const interior = run.slice(runStart, -1);
-	const toolNameById = /** @type {Record<string, string>} */ ({});
-	for (const node of interior) {
-		for (const block of node.content) {
-			if (block.type === "tool_use") toolNameById[block.id] = block.name;
-		}
-	}
-	/** @type {HTMLElement | null} */
-	let activity = null;
-	for (const node of interior) {
-		if (node.role === "tool_use" || node.role === "tool_result") {
-			if (!activity) {
-				activity = document.createElement("div");
-				activity.className = "turn-activity";
-				messageEl.appendChild(activity);
-			}
-			for (const block of node.content) {
-				if (block.type === "text") {
-					if (block.text) {
-						const text = document.createElement("div");
-						text.className = "activity-text";
-						text.innerText = block.text;
-						activity.appendChild(text);
-					}
-				} else if (block.type === "reasoning") {
-					activity.appendChild(buildReasoningEntry(block));
-				} else {
-					activity.appendChild(
-						buildActivityEntry(
-							block,
-							node.id,
-							block.type === "tool_result"
-								? toolNameById[block.tool_use_id]
-								: undefined,
-						),
-					);
-				}
-			}
-		} else if (node.role === "assistant") {
-			activity = null;
-			for (const block of node.content) {
-				if (block.type === "reasoning") {
-					messageEl.appendChild(buildReasoningEntry(block));
-				}
-			}
-			const trunc = document.createElement("div");
-			trunc.className = "auto-continue-text";
-			trunc.setAttribute("data-msg-id", node.id);
-			trunc.innerText = plainTextBlocks(node.content);
-			messageEl.appendChild(trunc);
-		} else {
-			activity = null;
-			if (JD.state.developerMode) {
-				const noticeBody = buildNoticeBody(splitNoticeContent(node));
-				if (noticeBody) {
-					noticeBody.className = "notice";
-					noticeBody.setAttribute("data-msg-id", node.id);
-					messageEl.appendChild(noticeBody);
-				}
-			}
-		}
-	}
+	appendCardBody(messageEl, interior, interior);
 
 	if (isTruncationNoticeLeaf) {
 		// MID auto-continue: the leaf is the truncation notice itself. The
