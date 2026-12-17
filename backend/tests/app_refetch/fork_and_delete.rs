@@ -387,7 +387,10 @@ async fn fork_preserves_run_id_shape_insight_and_branch_flow() {
         cleanup.track(&base.conv_id);
         let state = establish_noticed_branch(&client, &base_url, base).await;
 
-        let mut fork_body = json!({ "forking_point_id": state.notice_id });
+        // Fork is only legal at a run's tail (no same-group witness later on the
+        // selected path): N is a branch-run member the head follows, U2's group
+        // ('r_' || its own id) has no later witness.
+        let mut fork_body = json!({ "forking_point_id": state.u2_id });
         fork_body["branch_viewed_child_variant"] = state.branch["branch_viewed_child_variant"].clone();
         let (status, fork_text) =
             post_json_status(&client, &format!("{base_url}/conversations/{}/fork", state.conv_id), &fork_body).await;
@@ -399,35 +402,67 @@ async fn fork_preserves_run_id_shape_insight_and_branch_flow() {
         let (status, conv) = get_parsed(&client, &format!("{base_url}/conversations/{fork_id}")).await;
         asserts::status(status, StatusCode::OK);
         let messages = conv["messages"].as_array().expect("the forked conversation carries its messages");
+        assert_eq!(messages.len(), 5, "the clone is exactly the prefix up to the fork point (U1 C1 R1 A1 U2): {conv}");
         let synthetics: Vec<Value> = messages.iter().filter(|m| m["role"] == json!("synthetic")).cloned().collect();
-        assert_eq!(synthetics.len(), 1, "the clone carries exactly one cloned branch-flow notice: {conv}");
-        let n_clone = &synthetics[0];
-        let n_clone_id = n_clone["id"].as_str().expect("the cloned notice carries an id").to_string();
-        assert_eq!(
-            n_clone["run_id"],
-            json!(Value::Null),
-            "the cloned branch-flow notice (head truncated out of the prefix) maps to run_id NULL: {n_clone}"
-        );
-        let n_children: Vec<Value> =
-            messages.iter().filter(|m| m["parent_message_id"] == json!(n_clone_id)).cloned().collect();
-        assert_eq!(
-            n_children.len(),
-            0,
-            "the cloned branch-flow notice is a leaf (its head was truncated out of the prefix): {conv}"
-        );
-        let n_parent_id =
-            n_clone["parent_message_id"].as_str().expect("the cloned notice has a parent (the cloned U)").to_string();
-        let u_clone = messages
+        assert!(synthetics.is_empty(), "the clone carries no branch-flow notice (it fell outside the prefix): {conv}");
+
+        let u1_clone = messages
             .iter()
-            .find(|m| m["id"] == json!(n_parent_id))
-            .unwrap_or_else(|| panic!("the cloned notice's parent must be in the fork: {conv}"))
+            .find(|m| m["parent_message_id"].is_null())
+            .unwrap_or_else(|| panic!("the clone carries its root U: {conv}"))
             .clone();
-        assert_eq!(u_clone["role"], json!("user"), "the cloned notice hangs under a cloned U node: {u_clone}");
+        assert_eq!(u1_clone["role"], json!("user"), "the cloned root is a U node: {u1_clone}");
         assert_eq!(
-            u_clone["run_id"],
+            u1_clone["run_id"],
             json!(Value::Null),
-            "the cloned U is a run-boundary node (run_id NULL): {u_clone}"
+            "the cloned root U is a run-boundary node (run_id NULL): {u1_clone}"
         );
+
+        let c1_clone = messages
+            .iter()
+            .find(|m| m["role"] == json!("tool_use"))
+            .unwrap_or_else(|| panic!("the clone carries the cloned turn-1 tool_use row: {conv}"))
+            .clone();
+        let c1_clone_id = c1_clone["id"].as_str().expect("the cloned C row carries an id").to_string();
+        assert_eq!(
+            c1_clone["run_id"],
+            json!(format!("r_{c1_clone_id}")),
+            "the cloned C row heads its run ('r_' || the cloned head's id): {c1_clone}"
+        );
+        let r1_clone = messages
+            .iter()
+            .find(|m| m["role"] == json!("tool_result"))
+            .unwrap_or_else(|| panic!("the clone carries the cloned turn-1 tool_result row: {conv}"))
+            .clone();
+        assert_eq!(
+            r1_clone["run_id"], c1_clone["run_id"],
+            "the cloned R row shares the cloned run's run_id: {r1_clone}"
+        );
+        let a1_clone = messages
+            .iter()
+            .find(|m| m["role"] == json!("assistant"))
+            .unwrap_or_else(|| panic!("the clone carries the cloned turn-1 assistant row: {conv}"))
+            .clone();
+        assert_eq!(
+            a1_clone["run_id"], c1_clone["run_id"],
+            "the cloned A row shares the cloned run's run_id: {a1_clone}"
+        );
+
+        let a1_clone_id = a1_clone["id"].as_str().expect("the cloned A row carries an id").to_string();
+        let u2_clone = messages
+            .iter()
+            .find(|m| m["parent_message_id"] == json!(a1_clone_id))
+            .unwrap_or_else(|| panic!("the cloned fork-point U must be in the fork: {conv}"))
+            .clone();
+        assert_eq!(u2_clone["role"], json!("user"), "the cloned fork point is a U node: {u2_clone}");
+        assert_eq!(
+            u2_clone["run_id"],
+            json!(Value::Null),
+            "the cloned fork-point U is a run-boundary node (run_id NULL): {u2_clone}"
+        );
+        let u2_children: Vec<Value> =
+            messages.iter().filter(|m| m["parent_message_id"] == json!(u2_clone["id"])).cloned().collect();
+        assert!(u2_children.is_empty(), "the cloned fork point is a leaf (the prefix ends there): {conv}");
 
         delete_app(&client, &base_url, &state.app_id).await;
     }
