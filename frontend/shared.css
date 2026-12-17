@@ -66,22 +66,18 @@
 	margin-bottom: var(--jd-sp-md);
 }
 
-.data-explorer-table,
-.apps-table {
+.data-explorer-table {
 	border-collapse: collapse;
 	width: 100%;
 }
 
 .data-explorer-table th,
-.data-explorer-table td,
-.apps-table th,
-.apps-table td {
+.data-explorer-table td {
 	border: 1px solid var(--jd-gray-200);
 	text-align: left;
 }
 
-.data-explorer-table thead th,
-.apps-table thead th {
+.data-explorer-table thead th {
 	background: var(--jd-gray-800);
 	color: #fff;
 	font-weight: 600;
