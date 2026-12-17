@@ -256,21 +256,12 @@ const DOSSIER_FIELDS = [
 	"next_action",
 ];
 
+// Manual create intentionally requires only the identity core; the LLM
+// create_application tool gate is stricter (backend/.config/tools/applications/create_application.json).
 const REQUIRED_FIELDS = [
 	"company_name",
 	"job_title",
 	"action_state",
-	"verdict_score",
-	"company_score",
-	"boilerplate",
-	"integrity",
-	"energy_draw",
-	"normalized_role",
-	"seniority",
-	"work_arrangement",
-	"employment_type",
-	"location",
-	"job_description_text",
 	"discovery_source",
 ];
 
@@ -378,7 +369,7 @@ Deno.test("create form offers exactly the ApplicationInput dossier (25 fields, n
 	}
 });
 
-Deno.test("create form marks exactly the 15 wire-required fields with the req star", () => {
+Deno.test("create form marks exactly the 4 manual-required fields with the req star", () => {
 	const form = doc.getElementById("apps-create-form");
 	if (!form)
 		throw new Error("harness: #apps-create-form missing from index.html");
@@ -397,7 +388,7 @@ Deno.test("create form marks exactly the 15 wire-required fields with the req st
 		}
 		if (!REQUIRED_FIELDS.includes(name) && marked) {
 			throw new Error(
-				`FAIL: optional field ${name} carries span.req — only the 15 wire-required fields may be starred (outcome's conditionality lives in its label text, not a star)`,
+				`FAIL: optional field ${name} carries span.req — only the 4 manual-required fields may be starred (outcome's conditionality lives in its label text, not a star)`,
 			);
 		}
 	}

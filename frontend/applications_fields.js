@@ -42,16 +42,13 @@ const APPS_DISCOVERY_SOURCES = [
 const APPS_COVER_LETTER_TYPES = ["none", "template", "light_edit", "tailored"];
 
 /** @type {Array<keyof Application>} */
-const APPS_CREATE_REQUIRED_TEXT = [
-	"company_name",
-	"job_title",
-	"normalized_role",
-	"location",
-	"job_description_text",
-];
+const APPS_CREATE_REQUIRED_TEXT = ["company_name", "job_title"];
 
 /** @type {Array<keyof Application>} */
 const APPS_CREATE_OPTIONAL_TEXT = [
+	"normalized_role",
+	"location",
+	"job_description_text",
 	"industry",
 	"compensation_listed",
 	"job_posting_url",
@@ -68,20 +65,20 @@ const APPS_CREATE_LIFECYCLE_SELECTS = ["action_state", "outcome"];
 /**
  * @type {Array<keyof Application>}
  */
-const APPS_CREATE_REQUIRED_SELECTS = [
-	"discovery_source",
+const APPS_CREATE_REQUIRED_SELECTS = ["discovery_source"];
+
+/**
+ * @type {Array<keyof Application>}
+ */
+const APPS_CREATE_OPTIONAL_SELECTS = [
 	"boilerplate",
 	"integrity",
 	"energy_draw",
 	"seniority",
 	"work_arrangement",
 	"employment_type",
+	"company_size",
 ];
-
-/**
- * @type {Array<keyof Application>}
- */
-const APPS_CREATE_OPTIONAL_SELECTS = ["company_size"];
 
 /**
  * @type {Array<keyof Application>}

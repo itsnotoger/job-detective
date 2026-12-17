@@ -62,7 +62,7 @@ fn all_bags_flatten_to_the_registry_exactly_once() {
 async fn execute_tool_validation_guards_reject_malformed_inputs() {
     let state = test_state().await;
     let mut tx = tool_tx(&state).await;
-    let cases: [(&str, serde_json::Value, &str); 16] = [
+    let cases: [(&str, serde_json::Value, &str); 17] = [
         ("get_application", serde_json::json!({}), "get_application requires a string `id`"),
         ("get_application", serde_json::json!({"id": 42}), "get_application requires a string `id`"),
         ("update_progress", serde_json::json!({}), "missing field `application_id`"),
@@ -80,6 +80,11 @@ async fn execute_tool_validation_guards_reject_malformed_inputs() {
         ),
         ("create_application", serde_json::json!({}), "missing field `company_name`"),
         ("create_application", serde_json::json!({"fields": {"company_name": "X"}}), "unknown field `fields`"),
+        (
+            "create_application",
+            serde_json::json!({"company_name": "X", "job_title": "Y", "action_state": "to_apply", "discovery_source": "linkedin"}),
+            "missing required dossier field(s)",
+        ),
         (
             "query_applications",
             serde_json::json!({"order_by": {"column": "listing_age"}}),
