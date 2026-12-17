@@ -165,8 +165,8 @@ async fn get_tools_200() {
                 "properties": {
                     "application_id": { "type": "string", "description": "The application id (UUID) to update." },
                     "note": { "type": "string", "description": "Required on every call; appended to the activity log as '[YYYY-MM-DD] <note>'." },
-                    "action_state": { "type": ["string", "null"], "enum": ["to_apply", "ball_in_our_court", "awaiting_reply", "closed", "reopened", null], "description": "The lifecycle state this event establishes. 'reopened' carries history: the prior terminal outcome is preserved." },
-                    "next_action": { "type": ["string", "null"], "description": "Specific pending task when action_state requires user action. Forced NULL when the resulting state is 'awaiting_reply' or 'closed'." },
+                    "action_state": { "type": ["string", "null"], "enum": ["to_apply", "our_turn", "their_turn", "closed", "reopened", null], "description": "The lifecycle state this event establishes. 'reopened' carries history: the prior terminal outcome is preserved." },
+                    "next_action": { "type": ["string", "null"], "description": "Specific pending task when action_state requires user action. Forced NULL when the resulting state is 'their_turn' or 'closed'." },
                     "date_applied": { "type": ["string", "null"], "description": "YYYY-MM-DD, optionally with HH:MM:SS, UTC — correction path for the application date." },
                     "date_first_response": { "type": ["string", "null"], "description": "YYYY-MM-DD of the first response conveying status (rejections count; auto-acknowledgments don't). Explicit value always wins over the auto-set predicate." },
                     "stage_updates": {
@@ -186,7 +186,7 @@ async fn get_tools_200() {
                     "outcome": { "type": ["string", "null"], "enum": ["offer_accepted", "offer_declined", "rejected", "withdrawn", "ghosted", null], "description": "Terminal outcome reached. Passing it forces action_state='closed' and clears next_action." },
                     "rejection_reason_enum": { "type": ["string", "null"], "enum": ["automated", "filled_internally", "underqualified", "overqualified", "salary_mismatch", "location_schedule", "cancelled", "unknown", null] },
                     "rejection_wording": { "type": ["string", "null"], "description": "Verbatim snippet/text from the rejection message." },
-                    "offer_details": { "type": ["string", "null"], "description": "Final compensation, terms, and reason if declined. An offer *received* is not an outcome — record it with action_state='ball_in_our_court' + next_action instead." },
+                    "offer_details": { "type": ["string", "null"], "description": "Final compensation, terms, and reason if declined. An offer *received* is not an outcome — record it with action_state='our_turn' + next_action instead." },
                     "interview_key_takeaway": { "type": ["string", "null"], "description": "High-signal summary of core questions/friction (1-2 sentences)." },
                     "vibe_user_to_company_score": { "type": ["number", "null"], "description": "How much you wanted to work with them after talking, 1.0-10.0." },
                     "vibe_company_to_user_score": { "type": ["number", "null"], "description": "How engaged/receptive they seemed toward you, 1.0-10.0." },
@@ -218,7 +218,7 @@ async fn get_tools_200() {
                 "properties": {
                     "company_name": { "type": "string" },
                     "job_title": { "type": "string" },
-                    "action_state": { "type": "string", "enum": ["to_apply", "ball_in_our_court", "awaiting_reply", "closed", "reopened"], "description": "The lifecycle origin state. 'closed'/'reopened' require `outcome` in the same call." },
+                    "action_state": { "type": "string", "enum": ["to_apply", "our_turn", "their_turn", "closed", "reopened"], "description": "The lifecycle origin state. 'closed'/'reopened' require `outcome` in the same call." },
                     "outcome": { "type": ["string", "null"], "enum": ["offer_accepted", "offer_declined", "rejected", "withdrawn", "ghosted", null], "description": "Required when action_state is 'closed'/'reopened'; otherwise leave unset for a live application." },
                     "verdict_score": { "type": "number", "description": "Your aggregate apply-worthy verdict, 1.0-10.0 (one decimal convention). Revisable via update_progress." },
                     "company_score": { "type": "number", "description": "Rating of the company itself (rating site or LLM estimate), 1.0-10.0. Create-only: no tool revises it later." },
@@ -240,7 +240,7 @@ async fn get_tools_200() {
                     "job_posting_url": { "type": ["string", "null"] },
                     "date_posted": { "type": ["string", "null"], "description": "YYYY-MM-DD the posting went live. Create-only: immutable afterwards." },
                     "date_applied": { "type": ["string", "null"], "description": "YYYY-MM-DD, optionally with HH:MM:SS, UTC — set only if already applied; otherwise update_progress owns the timeline." },
-                    "next_action": { "type": ["string", "null"], "description": "Specific pending task when action_state requires user action ('ball_in_our_court'). Forced NULL for 'awaiting_reply' (a state that waits on them has no pending task of ours)." }
+                    "next_action": { "type": ["string", "null"], "description": "Specific pending task when action_state requires user action ('our_turn'). Forced NULL for 'their_turn' (a state that waits on them has no pending task of ours)." }
                 },
                 "required": [
                     "company_name",
@@ -304,7 +304,7 @@ async fn get_tools_200() {
                             "stage_interview_3": { "type": ["string", "array"], "items": { "type": "string", "enum": ["not_applicable", "scheduled", "passed", "failed"] }, "description": "Exact match on stage_interview_3 by stored label; one value or an array (OR within the field). Unknown labels are rejected loudly." },
                             "stage_trial": { "type": ["string", "array"], "items": { "type": "string", "enum": ["not_applicable", "scheduled", "passed", "failed"] }, "description": "Exact match on stage_trial by stored label; one value or an array (OR within the field). Unknown labels are rejected loudly." },
                             "outcome": { "type": ["string", "array"], "items": { "type": "string", "enum": ["offer_accepted", "offer_declined", "rejected", "withdrawn", "ghosted"] }, "description": "Exact match on outcome; one value or an array (OR within the field)." },
-                            "action_state": { "type": ["string", "array"], "items": { "type": "string", "enum": ["to_apply", "ball_in_our_court", "awaiting_reply", "closed", "reopened"] }, "description": "Exact match on the lifecycle state; one value or an array (OR within the field). 'Needs input' = action_state ['ball_in_our_court'] composed with date_last_activity_older_than_days." },
+                            "action_state": { "type": ["string", "array"], "items": { "type": "string", "enum": ["to_apply", "our_turn", "their_turn", "closed", "reopened"] }, "description": "Exact match on the lifecycle state; one value or an array (OR within the field). 'Needs input' = action_state ['our_turn'] composed with date_last_activity_older_than_days." },
                             "date_last_activity_older_than_days": { "type": "integer", "description": "Staleness predicate: matches rows whose date_last_activity falls before now minus N days (UTC) — a row stamped earlier today matches at N=0; non-negative. Rows with no recorded activity (NULL) never match. Composes AND-across like any other filter." }
                         }
                     }

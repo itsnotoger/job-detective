@@ -30,7 +30,7 @@ pub async fn create_application_row<'e, E: Executor<'e, Database = sqlx::Sqlite>
 
     let created_at = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
     let date_last_activity = chrono::Utc::now().format("%Y-%m-%d").to_string();
-    let next_action = if fields.action_state == "awaiting_reply" { None } else { fields.next_action.clone() };
+    let next_action = if fields.action_state == "their_turn" { None } else { fields.next_action.clone() };
 
     sqlx::query!(
         r#"

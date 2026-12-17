@@ -457,7 +457,7 @@ async fn seeded_applications_state() -> AppState {
                 cover_letter_type         TEXT CHECK (cover_letter_type IN ('none', 'template', 'light_edit', 'tailored')),
                 work_sample_sent          TEXT,
                 prep_time_minutes         INTEGER,
-                action_state              TEXT NOT NULL CHECK (action_state IN ('to_apply', 'ball_in_our_court', 'awaiting_reply', 'closed', 'reopened')),
+                action_state              TEXT NOT NULL CHECK (action_state IN ('to_apply', 'our_turn', 'their_turn', 'closed', 'reopened')),
                 next_action               TEXT,
                 nudge_count               INTEGER,
                 date_last_nudge           TEXT,
@@ -730,7 +730,7 @@ async fn write_tool_record(
 async fn progress_outcome_forces_closed_and_clears_next_action() {
     let state = seeded_applications_state().await;
     sqlx::query(
-        "UPDATE applications SET action_state = 'ball_in_our_court', next_action = 'Reply with availability' WHERE id = 'app-1'",
+        "UPDATE applications SET action_state = 'our_turn', next_action = 'Reply with availability' WHERE id = 'app-1'",
     )
     .execute(&state.db)
     .await
@@ -746,7 +746,7 @@ async fn progress_outcome_forces_closed_and_clears_next_action() {
         serde_json::json!({
             "application_id": "app-1",
             "note": "Rejection arrived",
-            "action_state": "ball_in_our_court",
+            "action_state": "our_turn",
             "outcome": "rejected",
             "rejection_reason_enum": "automated"
         }),
@@ -767,7 +767,7 @@ async fn progress_outcome_forces_closed_and_clears_next_action() {
 async fn progress_next_action_clear_is_loud_in_the_result() {
     let state = seeded_applications_state().await;
     sqlx::query(
-        "UPDATE applications SET action_state = 'ball_in_our_court', next_action = 'Reply with availability' WHERE id = 'app-1'",
+        "UPDATE applications SET action_state = 'our_turn', next_action = 'Reply with availability' WHERE id = 'app-1'",
     )
     .execute(&state.db)
     .await
@@ -781,7 +781,7 @@ async fn progress_next_action_clear_is_loud_in_the_result() {
         &serde_json::json!({
             "application_id": "app-1",
             "note": "Waiting on them now",
-            "action_state": "awaiting_reply",
+            "action_state": "their_turn",
             "next_action": "Check back Friday"
         }),
         &input,
@@ -793,9 +793,9 @@ async fn progress_next_action_clear_is_loud_in_the_result() {
     assert_eq!(lines.len(), 3, "marker, the clear note, then the record JSON: {out}");
     assert_eq!(lines[0], "@@jd-app app-1 write observed:2", "{out}");
     assert!(lines[1].contains("next_action cleared"), "the cleared field is named: {out}");
-    assert!(lines[1].contains("awaiting_reply"), "the resulting state is named: {out}");
+    assert!(lines[1].contains("their_turn"), "the resulting state is named: {out}");
     let app: Application = serde_json::from_str(lines[2]).expect("the last line is the record JSON: {out}");
-    assert_eq!(app.action_state, "awaiting_reply");
+    assert_eq!(app.action_state, "their_turn");
     assert_eq!(app.next_action, None, "the passed next_action did not persist");
     assert_eq!(app.revision, 2);
     drop(tx);
@@ -805,7 +805,7 @@ async fn progress_next_action_clear_is_loud_in_the_result() {
 async fn progress_next_action_clear_is_loud_when_only_the_row_carries_one() {
     let state = seeded_applications_state().await;
     sqlx::query(
-        "UPDATE applications SET action_state = 'ball_in_our_court', next_action = 'Reply with availability' WHERE id = 'app-1'",
+        "UPDATE applications SET action_state = 'our_turn', next_action = 'Reply with availability' WHERE id = 'app-1'",
     )
     .execute(&state.db)
     .await
@@ -870,7 +870,7 @@ async fn progress_close_without_any_next_action_is_quiet() {
 async fn progress_next_action_persistence_is_quiet() {
     let state = seeded_applications_state().await;
     sqlx::query(
-        "UPDATE applications SET action_state = 'ball_in_our_court', next_action = 'Reply with availability' WHERE id = 'app-1'",
+        "UPDATE applications SET action_state = 'our_turn', next_action = 'Reply with availability' WHERE id = 'app-1'",
     )
     .execute(&state.db)
     .await
@@ -884,7 +884,7 @@ async fn progress_next_action_persistence_is_quiet() {
         &serde_json::json!({
             "application_id": "app-1",
             "note": "Still on us",
-            "action_state": "ball_in_our_court",
+            "action_state": "our_turn",
             "next_action": "Send follow-up draft"
         }),
         &input,
@@ -896,7 +896,7 @@ async fn progress_next_action_persistence_is_quiet() {
     assert_eq!(lines.len(), 2, "next_action persisted, so no clear note: {out}");
     assert_eq!(lines[0], "@@jd-app app-1 write observed:2", "{out}");
     let app: Application = serde_json::from_str(lines[1]).expect("the last line is the record JSON: {out}");
-    assert_eq!(app.action_state, "ball_in_our_court");
+    assert_eq!(app.action_state, "our_turn");
     assert_eq!(app.next_action.as_deref(), Some("Send follow-up draft"));
     drop(tx);
 }
@@ -987,11 +987,11 @@ async fn progress_live_state_forces_outcome_null() {
         "update_progress",
         "app-1",
         1,
-        serde_json::json!({ "application_id": "app-1", "note": "They replied after all", "action_state": "ball_in_our_court" }),
+        serde_json::json!({ "application_id": "app-1", "note": "They replied after all", "action_state": "our_turn" }),
     )
     .await
     .expect("live-state transition");
-    assert_eq!(app.action_state, "ball_in_our_court");
+    assert_eq!(app.action_state, "our_turn");
     assert_eq!(app.outcome, None);
     assert_eq!(app.revision, 2);
     drop(tx);

@@ -99,14 +99,14 @@ pub async fn apply_progress_update<'e, E: Executor<'e, Database = sqlx::Sqlite>>
                     "Application {app_id} cannot be closed: no terminal outcome on record — closing requires an `outcome` in the same call (or pass a live action_state instead)"
                 ))
             })?),
-            "to_apply" | "ball_in_our_court" | "awaiting_reply" => None,
+            "to_apply" | "our_turn" | "their_turn" => None,
             // Invalid enums pass through untouched so the DB CHECK rejects them raw rather than us guessing intent.
             _ => row.outcome.clone(),
         },
     };
 
     let (final_next_action, next_action_cleared) = match final_action_state.as_str() {
-        "awaiting_reply" | "closed" => {
+        "their_turn" | "closed" => {
             let cleared = (u.next_action.is_some() || row.next_action.is_some()).then(|| {
                 format!("next_action cleared: the resulting state {final_action_state} does not carry a pending action")
             });

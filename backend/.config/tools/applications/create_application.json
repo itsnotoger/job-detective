@@ -5,7 +5,7 @@
     "properties": {
       "company_name": { "type": "string" },
       "job_title": { "type": "string" },
-      "action_state": { "type": "string", "enum": ["to_apply", "ball_in_our_court", "awaiting_reply", "closed", "reopened"], "description": "The lifecycle origin state. 'closed'/'reopened' require `outcome` in the same call." },
+      "action_state": { "type": "string", "enum": ["to_apply", "our_turn", "their_turn", "closed", "reopened"], "description": "The lifecycle origin state. 'closed'/'reopened' require `outcome` in the same call." },
       "outcome": { "type": ["string", "null"], "enum": ["offer_accepted", "offer_declined", "rejected", "withdrawn", "ghosted", null], "description": "Required when action_state is 'closed'/'reopened'; otherwise leave unset for a live application." },
       "verdict_score": { "type": "number", "description": "Your aggregate apply-worthy verdict, 1.0-10.0 (one decimal convention). Revisable via update_progress." },
       "company_score": { "type": "number", "description": "Rating of the company itself (rating site or LLM estimate), 1.0-10.0. Create-only: no tool revises it later." },
@@ -27,7 +27,7 @@
       "job_posting_url": { "type": ["string", "null"] },
       "date_posted": { "type": ["string", "null"], "description": "YYYY-MM-DD the posting went live. Create-only: immutable afterwards." },
       "date_applied": { "type": ["string", "null"], "description": "YYYY-MM-DD, optionally with HH:MM:SS, UTC — set only if already applied; otherwise update_progress owns the timeline." },
-      "next_action": { "type": ["string", "null"], "description": "Specific pending task when action_state requires user action ('ball_in_our_court'). Forced NULL for 'awaiting_reply' (a state that waits on them has no pending task of ours)." }
+      "next_action": { "type": ["string", "null"], "description": "Specific pending task when action_state requires user action ('our_turn'). Forced NULL for 'their_turn' (a state that waits on them has no pending task of ours)." }
     },
     "required": [
       "company_name",

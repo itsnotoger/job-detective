@@ -190,7 +190,7 @@ async fn progress_live_state_forces_outcome_null() {
     let app_id = forest.seed_app(AppSeed::new("Flow Live Co").action_state("closed").outcome("rejected")).await;
     let marker = mock::app_write(
         "update_progress",
-        &json!({ "application_id": app_id, "note": "They replied after all", "action_state": "ball_in_our_court" }),
+        &json!({ "application_id": app_id, "note": "They replied after all", "action_state": "our_turn" }),
     );
     let forest = forest
         .grow(
@@ -202,7 +202,7 @@ async fn progress_live_state_forces_outcome_null() {
         .await;
 
     let row = app_row(&forest, &app_id).await;
-    asserts::field(&row, "/action_state", &json!("ball_in_our_court"));
+    asserts::field(&row, "/action_state", &json!("our_turn"));
     assert_eq!(row["outcome"], Value::Null, "live states erase the outcome (the CHECK invariant)");
     asserts::field(&row, "/revision", &json!(2));
 }

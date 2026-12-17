@@ -143,33 +143,11 @@ async fn seed_app_full(
 async fn seed_stale_set(pool: &sqlx::SqlitePool, marker: &str) -> Vec<String> {
     let today = Utc::now().format("%Y-%m-%d").to_string();
     let ids: Vec<String> = (1..=4).map(|i| format!("{marker}-stale-{i}")).collect();
-    seed_app_full(
-        pool,
-        &ids[0],
-        "staleness co",
-        "role one",
-        "ball_in_our_court",
-        5.0,
-        "scheduled",
-        Some("2020-01-01"),
-        1,
-    )
-    .await;
-    seed_app_full(pool, &ids[1], "staleness co", "role two", "ball_in_our_court", 5.0, "scheduled", Some(&today), 2)
+    seed_app_full(pool, &ids[0], "staleness co", "role one", "our_turn", 5.0, "scheduled", Some("2020-01-01"), 1).await;
+    seed_app_full(pool, &ids[1], "staleness co", "role two", "our_turn", 5.0, "scheduled", Some(&today), 2).await;
+    seed_app_full(pool, &ids[2], "staleness co", "role three", "their_turn", 5.0, "scheduled", Some("2020-01-01"), 3)
         .await;
-    seed_app_full(
-        pool,
-        &ids[2],
-        "staleness co",
-        "role three",
-        "awaiting_reply",
-        5.0,
-        "scheduled",
-        Some("2020-01-01"),
-        3,
-    )
-    .await;
-    seed_app_full(pool, &ids[3], "staleness co", "role four", "ball_in_our_court", 5.0, "scheduled", None, 4).await;
+    seed_app_full(pool, &ids[3], "staleness co", "role four", "our_turn", 5.0, "scheduled", None, 4).await;
     ids
 }
 
@@ -578,7 +556,7 @@ async fn app_query_needs_input_composition() {
     let _guard = AppSeedGuard::new(marker.clone());
     let ids = seed_stale_set(&pool, &marker).await;
 
-    let query = json!({"action_state": ["ball_in_our_court"], "date_last_activity_older_than_days": 7});
+    let query = json!({"action_state": ["our_turn"], "date_last_activity_older_than_days": 7});
     let block = run_query_tool_turn(
         "App Query Needs Input Composition",
         &format!("Who needs a nudge? {}", mock::app_query(&query.to_string())),
@@ -588,5 +566,5 @@ async fn app_query_needs_input_composition() {
     let content = block["content"].as_str().expect("tool_result content is a string");
     let (_, detail) = split_query_result(content);
 
-    assert_eq!(app_ids(&detail), vec![ids[0].clone()], "only the stale ball_in_our_court row needs input");
+    assert_eq!(app_ids(&detail), vec![ids[0].clone()], "only the stale our_turn row needs input");
 }

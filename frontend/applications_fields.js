@@ -12,8 +12,8 @@
 /** @type {Array<string>} */
 const APPS_ACTION_STATES = [
 	"to_apply",
-	"ball_in_our_court",
-	"awaiting_reply",
+	"our_turn",
+	"their_turn",
 	"closed",
 	"reopened",
 ];
