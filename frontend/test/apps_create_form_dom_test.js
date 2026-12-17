@@ -84,6 +84,8 @@ const sentRequests = [];
 let detailFetchGate = null;
 /** @type {number | null} */
 let detailFetchFailStatus = null;
+/** @type {number | null} */
+let putFailStatus = null;
 /** @type {unknown | null} */
 let detailFetchBodyOverride = null;
 
@@ -134,12 +136,21 @@ globalThis.fetch = (
 	} else {
 		body = {};
 	}
-	const failStatus =
-		detailFetchFailStatus !== null &&
+	let failStatus = 200;
+	if (
 		path === "/applications/a1" &&
-		method === "GET"
-			? detailFetchFailStatus
-			: 200;
+		method === "GET" &&
+		detailFetchFailStatus !== null
+	) {
+		failStatus = detailFetchFailStatus;
+	}
+	if (
+		path === "/applications/a1" &&
+		method === "PUT" &&
+		putFailStatus !== null
+	) {
+		failStatus = putFailStatus;
+	}
 	const responsePromise = Promise.resolve(
 		new Response(JSON.stringify(body), {
 			status: failStatus,
@@ -540,6 +551,54 @@ Deno.test("handleAppsSave: tristate wire + observed_revision write-guard handsha
 	}
 });
 
+Deno.test("save failure renders in the bottom edit-error slot beside Save/Cancel, not the top detail banner", async () => {
+	resetAppsSlot();
+	const slot = JD.state.applications;
+	slot.selectedId = "a1";
+	slot.detailStatus = "done";
+	slot.detail = APP_DETAIL_FIXTURE;
+	putFailStatus = 400;
+
+	openDetailEdit();
+	const form = doc.getElementById("apps-detail-edit-form");
+	if (!form)
+		throw new Error("harness: #apps-detail-edit-form missing from index.html");
+	const companyInput = /** @type {HTMLInputElement | null} */ (
+		form.querySelector('[name="company_name"]')
+	);
+	if (!companyInput) throw new Error("harness: company_name control missing");
+	companyInput.value = "NewCo";
+
+	await handleAppsSave(
+		/** @type {Event} */ (/** @type {unknown} */ ({ preventDefault() {} })),
+	);
+
+	if (!slot.editError.includes("400")) {
+		throw new Error(
+			`FAIL: a failed save must surface the raw backend error in slot.editError, got ${JSON.stringify(slot.editError)}`,
+		);
+	}
+	if (slot.detailError !== "") {
+		throw new Error(
+			`FAIL: a save error must not land in the top detail banner (slot.detailError), got ${JSON.stringify(slot.detailError)}`,
+		);
+	}
+	const editErr = doc.getElementById("apps-edit-error");
+	const detailErr = doc.getElementById("apps-detail-error");
+	if (!editErr || !detailErr)
+		throw new Error("harness: edit/detail error elements missing");
+	if (editErr.hidden || !editErr.innerText.includes("400")) {
+		throw new Error(
+			`FAIL: #apps-edit-error must be visible with the raw save error, got hidden=${editErr.hidden} text=${JSON.stringify(editErr.innerText)}`,
+		);
+	}
+	if (!detailErr.hidden) {
+		throw new Error(
+			`FAIL: #apps-detail-error must stay hidden for a save failure, got text=${JSON.stringify(detailErr.innerText)}`,
+		);
+	}
+});
+
 // --- Chip-navigation guards ---------------------------------------------------
 
 /** Puts JD.state.applications back to the pristine baseline (state.js shape). */
@@ -567,6 +626,7 @@ function resetAppsSlot() {
 	confirmSnaps.length = 0;
 	detailFetchGate = null;
 	detailFetchFailStatus = null;
+	putFailStatus = null;
 	detailFetchBodyOverride = null;
 }
 
