@@ -283,6 +283,18 @@ pub async fn execute_tool(
             Ok(format!("{marker}\n{detail}"))
         }
         "query_applications" => {
+            const ACCEPTED_QUERY_KEYS: [&str; 3] = ["filters", "linked_only", "order_by"];
+            if let serde_json::Value::Object(map) = input {
+                let unknown: Vec<&str> =
+                    map.keys().map(String::as_str).filter(|k| !ACCEPTED_QUERY_KEYS.contains(k)).collect();
+                if !unknown.is_empty() {
+                    return Err(AppError::ValidationError(format!(
+                        "query_applications: unknown input key(s): {} — accepted top-level keys: {}",
+                        unknown.join(", "),
+                        ACCEPTED_QUERY_KEYS.join(", ")
+                    )));
+                }
+            }
             let linked_only = input.get("linked_only").and_then(|v| v.as_bool()).unwrap_or(false);
             let query: ApplicationQuery = match input.get("filters") {
                 Some(v) if v.is_object() => serde_json::from_value(v.clone())
