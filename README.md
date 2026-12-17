@@ -34,7 +34,7 @@ Stay tuned for future developments!
 ### Quick Start
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/itsnotoger/job-detective.git
 
 cd job-detective
 
