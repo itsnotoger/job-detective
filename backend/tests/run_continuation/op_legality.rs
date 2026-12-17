@@ -1,9 +1,10 @@
+use reqwest::StatusCode;
 use sqlx::sqlite::SqlitePool;
 
 use crate::testkit::mock;
 use crate::testkit::{
-    get_db_pool, seed_childless_u, seed_conversation, BranchOp, DeleteMode, Forest, ForestGrow, TreeSpec,
-    MOCK_CONTINUATION_CONTENT,
+    asserts, get_db_pool, get_json_status, post_json_status, post_run_stream, seed_childless_u, seed_conversation,
+    BranchOp, DeleteMode, Forest, ForestGrow, TreeSpec, MOCK_CONTINUATION_CONTENT,
 };
 
 async fn count_children(pool: &SqlitePool, parent_id: &str) -> i64 {
@@ -194,6 +195,84 @@ async fn fork_rejects_childless_u_forking_point() {
         "names why it is not a legal forking point (not a divergence point): {resp}"
     );
     assert!(err.contains("continue"), "names the escape hatch (`continue` to start it): {resp}");
+}
+
+/// Needs raw HTTP: the tree DSL's labelers reject an intermediate assistant
+/// role (A1 sits mid-chain), and the DSL must not be hacked around.
+#[tokio::test]
+async fn fork_rejects_mid_run_a_forking_point() {
+    let pool = get_db_pool().await;
+    let forest = Forest::fresh().await;
+    let client = &forest.client;
+    let base_url = &forest.base_url;
+    let (conv_id, _guard) = seed_conversation(&pool, "run_continuation").await;
+
+    let body = serde_json::json!({
+        "conversation_id": conv_id,
+        "message": mock::trunc(1),
+        "model_id": "mock-chat-v1",
+        "tools": [],
+        "generate_reasoning": true,
+    });
+    let lines = post_run_stream(client, &format!("{base_url}/"), &body).await;
+    assert_eq!(lines.len(), 7, "the trunc(1) chat yields 7 lines (U, st, A1, N1, st, A2 + final): {lines:?}");
+
+    let final_line =
+        lines.iter().find(|l| l.get("new_messages").is_some()).expect("the final line carries new_messages");
+    let new_messages = final_line["new_messages"].as_array().expect("new_messages is an array: {final_line}");
+    assert_eq!(new_messages.len(), 4, "new_messages has 4 nodes (U, A1, N1, A2): {final_line}");
+    let a1_id = new_messages[1]["id"].as_str().expect("A1 id is a string").to_string();
+    let n1_id = new_messages[2]["id"].as_str().expect("N1 id is a string").to_string();
+    assert_eq!(
+        new_messages[1]["stop_reason"],
+        serde_json::json!("max_tokens"),
+        "A1 is the truncated run head: {new_messages:?}"
+    );
+    assert_eq!(
+        new_messages[1]["run_id"], new_messages[2]["run_id"],
+        "A1 and N1 share the run's run_id: {new_messages:?}"
+    );
+
+    let (status, text) = get_json_status(client, &format!("{base_url}/conversations/{conv_id}")).await;
+    asserts::status(status, StatusCode::OK);
+    let conv: serde_json::Value = serde_json::from_str(&text).expect("conversation body is valid JSON");
+    let bvcv = conv["branch_viewed_child_variant"].clone();
+
+    let (status, text) = post_json_status(
+        client,
+        &format!("{base_url}/conversations/{conv_id}/fork"),
+        &serde_json::json!({
+            "forking_point_id": a1_id,
+            "branch_viewed_child_variant": bvcv,
+        }),
+    )
+    .await;
+
+    asserts::status(status, StatusCode::BAD_REQUEST);
+    assert!(text.contains("not a run tail"), "the 400 names why the fork point is illegal: {text}");
+    assert!(text.contains(&a1_id), "the 400 names the forking point: {text}");
+    assert!(text.contains(&format!("r_{a1_id}")), "the 400 names the fork point's run group: {text}");
+    assert!(text.contains(&n1_id), "the 400 names the later same-group member (the witness): {text}");
+}
+
+/// Insight-kind conversations are U-as-runs (see chat.rs persist_chat_unit0).
+#[tokio::test]
+async fn fork_rejects_u_whose_run_continues() {
+    let forest = Forest::fresh().await;
+
+    let spec = TreeSpec::new("fork_rej_u_run")
+        .root_user("hi")
+        .root_assy("first take")
+        .root_kind("insight")
+        .expect_fork_rejected("$root_user", "not a run tail");
+    let forest = forest.grow(spec).await;
+
+    let resp = forest.op_response("$root_user_fork_rejected_0").expect("the rejected fork op response is recorded");
+    let err = resp["error"].as_str().unwrap_or_default();
+    assert!(err.contains("not a run tail"), "names why the U is not a legal forking point: {resp}");
+
+    let tree = forest.first_tree();
+    tree.assert_same_run("$root_user", &["$root_notice"]);
 }
 
 #[tokio::test]
