@@ -58,10 +58,9 @@ function buildGateSkeleton() {
 	status.className = "gate-status";
 	const title = document.createElement("span");
 	title.className = "gate-title-down";
-	status.append(title);
-
-	const indicators = document.createElement("div");
+	const indicators = document.createElement("span");
 	indicators.className = "gate-indicators";
+	status.append(indicators, title);
 
 	const detail = document.createElement("div");
 	detail.className = "gate-detail";
@@ -78,7 +77,7 @@ function buildGateSkeleton() {
 	btn.type = "button";
 	footer.append(note, btn);
 
-	card.append(status, indicators, detail, help, footer);
+	card.append(status, detail, help, footer);
 	overlay.append(card);
 	document.body.append(overlay);
 	gateOverlay = overlay;

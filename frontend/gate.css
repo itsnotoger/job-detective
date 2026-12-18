@@ -24,6 +24,7 @@
 	border: 1px solid var(--jd-gray-200);
 	border-radius: 4px;
 	background: var(--jd-gray-25);
+	max-width: 50rem;
 }
 
 .gate-status {
@@ -103,29 +104,28 @@
 	background: var(--jd-red);
 }
 
-/* Reachability indicators: one filled chip per probed dependency (backend,
-   provider). Red = unreachable, green = reachable, using the app's fail/pass
-   color tokens (base.css). The provider probe runs through the backend, so
-   the backend-down gate marks both chips red. */
+/* Reachability chips mirror the applications table's stage-badge tokens (page-applications.css .apps-stage-passed/.apps-stage-failed). */
 .gate-indicators {
-	display: flex;
+	display: inline-flex;
+	align-items: center;
 	gap: var(--jd-sp-sm);
 }
 
 .gate-indicator {
-	font-size: var(--jd-fs-xs);
-	font-weight: 600;
-	color: #fff;
-	padding: 0.1rem var(--jd-sp-md);
+	font-size: var(--jd-fs-sm);
+	padding: 0 var(--jd-sp-sm);
+	border: 1px solid;
 	border-radius: 999px;
 }
 
 .gate-indicator.err {
-	background: var(--jd-red);
-	border: 1px solid var(--jd-red-dark);
+	color: var(--jd-red);
+	border-color: var(--jd-red);
+	background: var(--jd-red-bg);
 }
 
 .gate-indicator.ok {
-	background: var(--jd-green);
-	border: 1px solid var(--jd-green-dark);
+	color: var(--jd-green);
+	border-color: var(--jd-green);
+	background: var(--jd-green-bg);
 }
