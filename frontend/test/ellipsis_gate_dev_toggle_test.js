@@ -8,15 +8,6 @@ import {
 	Window as HappyDomWindow,
 } from "happy-dom";
 
-/**
- * ellipsis_gate_dev_toggle_test.js - the in-progress ellipsis must survive the
- * developer-mode toggle while a run is generating.
- *
- * Contract: T1 (gated-kind import) must FAIL on unfixed code and PASS once the
- * capture follows the generating run; T2 (regular chat, U run_id null) guards
- * that path so the fix cannot regress it.
- */
-
 // `window` === the global object (classic-script `window.X` assignments land on
 // the global, as in the browser); `document` === this test's happy-dom document.
 const win = new HappyDomWindow();
@@ -408,16 +399,20 @@ function assertEllipsis(label, expected) {
 }
 
 /**
- * Drives one complete new-chat generation against the controlled stream,
- * toggling developer mode after the assistant head row is placed.
  * @param {string} label
  * @param {JDConversationKind | undefined} pendingKind - the kind to arm before the send
+ * @param {"afterAHead" | "afterURow" | "afterKindsNotice"} [toggleMoment] - when to flip developer mode; the default keeps the original post-A-head timing
  */
-async function driveSendAndToggle(label, pendingKind) {
+async function driveSendAndToggle(
+	label,
+	pendingKind,
+	toggleMoment = "afterAHead",
+) {
 	const convIdInput = /** @type {HTMLInputElement} */ (
 		document.getElementById("current-conversation-id")
 	);
 	convIdInput.value = "";
+	JD.state.activePath.length = 0;
 	JD.state.pendingConversationKind = pendingKind;
 
 	const sendPromise = window.sendMessage(`send ${label}`);
@@ -443,6 +438,10 @@ async function driveSendAndToggle(label, pendingKind) {
 	await waitForState("the U row to be placed", () => {
 		return mint.uId in JD.state.messageById;
 	});
+	if (toggleMoment === "afterURow") {
+		setDeveloperMode(true);
+		assertEllipsis(`${label}: the ellipsis survives the dev-mode toggle`, true);
+	}
 	const nId = mint.nId;
 	if (nId !== null) {
 		enqueueStreamLine({
@@ -453,6 +452,13 @@ async function driveSendAndToggle(label, pendingKind) {
 		await waitForState("the kind notice to be placed", () => {
 			return nId in JD.state.messageById;
 		});
+		if (toggleMoment === "afterKindsNotice") {
+			setDeveloperMode(true);
+			assertEllipsis(
+				`${label}: the ellipsis survives the dev-mode toggle`,
+				true,
+			);
+		}
 	}
 	enqueueStreamLine({
 		type: "message",
@@ -463,8 +469,10 @@ async function driveSendAndToggle(label, pendingKind) {
 		return mint.aId in JD.state.messageById;
 	});
 
-	setDeveloperMode(true);
-	assertEllipsis(`${label}: the ellipsis survives the dev-mode toggle`, true);
+	if (toggleMoment === "afterAHead") {
+		setDeveloperMode(true);
+		assertEllipsis(`${label}: the ellipsis survives the dev-mode toggle`, true);
+	}
 
 	enqueueStreamLine({
 		conversation_id: mint.convId,
@@ -490,4 +498,12 @@ Deno.test("T1 gated kind (import): toggling developer mode mid-generation keeps 
 
 Deno.test("T2 regular chat: toggling developer mode mid-generation keeps the in-progress ellipsis", async () => {
 	await driveSendAndToggle("T2", undefined);
+});
+
+Deno.test("T3 gated kind (insight): toggling developer mode in the pre-assistant-head window keeps the in-progress ellipsis", async () => {
+	await driveSendAndToggle("T3", "insight", "afterURow");
+});
+
+Deno.test("T4 gated kind (insight): toggling developer mode after the kind notice keeps the in-progress ellipsis", async () => {
+	await driveSendAndToggle("T4", "insight", "afterKindsNotice");
 });

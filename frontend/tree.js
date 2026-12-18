@@ -284,10 +284,17 @@ function reapplyInProgressEllipsis() {
 	const tail = JD.state.messageById[tailPair[0]];
 	if (!tail) return;
 	if (isBranchingPoint(tail)) {
-		const head = JD.state.messageById[record.runId.slice(2)];
-		if (!head) return;
+		const runHead = JD.state.messageById[record.runId.slice(2)];
+		if (!runHead) return;
+		// gated kinds: the run head is the root U row itself until promotion (see state.js)
+		if (runHead.parent_id === null && runHead.run_id === record.runId) {
+			if (tail.run_id === record.runId) {
+				window.appendInProgressEllipsis();
+			}
+			return;
+		}
 		try {
-			const { anchor, topmost } = resolveRunAnchor(head);
+			const { anchor, topmost } = resolveRunAnchor(runHead);
 			const branchPoint = branchPointOf(anchor, topmost);
 			if (branchPoint.id === tail.id) {
 				window.appendInProgressEllipsis();
