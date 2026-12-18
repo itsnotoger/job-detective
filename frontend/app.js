@@ -277,8 +277,10 @@ function updateToolToggles() {
 		cb.checked =
 			forced || names.every((n) => JD.state.enabledTools.includes(n));
 		cb.disabled = forced;
-		cb.title = forced ? "required tool for this conversation kind" : "";
-		label.title = `${bag.description}\n\nTools: ${names.join(", ")}`;
+		const forcedNote = forced
+			? "\n\nrequired tool for this conversation kind"
+			: "";
+		label.title = `${bag.description}\n\nTools: ${names.join(", ")}${forcedNote}`;
 	}
 	for (const stale of existing.values()) stale.remove();
 }

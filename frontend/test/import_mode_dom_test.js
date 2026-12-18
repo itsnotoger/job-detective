@@ -183,7 +183,7 @@ const sendMessage = /** @type {(text: string) => Promise<boolean>} */ (
 );
 
 /** @param {string} bagName */
-function bagCheckbox(bagName) {
+function bagLabel(bagName) {
 	const label = doc.querySelector(
 		`#tool-toggles .tool-bag-toggle[data-bag-name="${bagName}"]`,
 	);
@@ -191,8 +191,13 @@ function bagCheckbox(bagName) {
 		throw new Error(
 			`FAIL: no toggle rendered for bag "${bagName}" (updateToolToggles keys labels by data-bag-name)`,
 		);
+	return /** @type {HTMLElement} */ (label);
+}
+
+/** @param {string} bagName */
+function bagCheckbox(bagName) {
 	const cb = /** @type {HTMLInputElement | null} */ (
-		label.querySelector("input")
+		bagLabel(bagName).querySelector("input")
 	);
 	if (!cb) throw new Error(`FAIL: bag "${bagName}" toggle has no checkbox`);
 	return cb;
@@ -201,6 +206,44 @@ function bagCheckbox(bagName) {
 /** @param {HTMLInputElement} cb */
 function cbState(cb) {
 	return `checked=${String(cb.checked)} disabled=${String(cb.disabled)} title=${JSON.stringify(cb.title)}`;
+}
+
+/**
+ * @param {string} bagName
+ * @param {boolean} forced
+ */
+function assertMergedTooltip(bagName, forced) {
+	const bag = TOOL_BAGS.find((b) => b.name === bagName);
+	if (!bag) throw new Error(`harness: no fixture bag "${bagName}"`);
+	const title = bagLabel(bagName).title;
+	if (!title.includes(bag.description)) {
+		throw new Error(
+			`FAIL: bag ${bagName}'s label tooltip must carry its description, got ${JSON.stringify(title)}`,
+		);
+	}
+	const toolNames = bag.tools.map((t) => t.name);
+	if (!title.includes(`Tools: ${toolNames.join(", ")}`)) {
+		throw new Error(
+			`FAIL: bag ${bagName}'s label tooltip must list its tools, got ${JSON.stringify(title)}`,
+		);
+	}
+	if (forced) {
+		if (!title.includes("required tool for this conversation kind")) {
+			throw new Error(
+				`FAIL: the forced ${bagName} bag's label tooltip must carry the forced explanation, got ${JSON.stringify(title)}`,
+			);
+		}
+	} else if (title.includes("required tool for this conversation kind")) {
+		throw new Error(
+			`FAIL: the unforced ${bagName} bag's label tooltip carries no forced explanation, got ${JSON.stringify(title)}`,
+		);
+	}
+	const cb = bagCheckbox(bagName);
+	if (cb.title !== "") {
+		throw new Error(
+			`FAIL: bag ${bagName}'s checkbox carries no tooltip of its own (the control is one hover target), got ${JSON.stringify(cb.title)}`,
+		);
+	}
 }
 
 function resetViewport() {
@@ -239,11 +282,7 @@ Deno.test("startup: default_off bags seed unchecked, every other bag seeds check
 			`FAIL: the default_off Onboarding bag must render ENABLED (user-controlled) at startup, got ${cbState(onboardingCb)}`,
 		);
 	}
-	if (onboardingCb.title !== "") {
-		throw new Error(
-			`FAIL: an unforced bag carries no forced tooltip, got ${JSON.stringify(onboardingCb.title)}`,
-		);
-	}
+	assertMergedTooltip("Onboarding", false);
 	for (const bagName of ["Applications", "Calibration", "Insights"]) {
 		const cb = bagCheckbox(bagName);
 		if (!cb.checked) {
@@ -324,11 +363,7 @@ Deno.test("launcher: #apps-import-btn click arms the import kind, starts a new c
 				`FAIL: the ${bagName} bag is forced for the import kind and must render DISABLED, got ${cbState(cb)}`,
 			);
 		}
-		if (cb.title !== "required tool for this conversation kind") {
-			throw new Error(
-				`FAIL: the forced ${bagName} bag must carry the forced tooltip, got ${JSON.stringify(cb.title)}`,
-			);
-		}
+		assertMergedTooltip(bagName, true);
 	}
 	for (const bagName of ["Applications", "Calibration"]) {
 		const cb = bagCheckbox(bagName);
@@ -337,6 +372,7 @@ Deno.test("launcher: #apps-import-btn click arms the import kind, starts a new c
 				`FAIL: the ${bagName} bag is not forced for the import kind and must stay user-controlled, got ${cbState(cb)}`,
 			);
 		}
+		assertMergedTooltip(bagName, false);
 	}
 	// The override is a view-scoped computation only: the user's toggle state
 	// is never mutated by it (state.js contract).
@@ -414,15 +450,13 @@ Deno.test("viewed kind: the open-conversation input resolves the forced bags per
 						`FAIL: bag ${bag.name} must be forced (checked + disabled) for kind ${JSON.stringify(convIdInput?.value && JD.state.conversations[0]?.kind)}, got ${cbState(cb)}`,
 					);
 				}
-				if (cb.title !== "required tool for this conversation kind") {
-					throw new Error(
-						`FAIL: the forced ${bag.name} bag must carry the forced tooltip, got ${JSON.stringify(cb.title)}`,
-					);
-				}
+				assertMergedTooltip(bag.name, true);
 			} else if (cb.disabled) {
 				throw new Error(
 					`FAIL: bag ${bag.name} must stay user-controlled for the viewed kind, got ${cbState(cb)}`,
 				);
+			} else {
+				assertMergedTooltip(bag.name, false);
 			}
 		}
 	}
