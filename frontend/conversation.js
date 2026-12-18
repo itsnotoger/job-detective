@@ -441,6 +441,9 @@ async function sendMessage(text, onDispatch) {
 					if (row.role === "user") {
 						// DB confirmation: the user row is committed before it is relayed (persist_chat_unit0).
 						window.setMessageInputValue("");
+						// Seed the ellipsis gate's anchor (tree.js reapplyInProgressEllipsis): a regular
+						// chat's U row carries no run_id, so the gate has no run record until the A head.
+						JD.state.activeGenerationAnchor[adoptedId] = row.id;
 					}
 					if (row.run_id) {
 						setActiveGenerationRun(adoptedId, row.run_id);

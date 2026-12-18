@@ -507,3 +507,7 @@ Deno.test("T3 gated kind (insight): toggling developer mode in the pre-assistant
 Deno.test("T4 gated kind (insight): toggling developer mode after the kind notice keeps the in-progress ellipsis", async () => {
 	await driveSendAndToggle("T4", "insight", "afterKindsNotice");
 });
+
+Deno.test("T5 regular chat: toggling developer mode in the pre-assistant-head window keeps the in-progress ellipsis", async () => {
+	await driveSendAndToggle("T5", undefined, "afterURow");
+});
