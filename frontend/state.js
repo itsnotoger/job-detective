@@ -114,10 +114,10 @@ window.JD = { state };
 // that kind is in the viewport. View-time computation only: JD.state.enabledTools
 // (the user's real toggle state) is NEVER mutated, so the override lifts when
 // navigating elsewhere. Values are the backend's display bag names (capitalize_first
-// of the bag dir name, backend/src/tools.rs), not the dir names. 'insight' is
-// deliberately absent: the insight flow keeps its user-controlled toggle.
+// of the bag dir name, backend/src/tools.rs), not the dir names.
 const KIND_FORCED_BAGS =
 	/** @type {Partial<Record<JDConversationKind, ReadonlyArray<string>>>} */ ({
+		insight: ["Insights"],
 		import: ["Onboarding", "Insights"],
 		onboarding: ["Onboarding"],
 	});

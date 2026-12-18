@@ -436,12 +436,11 @@ Deno.test("viewed kind: the open-conversation input resolves the forced bags per
 	updateToolToggles();
 	assertForced(["Onboarding"]);
 
-	// chat and insight force nothing ('insight' is deliberately absent from
-	// KIND_FORCED_BAGS: the insight flow keeps its user-controlled toggle).
-	JD.state.conversations[0].kind = "chat";
-	updateToolToggles();
-	assertForced([]);
 	JD.state.conversations[0].kind = "insight";
+	updateToolToggles();
+	assertForced(["Insights"]);
+
+	JD.state.conversations[0].kind = "chat";
 	updateToolToggles();
 	assertForced([]);
 
