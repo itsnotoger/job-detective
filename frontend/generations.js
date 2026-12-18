@@ -42,9 +42,7 @@ function isConversationGenerating(conversationId) {
  * @param {string} runId
  */
 function setActiveGenerationRun(conversationId, runId) {
-	if (!JD.state.activeGenerationRun[conversationId]) {
-		JD.state.activeGenerationRun[conversationId] = { runId };
-	}
+	JD.state.activeGenerationRun[conversationId] = { runId };
 }
 
 /**

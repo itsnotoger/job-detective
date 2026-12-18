@@ -19,11 +19,14 @@ const state = {
 	//   survives reload): the poll wholesale-replaces it, the stream's terminal
 	//   line is its AUTHORITATIVE delete, a syncConversation seeds it from its
 	//   OWN response (no open-flash); op finallys NEVER delete it.
-	// - activeGenerationRun (the ellipsis gate's run discriminator): set at the
-	//   op's ADOPTION (branch: the provisional node's run id; chat/continue: the
-	//   first relayed row carrying one), re-seeded by attach-replay after reload;
-	//   the poll never touches it; the runId is stable across promotion (the
-	//   backend reuses the node id at persist_head).
+	// - activeGenerationRun (the ellipsis gate's run discriminator): last-wins
+	//   on every relayed row carrying a run id (branch: set at adoption from
+	//   the provisional node; chat/continue: gated kinds relay a stamped U row
+	//   and kind-notice N row - both run_id r_{u_id} - before the assistant
+	//   head, so set-once would pin the U run and the gate would then reject
+	//   the head's tail), re-seeded by attachStream's replayed rows after
+	//   reload; the poll never touches it; the runId is stable across promotion
+	//   (the backend reuses the node id at persist_head).
 	// - inflightOps: pure concurrency control (per-op guards + Send-button
 	//   disable read it); nothing generation-shaped reads it.
 	inflightGenerations: {}, // per-conversation generation-in-flight (send/continue/branch)
