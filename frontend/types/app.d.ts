@@ -15,6 +15,7 @@ declare function setSendEnabled(enabled: boolean): void;
  * raw error text. Polled by the connection gate while the backend is down.
  */
 declare function checkConnectivity(): Promise<JDConnectivityResult>;
+declare function checkProviderConnectivity(): Promise<JDProviderProbeResult>;
 /**
  * The single write channel for the composer field: native field-sizing
  * (chat.css) owns the box; never add JS height code.
@@ -48,6 +49,7 @@ declare interface Window {
 	 */
 	__JD_SETUP_MISSING__: boolean;
 	checkConnectivity(): Promise<JDConnectivityResult>;
+	checkProviderConnectivity(): Promise<JDProviderProbeResult>;
 	createNewConversation(): void;
 	resetConversationState(): void;
 	setConnectivity(status: "checking" | "ok" | "err", detail: string): void;

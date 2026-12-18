@@ -101,5 +101,31 @@
 	height: 10px;
 	border-radius: 50%;
 	background: var(--jd-red);
-	flex: none;
+}
+
+/* Reachability indicators: one filled chip per probed dependency (backend,
+   provider). Red = unreachable, green = reachable, using the app's fail/pass
+   color tokens (base.css). The provider probe runs through the backend, so
+   the backend-down gate marks both chips red. */
+.gate-indicators {
+	display: flex;
+	gap: var(--jd-sp-sm);
+}
+
+.gate-indicator {
+	font-size: var(--jd-fs-xs);
+	font-weight: 600;
+	color: #fff;
+	padding: 0.1rem var(--jd-sp-md);
+	border-radius: 999px;
+}
+
+.gate-indicator.err {
+	background: var(--jd-red);
+	border: 1px solid var(--jd-red-dark);
+}
+
+.gate-indicator.ok {
+	background: var(--jd-green);
+	border: 1px solid var(--jd-green-dark);
 }
