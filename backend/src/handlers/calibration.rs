@@ -264,6 +264,7 @@ mod tests {
             api_key: "test".to_string(),
             api_url: "http://localhost:1234".to_string(),
             chat_path_override: None,
+            models_path_override: None,
             provider_type: crate::db::ProviderType::Mock,
             max_completion_tokens: crate::llm::DEFAULT_MAX_COMPLETION_TOKENS,
             thinking_budget_tokens: crate::llm::anthropic::DEFAULT_THINKING_BUDGET_TOKENS,

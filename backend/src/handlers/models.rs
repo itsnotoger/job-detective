@@ -131,7 +131,7 @@ pub async fn get_models(
     }
 
     let base = state.api_url.parse::<url::Url>().map_err(QueryError::InvalidApiUrl)?;
-    let url = base.join(state.provider_type.models_path()).map_err(QueryError::InvalidApiUrl)?;
+    let url = base.join(state.models_path()).map_err(QueryError::InvalidApiUrl)?;
     let url_str = url.to_string();
 
     let mut request = state.client.get(url);
@@ -293,6 +293,14 @@ mod tests {
     }
 
     #[test]
+    fn join_is_slash_form_invariant_for_host_root_base() {
+        let base = url::Url::parse("https://generativelanguage.googleapis.com").unwrap();
+        let expected = "https://generativelanguage.googleapis.com/v1beta/openai/models";
+        assert_eq!(base.join("/v1beta/openai/models").unwrap().as_str(), expected);
+        assert_eq!(base.join("v1beta/openai/models").unwrap().as_str(), expected);
+    }
+
+    #[test]
     fn missing_id_is_loud() {
         let raw: serde_json::Value = serde_json::from_str(r#"{"data":[{"object":"model"}]}"#).unwrap();
         let err = match parse_models(&raw, "Local", "http://test/v1/models") {
@@ -318,6 +326,7 @@ mod tests {
             api_key: "test".to_string(),
             api_url: "http://127.0.0.1:1".to_string(),
             chat_path_override: None,
+            models_path_override: None,
             provider_type: crate::db::ProviderType::OpenAiCompatible,
             max_completion_tokens: crate::llm::DEFAULT_MAX_COMPLETION_TOKENS,
             thinking_budget_tokens: crate::llm::anthropic::DEFAULT_THINKING_BUDGET_TOKENS,

@@ -60,7 +60,7 @@ impl ProviderType {
     /// handler parses the superset of both (see
     /// `handlers::models::parse_models`).
     /// Leading slash is optional — `Url::join()` handles both.
-    pub fn models_path(&self) -> &str {
+    pub fn models_path(&self) -> &'static str {
         match self {
             Self::AnthropicCompatible => "v1/models",
             Self::OpenAiCompatible => "v1/models",
@@ -79,6 +79,13 @@ pub fn effective_chat_path(provider: ProviderType, override_path: Option<&str>) 
     }
 }
 
+pub fn effective_models_path(provider: ProviderType, override_path: Option<&str>) -> &str {
+    match override_path.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(path) => path,
+        None => provider.models_path(),
+    }
+}
+
 pub struct AppState {
     pub db: SqlitePool,
     pub db_ro: SqlitePool,
@@ -87,6 +94,7 @@ pub struct AppState {
     pub provider_type: ProviderType,
     /// `CHAT_PATH` override (see [`effective_chat_path`]).
     pub chat_path_override: Option<String>,
+    pub models_path_override: Option<String>,
     pub max_completion_tokens: u64,
     pub thinking_budget_tokens: u64,
     pub client: reqwest::Client,
@@ -101,6 +109,10 @@ impl AppState {
     /// See [`effective_chat_path`].
     pub fn chat_path(&self) -> &str {
         effective_chat_path(self.provider_type, self.chat_path_override.as_deref())
+    }
+
+    pub fn models_path(&self) -> &str {
+        effective_models_path(self.provider_type, self.models_path_override.as_deref())
     }
 }
 
@@ -225,7 +237,7 @@ pub async fn bump_node_revision(tx: &mut SqliteConnection, node_id: &str) -> App
 
 #[cfg(test)]
 mod tests {
-    use super::{effective_chat_path, ProviderType};
+    use super::{effective_chat_path, effective_models_path, ProviderType};
 
     #[test]
     fn provider_type_from_str() {
@@ -260,6 +272,29 @@ mod tests {
             assert_eq!(effective_chat_path(provider, Some("")), provider.chat_path());
             assert_eq!(effective_chat_path(provider, Some("   ")), provider.chat_path());
             assert_eq!(effective_chat_path(provider, None), provider.chat_path());
+        }
+    }
+
+    #[test]
+    fn models_path_defaults_per_provider_type() {
+        for provider in [ProviderType::OpenAiCompatible, ProviderType::Mock, ProviderType::AnthropicCompatible] {
+            assert_eq!(effective_models_path(provider, None), "v1/models");
+        }
+    }
+
+    #[test]
+    fn models_path_override_wins_for_every_provider_type() {
+        for provider in [ProviderType::OpenAiCompatible, ProviderType::Mock, ProviderType::AnthropicCompatible] {
+            assert_eq!(effective_models_path(provider, Some("/v1beta/openai/models")), "/v1beta/openai/models");
+        }
+    }
+
+    #[test]
+    fn models_path_override_empty_or_whitespace_falls_back_to_default() {
+        for provider in [ProviderType::OpenAiCompatible, ProviderType::Mock, ProviderType::AnthropicCompatible] {
+            assert_eq!(effective_models_path(provider, Some("")), provider.models_path());
+            assert_eq!(effective_models_path(provider, Some("   ")), provider.models_path());
+            assert_eq!(effective_models_path(provider, None), provider.models_path());
         }
     }
 }
