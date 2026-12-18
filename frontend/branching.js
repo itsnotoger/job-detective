@@ -250,8 +250,6 @@ async function forkConversation(messageId) {
 
 		const data = await response.json();
 
-		JD.state.bvcv = data.branch_viewed_child_variant;
-
 		await showConversation(data.id, "");
 
 		window.fetchConversations();
