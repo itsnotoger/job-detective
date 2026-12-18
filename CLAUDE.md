@@ -78,6 +78,7 @@ Job Detective is a local-first full-stack LLM harness designed to help users ana
   - Canonical method of running migrations is through `setup.sh` (end users would use this flow)
   - Creating new table: update above (Architecture) table list, update `query_sql` tool's table whitelist, update `test-setup.sh`
   - DEFAULT values: Generally avoid. Default means the value can be accidentally omitted and results in unintended values. Only use defaults when you genuinely never want to initialize a custom value.
+  - Setup commonly fails due to applied migration's SHA-384 mismatching, especially after comment rewording
 - When encountering a bug, first aim to create a test that exposes it, *before* you try to fix it. The test should fail correctly before a fix is attempted. Indefinite hanging does not count as red
 - Builds: If a backend is currently running, blocking your build, just kill it
 - Integration tests use a custom-built tree DSL to create and validate branching conversations
