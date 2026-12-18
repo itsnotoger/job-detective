@@ -32,7 +32,16 @@ async function showConversation(conversationId, modelId) {
 		document.getElementById("current-conversation-id")
 	);
 	const outgoingConvId = outgoingConvIdEl?.value ?? "";
-	if (outgoingConvId && outgoingConvId !== conversationId) {
+	// Skip the outgoing persist while the outgoing conversation is generating:
+	// its chat send already persisted the post-send map server-side (chat.rs
+	// post_op), and the local JD.state.bvcv is stale during generation (the
+	// send commits new branching points the local map does not know yet), so
+	// PUTting it can fail the backend's dense-bvcv validation.
+	if (
+		outgoingConvId &&
+		outgoingConvId !== conversationId &&
+		!window.isConversationGenerating(outgoingConvId)
+	) {
 		await window.persistViewNow(outgoingConvId);
 	}
 
