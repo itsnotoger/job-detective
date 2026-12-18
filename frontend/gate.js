@@ -7,8 +7,10 @@ const GATE_POLL_MS = 2000;
 
 /** @type {HTMLElement | null} */
 let gateOverlay = null;
-/** @type {HTMLElement | null} */
-let gateDetailEl = null;
+/** @type {{ title: HTMLElement, detail: HTMLElement, help: HTMLElement, note: HTMLElement, btn: HTMLElement, indicators: HTMLElement } | null} */
+let gateParts = null;
+/** @type {JDGateState | null} */
+let gateState = null;
 /** @type {ReturnType<typeof setInterval> | null} */
 let gatePollTimer = null;
 let gatePollInFlight = false;
@@ -18,35 +20,34 @@ let gateLiftPromise = null;
 let gateLiftResolve = null;
 
 /**
- * @param {"setup-missing" | "backend-down"} state
+ * @param {JDGateState} state
  * @param {string} [detail]
  * @returns {Promise<void>}
  */
 function mountConnectionGate(state, detail) {
 	if (gateOverlay) {
-		if (gateDetailEl && typeof detail === "string") {
-			gateDetailEl.textContent = detail;
+		if (state === "backend-down" || state === "provider-unreachable") {
+			swapGateContent(state, detail ?? "");
 		}
-		return state === "backend-down"
-			? (gateLiftPromise ?? Promise.resolve())
-			: Promise.resolve();
+		return state === "setup-missing"
+			? Promise.resolve()
+			: (gateLiftPromise ?? Promise.resolve());
 	}
 	if (state === "setup-missing") {
 		mountSetupGate();
 		return Promise.resolve();
 	}
-	mountBackendDownGate(detail ?? "");
+	gateState = state;
+	buildGateSkeleton();
 	gateLiftPromise = new Promise((resolve) => {
 		gateLiftResolve = resolve;
 	});
 	gatePollTimer = setInterval(gatePollTick, GATE_POLL_MS);
+	applyStateCopy(state, detail ?? "");
 	return gateLiftPromise;
 }
 window.mountConnectionGate = mountConnectionGate;
 
-/**
- * @returns {{ title: HTMLElement, detail: HTMLElement, help: HTMLElement, note: HTMLElement, btn: HTMLElement }}
- */
 function buildGateSkeleton() {
 	const overlay = document.createElement("div");
 	overlay.id = "connection-gate";
@@ -55,11 +56,12 @@ function buildGateSkeleton() {
 
 	const status = document.createElement("div");
 	status.className = "gate-status";
-	const dot = document.createElement("span");
-	dot.className = "err-dot";
 	const title = document.createElement("span");
 	title.className = "gate-title-down";
-	status.append(dot, title);
+	status.append(title);
+
+	const indicators = document.createElement("div");
+	indicators.className = "gate-indicators";
 
 	const detail = document.createElement("div");
 	detail.className = "gate-detail";
@@ -76,16 +78,31 @@ function buildGateSkeleton() {
 	btn.type = "button";
 	footer.append(note, btn);
 
-	card.append(status, detail, help, footer);
+	card.append(status, indicators, detail, help, footer);
 	overlay.append(card);
 	document.body.append(overlay);
 	gateOverlay = overlay;
-	gateDetailEl = detail;
-	return { title, detail, help, note, btn };
+	gateParts = { title, detail, help, note, btn, indicators };
+	return gateParts;
+}
+
+/**
+ * @param {string} label
+ * @param {"err" | "ok"} tone
+ */
+function makeIndicator(label, tone) {
+	const chip = document.createElement("span");
+	chip.className = `gate-indicator ${tone}`;
+	chip.textContent = label;
+	return chip;
 }
 
 function mountSetupGate() {
-	const { title, detail, help, note, btn } = buildGateSkeleton();
+	const { title, detail, help, note, btn, indicators } = buildGateSkeleton();
+	indicators.remove();
+	const dot = document.createElement("span");
+	dot.className = "err-dot";
+	title.before(dot);
 	title.textContent = "Job Detective isn't set up yet";
 	detail.textContent =
 		window.__JD_CONFIG__ === undefined
@@ -103,34 +120,65 @@ function mountSetupGate() {
 }
 
 /**
+ * @param {"backend-down" | "provider-unreachable"} state
  * @param {string} detail
  */
-function mountBackendDownGate(detail) {
-	const { title, detail: detailEl, help, note, btn } = buildGateSkeleton();
-	title.textContent = "Backend unreachable";
-	detailEl.textContent = detail;
-	help.innerHTML =
-		"Start the backend from the project root:<br>" +
-		"<code>cd backend</code><br>" +
-		"<code>cargo run</code><br>" +
-		"This page picks it up automatically — no reload needed.";
-	note.textContent = "Retrying every 2s…";
-	btn.textContent = "Retry now";
-	btn.onclick = () => {
+function applyStateCopy(state, detail) {
+	if (!gateParts) return;
+	gateParts.detail.textContent = detail;
+	gateParts.indicators.replaceChildren(
+		makeIndicator("Backend", state === "backend-down" ? "err" : "ok"),
+		makeIndicator("Provider", "err"),
+	);
+	if (state === "backend-down") {
+		gateParts.title.textContent = "Backend unreachable";
+		gateParts.help.innerHTML =
+			"Start the backend from the project root:<br>" +
+			"<code>cd backend</code><br>" +
+			"<code>cargo run</code><br>" +
+			"This page picks it up automatically — no reload needed.";
+	} else {
+		gateParts.title.textContent = "Provider unreachable";
+		gateParts.help.innerHTML =
+			"Make sure the provider is running, or fix its config in <code>backend/.env.local</code>:<br>" +
+			"<code>BASE_URL</code> / <code>API_KEY</code> / <code>PROVIDER_TYPE</code><br>" +
+			"This page picks it up automatically — no reload needed.";
+	}
+	gateParts.note.textContent = "Retrying every 2s…";
+	gateParts.btn.textContent = "Retry now";
+	gateParts.btn.onclick = () => {
 		gatePollTick();
 	};
+}
+
+/**
+ * @param {"backend-down" | "provider-unreachable"} state
+ * @param {string} detail
+ */
+function swapGateContent(state, detail) {
+	if (gateState === state) {
+		if (gateParts) gateParts.detail.textContent = detail;
+		return;
+	}
+	gateState = state;
+	applyStateCopy(state, detail);
 }
 
 async function gatePollTick() {
 	if (gatePollInFlight) return;
 	gatePollInFlight = true;
 	try {
-		const result = await window.checkConnectivity();
-		if (result.ok) {
-			liftGate();
-		} else if (gateDetailEl) {
-			gateDetailEl.textContent = result.detail;
+		const health = await window.checkConnectivity();
+		if (!health.ok) {
+			swapGateContent("backend-down", health.detail);
+			return;
 		}
+		const provider = await window.checkProviderConnectivity();
+		if (!provider.ok) {
+			swapGateContent("provider-unreachable", provider.detail);
+			return;
+		}
+		liftGate();
 	} finally {
 		gatePollInFlight = false;
 	}
@@ -145,7 +193,8 @@ function liftGate() {
 		gateOverlay.remove();
 		gateOverlay = null;
 	}
-	gateDetailEl = null;
+	gateParts = null;
+	gateState = null;
 	const resolve = gateLiftResolve;
 	gateLiftResolve = null;
 	gateLiftPromise = null;

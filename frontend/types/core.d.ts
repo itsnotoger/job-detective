@@ -31,6 +31,8 @@ type JDConnectivityResult =
 	| { ok: true; provider: string }
 	| { ok: false; detail: string };
 
+type JDProviderProbeResult = { ok: true } | { ok: false; detail: string };
+
 type JDViewStatus = "idle" | "pending" | "done" | "error";
 
 type JDCacheTtl = "off" | "short" | "long";

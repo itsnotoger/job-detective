@@ -128,6 +128,26 @@ async function checkConnectivity() {
 }
 window.checkConnectivity = checkConnectivity;
 
+// Chip stays backend-only by design; the gate shows provider detail verbatim.
+/** @returns {Promise<JDProviderProbeResult>} */
+async function checkProviderConnectivity() {
+	try {
+		const response = await jdFetch(api("/models"));
+		if (!response.ok) {
+			const errMsg = await extractErrorMessage(response);
+			return {
+				ok: false,
+				detail: `GET ${api("/models")} — HTTP ${response.status}: ${errMsg}`,
+			};
+		}
+		return { ok: true };
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		return { ok: false, detail: `GET ${api("/models")} — ${msg}` };
+	}
+}
+window.checkProviderConnectivity = checkProviderConnectivity;
+
 async function fetchModels() {
 	try {
 		const response = await jdFetch(api("/models"));
@@ -470,6 +490,10 @@ async function init() {
 	const health = await checkConnectivity();
 	if (!health.ok) {
 		await window.mountConnectionGate("backend-down", health.detail);
+	}
+	const provider = await checkProviderConnectivity();
+	if (!provider.ok) {
+		await window.mountConnectionGate("provider-unreachable", provider.detail);
 	}
 	await fetchModels();
 	await fetchTools();

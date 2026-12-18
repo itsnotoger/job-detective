@@ -8,7 +8,7 @@
  * GET / every 2s and lifts itself (removing the overlay) when the ping
  * succeeds, at which point init continues.
  */
-type JDGateState = "setup-missing" | "backend-down";
+type JDGateState = "setup-missing" | "backend-down" | "provider-unreachable";
 
 declare function mountConnectionGate(
 	state: JDGateState,
