@@ -104,6 +104,9 @@ async fn main() {
     let chat_path_override: Option<String> =
         env::var("CHAT_PATH").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
 
+    let models_path_override: Option<String> =
+        env::var("MODELS_PATH").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+
     let llm_timeout_secs: u64 = env::var("LLM_TIMEOUT_SECS")
         .expect("LLM_TIMEOUT_SECS must be set (in .env.local or .env)")
         .parse()
@@ -191,6 +194,7 @@ async fn main() {
         api_url,
         provider_type,
         chat_path_override,
+        models_path_override,
         max_completion_tokens,
         thinking_budget_tokens,
         client: reqwest::Client::builder()

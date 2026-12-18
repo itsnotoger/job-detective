@@ -104,6 +104,7 @@ struct Preset {
     provider_type: &'static str,
     base_url: &'static str,
     chat_path: Option<&'static str>,
+    models_path: Option<&'static str>,
 }
 
 const LOCAL_PRESETS: [Preset; 5] = [
@@ -112,30 +113,35 @@ const LOCAL_PRESETS: [Preset; 5] = [
         provider_type: "openai_compatible",
         base_url: "http://localhost:1234",
         chat_path: None,
+        models_path: None,
     },
     Preset {
         label: "Strata CLI (http://localhost:8080)",
         provider_type: "openai_compatible",
         base_url: "http://localhost:8080",
         chat_path: None,
+        models_path: None,
     },
     Preset {
         label: "Strata Desktop (http://localhost:47831)",
         provider_type: "openai_compatible",
         base_url: "http://localhost:47831",
         chat_path: None,
+        models_path: None,
     },
     Preset {
         label: "vLLM (http://localhost:8000)",
         provider_type: "openai_compatible",
         base_url: "http://localhost:8000",
         chat_path: None,
+        models_path: None,
     },
     Preset {
         label: "Ollama (http://localhost:11434)",
         provider_type: "openai_compatible",
         base_url: "http://localhost:11434",
         chat_path: None,
+        models_path: None,
     },
 ];
 
@@ -145,18 +151,21 @@ const CLOUD_PRESETS: [Preset; 3] = [
         provider_type: "openai_compatible",
         base_url: "https://api.openai.com",
         chat_path: None,
+        models_path: None,
     },
     Preset {
         label: "Claude (Anthropic)",
         provider_type: "anthropic_compatible",
         base_url: "https://api.anthropic.com",
         chat_path: None,
+        models_path: None,
     },
     Preset {
         label: "Gemini (Google)",
         provider_type: "openai_compatible",
         base_url: "https://generativelanguage.googleapis.com",
         chat_path: Some("/v1beta/openai/chat/completions"),
+        models_path: Some("/v1beta/openai/models"),
     },
 ];
 
@@ -165,6 +174,7 @@ struct ProviderChoice {
     api_key: String,
     base_url: String,
     chat_path: Option<String>,
+    models_path: Option<String>,
 }
 
 fn default_provider_choice() -> ProviderChoice {
@@ -173,6 +183,7 @@ fn default_provider_choice() -> ProviderChoice {
         api_key: "sk-ant-your-api-key-here".to_string(),
         base_url: "https://api.anthropic.com".to_string(),
         chat_path: None,
+        models_path: None,
     }
 }
 
@@ -198,6 +209,7 @@ fn choice_from_preset(preset: &Preset, api_key: String) -> ProviderChoice {
         api_key,
         base_url: preset.base_url.to_string(),
         chat_path: preset.chat_path.map(str::to_string),
+        models_path: preset.models_path.map(str::to_string),
     }
 }
 
@@ -254,6 +266,7 @@ fn prompt_provider_choice() -> Result<ProviderChoice, Box<dyn std::error::Error>
                 api_key,
                 base_url,
                 chat_path: None, // Advanced knob: set CHAT_PATH in .env.local by hand if needed.
+                models_path: None,
             })
         }
     }
@@ -284,6 +297,7 @@ fn provider_choice_from_env_local(content: &str) -> ProviderChoice {
         api_key: "<stored in backend/.env.local>".to_string(),
         base_url: env_file_value(content, "BASE_URL").unwrap_or_default(),
         chat_path: env_file_value(content, "CHAT_PATH"),
+        models_path: env_file_value(content, "MODELS_PATH"),
     }
 }
 
@@ -294,6 +308,10 @@ fn generate_env_file(project_root: &str, port: u16, choice: &ProviderChoice) {
 
     let chat_path_doc = match choice.chat_path.as_deref() {
         Some(path) => format!("\n# CHAT_PATH={path}\n"),
+        None => String::new(),
+    };
+    let models_path_doc = match choice.models_path.as_deref() {
+        Some(path) => format!("\n# MODELS_PATH={path}\n"),
         None => String::new(),
     };
     let provider_type = &choice.provider_type;
@@ -331,7 +349,7 @@ THINKING_BUDGET_TOKENS={THINKING_BUDGET_TOKENS}
 # PROVIDER_TYPE={provider_type}
 # API_KEY=<your key, stored in .env.local>
 # BASE_URL={base_url}
-{chat_path_doc}"
+{chat_path_doc}{models_path_doc}"
     );
 
     std::fs::write(&env_path, content).expect("failed to write .env file");
@@ -346,6 +364,10 @@ fn create_env_local(env_local_path: &Path, choice: &ProviderChoice) {
     let chat_path_line = match choice.chat_path.as_deref() {
         Some(path) => format!("CHAT_PATH={path}"),
         None => "# CHAT_PATH=  # advanced: set to override the provider's default chat path".to_string(),
+    };
+    let models_path_line = match choice.models_path.as_deref() {
+        Some(path) => format!("MODELS_PATH={path}"),
+        None => "# MODELS_PATH=  # advanced: set to override the provider's default models path".to_string(),
     };
     let api_key = &choice.api_key;
     let base_url = &choice.base_url;
@@ -378,6 +400,12 @@ PROVIDER_TYPE={provider_type}
 # anthropic_compatible default: /v1/messages). Written actively only when
 # setup selected a preset that needs it (e.g. Gemini).
 {chat_path_line}
+
+# Advanced override: replaces the provider's default models path
+# (default for all provider types: /v1/models). Written actively only when
+# setup selected a preset that needs it (e.g. Gemini serves its OpenAI-compat
+# models listing at /v1beta/openai/models).
+{models_path_line}
 "
     );
 
