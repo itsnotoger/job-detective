@@ -361,6 +361,7 @@ async function sendMessage(text, onDispatch) {
 
 	const conversationId = convIdInput.value;
 	let adoptedId = conversationId;
+	let adopted = false;
 
 	if (JD.state.inflightOps[conversationId]) {
 		showInflightGuard(conversationId);
@@ -426,6 +427,7 @@ async function sendMessage(text, onDispatch) {
 				(row) => {
 					if (
 						!conversationId &&
+						!adopted &&
 						row.conversation_id &&
 						convIdInput.value === conversationId
 					) {
@@ -437,6 +439,7 @@ async function sendMessage(text, onDispatch) {
 							convIdInput,
 						);
 						adoptedId = row.conversation_id;
+						adopted = true;
 					}
 					if (row.role === "user") {
 						// DB confirmation: the user row is committed before it is relayed (persist_chat_unit0).
