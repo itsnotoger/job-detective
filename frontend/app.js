@@ -231,9 +231,9 @@ async function fetchTools() {
 		for (const bag of bags) {
 			toolBags.push(bag);
 		}
-		JD.state.enabledTools = toolBags.flatMap((bag) =>
-			bag.tools.map((t) => t.name),
-		);
+		JD.state.enabledTools = toolBags
+			.filter((bag) => !bag.default_off)
+			.flatMap((bag) => bag.tools.map((t) => t.name));
 		updateToolToggles();
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
@@ -247,23 +247,42 @@ function updateToolToggles() {
 		document.getElementById("tool-toggles")
 	);
 	if (!container) return;
-	container.innerHTML = "";
+	const forcedBags = forcedBagsForViewedKind();
+	/** @type {Map<string, HTMLElement>} */
+	const existing = new Map();
+	for (const child of [...container.children]) {
+		const el = /** @type {HTMLElement} */ (child);
+		const name = el.dataset.bagName;
+		if (name !== undefined) existing.set(name, el);
+	}
 	for (const bag of toolBags) {
 		const names = bag.tools.map((t) => t.name);
-		const label = document.createElement("label");
-		label.className = "tool-bag-toggle";
+		const forced = forcedBags.includes(bag.name);
+		let label = existing.get(bag.name);
+		if (!label) {
+			label = document.createElement("label");
+			label.className = "tool-bag-toggle";
+			label.dataset.bagName = bag.name;
+			const cb = document.createElement("input");
+			cb.type = "checkbox";
+			cb.onchange = () => handleToolBagToggle(bag.name, cb.checked);
+			label.appendChild(cb);
+			label.appendChild(document.createTextNode(` ${bag.name}`));
+			container.appendChild(label);
+		}
+		existing.delete(bag.name);
+		const cb = /** @type {HTMLInputElement} */ (label.querySelector("input"));
+		// Forced bags render checked + disabled: a disabled checkbox cannot
+		// fire handleToolBagToggle, keeping the UI in sync with the wire payload.
+		cb.checked =
+			forced || names.every((n) => JD.state.enabledTools.includes(n));
+		cb.disabled = forced;
+		cb.title = forced ? "required tool for this conversation kind" : "";
 		label.title = `${bag.description}\n\nTools: ${names.join(", ")}`;
-
-		const cb = document.createElement("input");
-		cb.type = "checkbox";
-		cb.checked = names.every((n) => JD.state.enabledTools.includes(n));
-		cb.onchange = () => handleToolBagToggle(bag.name, cb.checked);
-		label.appendChild(cb);
-		label.appendChild(document.createTextNode(` ${bag.name}`));
-
-		container.appendChild(label);
 	}
+	for (const stale of existing.values()) stale.remove();
 }
+window.updateToolToggles = updateToolToggles;
 
 /**
  * @param {string} bagName - the toggled bag's name.
@@ -574,6 +593,8 @@ function resetConversationState() {
 
 	const messagesEl = document.getElementById("messages");
 	if (messagesEl) messagesEl.innerHTML = "";
+
+	updateToolToggles();
 }
 window.resetConversationState = resetConversationState;
 
@@ -581,6 +602,8 @@ function createNewConversation() {
 	resetConversationState();
 
 	JD.state.pendingConversationKind = undefined;
+
+	updateToolToggles();
 
 	switchView("conversation");
 

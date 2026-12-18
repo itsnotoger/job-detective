@@ -4,6 +4,17 @@ use crate::error::AppError;
 use super::{Message, MessageRole};
 
 pub const INSIGHT_KIND_NOTICE: &str = "This conversation was started from the Insights page.";
+pub const IMPORT_KIND_NOTICE: &str = "This conversation was started to import existing job applications.";
+pub const ONBOARDING_KIND_NOTICE: &str = "This conversation was started to onboard the user.";
+
+pub fn kind_notice(kind: &str) -> Option<&'static str> {
+    match kind {
+        "insight" => Some(INSIGHT_KIND_NOTICE),
+        "import" => Some(IMPORT_KIND_NOTICE),
+        "onboarding" => Some(ONBOARDING_KIND_NOTICE),
+        _ => None,
+    }
+}
 
 #[derive(Clone)]
 pub struct ShapedMessage {
@@ -94,13 +105,13 @@ fn coalesce_consecutive_synthetic(messages: Vec<Message>) -> Vec<Message> {
 }
 
 /// The in-memory splice exists only on the creation request; every subsequent request renders the notice from its persisted row.
-pub fn insert_insight_kind_notice(shaped: &mut Vec<ShapedMessage>, kind: &str) -> Result<(), AppError> {
-    if kind != "insight" {
+pub fn insert_kind_notice(shaped: &mut Vec<ShapedMessage>, kind: &str) -> Result<(), AppError> {
+    let Some(notice) = kind_notice(kind) else {
         return Ok(());
-    }
+    };
     let first_user = shaped.iter().position(|h| h.role == "user").ok_or_else(|| {
         AppError::InternalError(anyhow::anyhow!(
-            "insight kind notice: no user message in the shaped history to anchor after"
+            "kind notice for '{kind}': no user message in the shaped history to anchor after"
         ))
     })?;
     shaped.insert(
@@ -108,7 +119,7 @@ pub fn insert_insight_kind_notice(shaped: &mut Vec<ShapedMessage>, kind: &str) -
         ShapedMessage {
             id: None,
             role: "synthetic".to_string(),
-            blocks: vec![ContentBlock::Text { text: system_notice(INSIGHT_KIND_NOTICE) }],
+            blocks: vec![ContentBlock::Text { text: system_notice(notice) }],
         },
     );
     Ok(())
@@ -222,7 +233,7 @@ mod tests {
         }
 
         let mut insight_shaped = base_shaped.clone();
-        insert_insight_kind_notice(&mut insight_shaped, "insight").expect("insert_insight_kind_notice failed");
+        insert_kind_notice(&mut insight_shaped, "insight").expect("insert_kind_notice failed");
         let insight_msgs = build_messages(&state, &insight_shaped, None).await.expect("build_messages failed");
         assert_eq!(insight_msgs.len(), 5, "insight: system prefix + 3 history entries + the inserted notice");
         assert!(matches!(insight_msgs[1].role, MessageRole::User), "the first user message stays second on the wire");
@@ -240,7 +251,7 @@ mod tests {
         assert!(matches!(insight_msgs[4].role, MessageRole::User), "the trailing user turn stays last");
 
         let mut chat_shaped = base_shaped.clone();
-        insert_insight_kind_notice(&mut chat_shaped, "chat").expect("insert_insight_kind_notice failed");
+        insert_kind_notice(&mut chat_shaped, "chat").expect("insert_kind_notice failed");
         let chat_msgs = build_messages(&state, &chat_shaped, None).await.expect("build_messages failed");
         assert_eq!(chat_msgs.len(), 4, "chat: system prefix + 3 history entries, no notice");
         assert!(
@@ -282,7 +293,7 @@ mod tests {
             tools: Vec::new(),
         });
         let mut empty_shaped = base_shaped.clone();
-        insert_insight_kind_notice(&mut empty_shaped, "insight").expect("insert_insight_kind_notice failed");
+        insert_kind_notice(&mut empty_shaped, "insight").expect("insert_kind_notice failed");
         let edge_msgs = build_messages(&empty_state, &empty_shaped, None).await.expect("build_messages failed");
         assert_eq!(edge_msgs.len(), 4, "empty prompt: no System prefix, but the notice is still present");
         assert!(matches!(edge_msgs[0].role, MessageRole::User), "no System prefix when the prompt is empty");
@@ -293,13 +304,26 @@ mod tests {
     }
 
     #[test]
-    fn insight_kind_notice_without_user_message_is_an_error() {
+    fn kind_notice_without_user_message_is_an_error() {
         let mut shaped: Vec<ShapedMessage> = vec![sh(None, "assistant", "assistant only")];
-        let err = insert_insight_kind_notice(&mut shaped, "insight")
+        let err = insert_kind_notice(&mut shaped, "insight")
             .expect_err("an insight kind with no user message must be rejected");
         assert!(
             matches!(err, AppError::InternalError(_)),
             "the missing anchor is an internal error, not a validation error: {err:?}"
+        );
+    }
+
+    #[test]
+    fn kind_notice_lookup_covers_every_gated_kind_only() {
+        assert_eq!(kind_notice("insight"), Some(INSIGHT_KIND_NOTICE));
+        assert_eq!(kind_notice("import"), Some(IMPORT_KIND_NOTICE));
+        assert_eq!(kind_notice("onboarding"), Some(ONBOARDING_KIND_NOTICE));
+        assert_eq!(kind_notice("chat"), None);
+        assert_eq!(
+            crate::models::GATED_CONVERSATION_KINDS.iter().filter(|k| kind_notice(k).is_some()).count(),
+            crate::models::GATED_CONVERSATION_KINDS.len(),
+            "every gated kind must resolve to its notice text"
         );
     }
 

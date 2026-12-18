@@ -2,6 +2,7 @@ declare function api(path: string): string;
 declare function createNewConversation(): void;
 /** Does not switch views or refresh the sidebar - callers own navigation. */
 declare function resetConversationState(): void;
+declare function updateToolToggles(): void;
 /**
  * @param enabled - model availability.
  */
@@ -52,6 +53,7 @@ declare interface Window {
 	checkProviderConnectivity(): Promise<JDProviderProbeResult>;
 	createNewConversation(): void;
 	resetConversationState(): void;
+	updateToolToggles(): void;
 	setConnectivity(status: "checking" | "ok" | "err", detail: string): void;
 	setMessageInputValue(value: string): void;
 	setSendEnabled(enabled: boolean): void;

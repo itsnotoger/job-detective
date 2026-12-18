@@ -110,7 +110,7 @@ async function branchMessage(messageId) {
 				body: JSON.stringify({
 					run_id: runId,
 					branch_viewed_child_variant: JD.state.bvcv,
-					tools: JD.state.enabledTools,
+					tools: effectiveEnabledTools(),
 					generate_reasoning: JD.state.generateReasoning,
 					cache_ttl: JD.state.cacheTtl,
 				}),

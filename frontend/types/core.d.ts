@@ -14,6 +14,8 @@ interface JDTool {
 interface JDToolBag {
 	name: string;
 	description: string;
+	/** Absent in test stubs; treat as false. */
+	default_off?: boolean;
 	tools: Array<JDTool>;
 }
 
@@ -135,7 +137,18 @@ interface JDNamespace {
 
 declare const JD: JDNamespace;
 
+declare const KIND_FORCED_BAGS: Partial<
+	Record<JDConversationKind, ReadonlyArray<string>>
+>;
+declare function viewedConversationKind(): JDConversationKind | undefined;
+declare function forcedBagsForViewedKind(): ReadonlyArray<string>;
+declare function effectiveEnabledTools(): Array<string>;
+
 declare interface Window {
 	state: JDState;
 	JD: JDNamespace;
+	KIND_FORCED_BAGS: Partial<Record<JDConversationKind, ReadonlyArray<string>>>;
+	viewedConversationKind(): JDConversationKind | undefined;
+	forcedBagsForViewedKind(): ReadonlyArray<string>;
+	effectiveEnabledTools(): Array<string>;
 }

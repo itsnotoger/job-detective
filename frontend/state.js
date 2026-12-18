@@ -108,3 +108,55 @@ const state = {
 window.state = state;
 /** @type {JDNamespace} */
 window.JD = { state };
+
+// View-scoped force-override: conversation kind -> display names of the tool
+// bags whose tools are FORCED ON in the sent tools while a conversation of
+// that kind is in the viewport. View-time computation only: JD.state.enabledTools
+// (the user's real toggle state) is NEVER mutated, so the override lifts when
+// navigating elsewhere. Values are the backend's display bag names (capitalize_first
+// of the bag dir name, backend/src/tools.rs), not the dir names. 'insight' is
+// deliberately absent: the insight flow keeps its user-controlled toggle.
+const KIND_FORCED_BAGS =
+	/** @type {Partial<Record<JDConversationKind, ReadonlyArray<string>>>} */ ({
+		import: ["Onboarding", "Insights"],
+		onboarding: ["Onboarding"],
+	});
+window.KIND_FORCED_BAGS = KIND_FORCED_BAGS;
+
+/**
+ * The kind of the conversation in the viewport: resolved from the hidden
+ * current-conversation-id input against the conversation list; with no
+ * conversation open, the pending kind stands in. Eventually consistent:
+ * right after adoption the list fetch may lag one cycle.
+ * @returns {JDConversationKind | undefined}
+ */
+function viewedConversationKind() {
+	const convIdInput = /** @type {HTMLInputElement | null} */ (
+		document.getElementById("current-conversation-id")
+	);
+	const openId = convIdInput?.value ?? "";
+	if (openId !== "") {
+		return JD.state.conversations.find((c) => c.id === openId)?.kind;
+	}
+	return JD.state.pendingConversationKind;
+}
+window.viewedConversationKind = viewedConversationKind;
+
+function forcedBagsForViewedKind() {
+	const kind = viewedConversationKind();
+	return kind === undefined ? [] : (KIND_FORCED_BAGS[kind] ?? []);
+}
+window.forcedBagsForViewedKind = forcedBagsForViewedKind;
+
+function effectiveEnabledTools() {
+	const forced = forcedBagsForViewedKind();
+	if (forced.length === 0) return JD.state.enabledTools;
+	const set = new Set(JD.state.enabledTools);
+	for (const bag of JD.state.toolBags) {
+		if (forced.includes(bag.name)) {
+			for (const t of bag.tools) set.add(t.name);
+		}
+	}
+	return [...set];
+}
+window.effectiveEnabledTools = effectiveEnabledTools;

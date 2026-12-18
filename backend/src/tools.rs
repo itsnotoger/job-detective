@@ -25,6 +25,10 @@ pub struct ToolSpec {
 pub struct ToolBagSpec {
     pub name: String,
     pub description: String,
+    /// True when the bag directory contains an extensionless `default-off` marker file:
+    /// the bag's tools are off by default and the client must opt in explicitly.
+    /// Exposed backward-additively via GET /tools.
+    pub default_off: bool,
     pub tools: Vec<ToolSpec>,
 }
 
@@ -110,7 +114,9 @@ pub fn load_tools(config_dir: &std::path::Path) -> Vec<ToolBagSpec> {
             });
         }
 
-        bags.push(ToolBagSpec { name: display_name, description, tools });
+        let default_off = bag_dir.join("default-off").exists();
+
+        bags.push(ToolBagSpec { name: display_name, description, default_off, tools });
     }
     bags
 }
@@ -218,9 +224,9 @@ pub async fn execute_tool(
                 .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize application: {e}")))?;
             Ok(format!("{marker}\n{detail}"))
         }
-        "create_application" => {
+        "create_application" | "import_application" => {
             let fields: crate::models::ApplicationInput = serde_json::from_value(input.clone())
-                .map_err(|e| AppError::ValidationError(format!("create_application: invalid input: {e}")))?;
+                .map_err(|e| AppError::ValidationError(format!("{name}: invalid input: {e}")))?;
             const DOSSIER_FIELDS: [&str; 11] = [
                 "verdict_score",
                 "company_score",
@@ -241,7 +247,7 @@ pub async fn execute_tool(
                 .collect();
             if !missing.is_empty() {
                 return Err(AppError::ValidationError(format!(
-                    "create_application: missing required dossier field(s): {} - the LLM tool requires the full dossier per create_application.json; do not omit or fabricate them",
+                    "{name}: missing required dossier field(s): {} - the LLM tool requires the full dossier per create_application.json; do not omit or fabricate them",
                     missing.join(", ")
                 )));
             }

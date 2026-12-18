@@ -64,7 +64,7 @@ fn all_bags_flatten_to_the_registry_exactly_once() {
 async fn execute_tool_validation_guards_reject_malformed_inputs() {
     let state = test_state().await;
     let mut tx = tool_tx(&state).await;
-    let cases: [(&str, serde_json::Value, &str); 17] = [
+    let cases: [(&str, serde_json::Value, &str); 20] = [
         ("get_application", serde_json::json!({}), "get_application requires a string `id`"),
         ("get_application", serde_json::json!({"id": 42}), "get_application requires a string `id`"),
         ("update_progress", serde_json::json!({}), "missing field `application_id`"),
@@ -88,6 +88,21 @@ async fn execute_tool_validation_guards_reject_malformed_inputs() {
             "missing required dossier field(s)",
         ),
         (
+            "import_application",
+            serde_json::json!({}),
+            "import_application: invalid input: missing field `company_name`",
+        ),
+        (
+            "import_application",
+            serde_json::json!({"fields": {"company_name": "X"}}),
+            "import_application: invalid input: unknown field `fields`",
+        ),
+        (
+            "import_application",
+            serde_json::json!({"company_name": "X", "job_title": "Y", "action_state": "to_apply", "discovery_source": "linkedin"}),
+            "import_application: missing required dossier field(s)",
+        ),
+        (
             "query_applications",
             serde_json::json!({"order_by": {"column": "listing_age"}}),
             "not a stored applications column",
@@ -107,6 +122,32 @@ async fn execute_tool_validation_guards_reject_malformed_inputs() {
         let err = execute_tool(&mut tx, &state.db_ro, tool, &input, &[], "conv-test").await.unwrap_err();
         assert!(matches!(err, AppError::ValidationError(_)), "{tool} {input}");
         assert!(err.to_string().contains(expected), "{tool} {input}");
+    }
+}
+
+#[tokio::test]
+async fn import_application_shares_the_create_write_path() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+    let out = execute_tool(&mut tx, &state.db_ro, "import_application", &dossier_payload(), &[], "conv-test")
+        .await
+        .expect("import_application with a full dossier succeeds");
+    assert!(out.starts_with("@@jd-app "), "the import stamps the same write-observation marker: {out}");
+    let app: Application = serde_json::from_str(out.lines().last().unwrap()).expect("record JSON");
+    assert_eq!(app.company_name, "Delta Inc");
+    assert_eq!(app.revision, 1);
+    drop(tx);
+}
+
+#[test]
+fn only_the_onboarding_bag_is_default_off() {
+    let registry = loaded_registry();
+    let onboarding = registry.iter().find(|bag| bag.name == "Onboarding").expect("the Onboarding bag loads");
+    assert!(onboarding.default_off, "the Onboarding bag carries the default-off marker file");
+    assert_eq!(onboarding.tools.len(), 1, "the Onboarding bag holds exactly import_application");
+    assert_eq!(onboarding.tools[0].name, "import_application");
+    for bag in registry.iter().filter(|bag| bag.name != "Onboarding") {
+        assert!(!bag.default_off, "bag {} ships all-on by default", bag.name);
     }
 }
 

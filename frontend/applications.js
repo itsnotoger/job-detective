@@ -1152,6 +1152,23 @@ const appsEditForm = /** @type {HTMLFormElement | null} */ (
 );
 if (appsEditForm) appsEditForm.onsubmit = handleAppsSave;
 
+/**
+ * Start a new IMPORT conversation. pendingConversationKind must be set AFTER
+ * createNewConversation, whose reset would otherwise wipe it (silent downgrade
+ * to 'chat'). Re-renders the toggles immediately so the kind's forced bags
+ * show checked + disabled.
+ */
+function startImportConversation() {
+	window.createNewConversation();
+	JD.state.pendingConversationKind = "import";
+	updateToolToggles();
+}
+
+const appsImportBtn = /** @type {HTMLElement | null} */ (
+	document.getElementById("apps-import-btn")
+);
+if (appsImportBtn) appsImportBtn.onclick = startImportConversation;
+
 // confirm() is synchronous and blocks rendering: a discard prompt fired in the same task as a
 // view switch pops over the old view. One macrotask is enough - the browser paints between tasks.
 function yieldToPaint() {

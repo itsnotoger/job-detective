@@ -1,5 +1,10 @@
-/** Fixed at creation. An 'insight' conversation is a regular chat whose first user message is followed by a synthetic [System notice] marking Insights-page origin. */
-type JDConversationKind = "chat" | "insight";
+/**
+ * Fixed at creation. 'insight' conversations are regular chats whose first
+ * user message is followed by a synthetic [System notice] marking Insights-page
+ * origin; 'import'/'onboarding' conversations force their linked tool bags on
+ * while viewed (KIND_FORCED_BAGS in state.js).
+ */
+type JDConversationKind = "chat" | "insight" | "import" | "onboarding";
 
 interface JDConversationListItem {
 	id: string;

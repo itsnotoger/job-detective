@@ -89,6 +89,11 @@ async fn get_tools_200() {
     let bags = value["bags"].as_array().expect("response is an object with a 'bags' array");
     assert_eq!(bags.len(), 4, "the registry has exactly 4 bags: {value}");
 
+    asserts::field(&value, "/bags/0/default_off", &serde_json::json!(false));
+    asserts::field(&value, "/bags/1/default_off", &serde_json::json!(false));
+    asserts::field(&value, "/bags/2/default_off", &serde_json::json!(false));
+    asserts::field(&value, "/bags/3/default_off", &serde_json::json!(true));
+
     let applications = &bags[0];
     asserts::field(&value, "/bags/0/name", &serde_json::json!("Applications"));
     asserts::field(
@@ -425,18 +430,19 @@ async fn get_tools_200() {
         }),
     );
 
-    let miscellaneous = &bags[3];
-    asserts::field(&value, "/bags/3/name", &serde_json::json!("Miscellaneous"));
+    let onboarding = &bags[3];
+    asserts::field(&value, "/bags/3/name", &serde_json::json!("Onboarding"));
     asserts::field(
         &value,
         "/bags/3/description",
-        &serde_json::json!("Uncategorized tools: demos and tools not yet in a named bag."),
+        &serde_json::json!("Onboard the user: import existing job applications into tracking."),
     );
-    let misc_tools = miscellaneous["tools"].as_array().expect("the Miscellaneous bag carries a tools array: {value}");
+    let onboarding_tools = onboarding["tools"].as_array().expect("the Onboarding bag carries a tools array: {value}");
+    assert_eq!(onboarding_tools.len(), 1, "the Onboarding bag holds exactly 1 tool (import_application): {value}");
     assert_eq!(
-        misc_tools.len(),
-        0,
-        "the Miscellaneous bag holds no tools (every registered tool is named in a bag): {value}"
+        onboarding_tools[0]["name"].as_str().expect("every tool carries a name"),
+        "import_application",
+        "the Onboarding bag's tool is import_application: {value}"
     );
 
     let names: Vec<&str> = bags

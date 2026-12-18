@@ -54,6 +54,7 @@ async function showConversation(conversationId, modelId) {
 	);
 
 	convIdInput.value = conversationId;
+	updateToolToggles();
 	setSendEnabled(JD.state.models.length > 0);
 	if (modelId?.trim()) {
 		modelIdInput.value = modelId;
@@ -304,6 +305,7 @@ function adoptConversationIntoViewport(
 	if (modelIdInput) modelIdInput.value = modelSelect?.value ?? "";
 	if (headerInfo) headerInfo.innerText = `Conversation: ${newId.slice(0, 8)}`;
 	JD.state.pendingConversationKind = undefined;
+	updateToolToggles();
 	remapInflightBits(conversationId, newId);
 	setSendEnabled(JD.state.models.length > 0);
 }
@@ -379,11 +381,13 @@ async function sendMessage(text, onDispatch) {
 					model_id: /** @type {string} */ (modelSelect?.value ?? ""),
 					parent_id: parentId,
 					branch_viewed_child_variant: JD.state.bvcv,
-					tools: JD.state.enabledTools,
+					tools: effectiveEnabledTools(),
 					generate_reasoning: JD.state.generateReasoning,
 					cache_ttl: JD.state.cacheTtl,
-					...(!conversationId && JD.state.pendingConversationKind === "insight"
-						? { kind: "insight" }
+					...(!conversationId &&
+					JD.state.pendingConversationKind &&
+					JD.state.pendingConversationKind !== "chat"
+						? { kind: JD.state.pendingConversationKind }
 						: {}),
 				}),
 			},

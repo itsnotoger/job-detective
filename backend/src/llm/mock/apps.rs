@@ -323,6 +323,42 @@ pub(crate) async fn apps_gate(
         }
     }
 
+    if tools.iter().any(|t| t.name == "import_application") {
+        if let Some(after) = first_user.split("[MOCK_APP_IMPORT:").nth(1) {
+            let payload = extract_query_payload(after, "[MOCK_APP_IMPORT:")?;
+            if !payload.is_empty() {
+                let tool_results = tool_result_contents(messages);
+                let mut blocks: Vec<ContentBlock> = Vec::new();
+                if reasoning {
+                    blocks.push(mock_reasoning_block());
+                }
+                if tool_results.is_empty() {
+                    let input: serde_json::Value = serde_json::from_str(&payload).map_err(|e| {
+                        AppError::InternalError(anyhow::anyhow!(
+                            "[MOCK_APP_IMPORT:] payload is not valid JSON: `{payload}` ({e})"
+                        ))
+                    })?;
+                    blocks.push(ContentBlock::ToolUse {
+                        id: "mock_tu_1".to_string(),
+                        name: "import_application".to_string(),
+                        input,
+                    });
+                    return Ok(Some(LlmAssistantTurn::with_derived_stop_reason(blocks)));
+                }
+                let echoed = match tool_results.last() {
+                    Some(c) => c.clone(),
+                    None => {
+                        return Err(AppError::InternalError(anyhow::anyhow!(
+                            "mock [MOCK_APP_IMPORT:]: expected a ToolResult block but found none"
+                        )))
+                    }
+                };
+                blocks.push(ContentBlock::Text { text: format!("mock app import result: {echoed}") });
+                return Ok(Some(LlmAssistantTurn::with_derived_stop_reason(blocks)));
+            }
+        }
+    }
+
     if tools.iter().any(|t| t.name == "query_sql") {
         if let Some(after) = first_user.split("[MOCK_QUERY_SQL:").nth(1) {
             let payload = after.split(']').next().unwrap_or_default().trim().to_string();

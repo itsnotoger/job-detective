@@ -111,7 +111,7 @@ pub async fn fork_conversation(
     let fork_links = derive_fork_links(&blocks_by_idx)?;
 
     let new_conv_id = Uuid::new_v4().to_string();
-    let parent_title = get_conversation_title(&state.db, parent_conv_id).await?;
+    let (parent_title, parent_kind) = get_conversation_title_and_kind(&state.db, parent_conv_id).await?;
     let new_title = format!("{} (fork)", parent_title);
 
     let model_id = crate::db::get_conversation_model_id(&state.db, parent_conv_id).await?;
@@ -130,11 +130,14 @@ pub async fn fork_conversation(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
+    // A fork must inherit its source's kind; hardcoding 'chat' would silently
+    // downgrade gated kinds.
     sqlx::query!(
-        "INSERT INTO conversations (id, title, model_id, updated_at) VALUES (?, ?, ?, datetime('now'))",
+        "INSERT INTO conversations (id, title, model_id, kind, updated_at) VALUES (?, ?, ?, ?, datetime('now'))",
         new_conv_id,
         &new_title,
         &model_id,
+        &parent_kind,
     )
     .execute(&mut *tx)
     .await
@@ -327,13 +330,13 @@ fn derive_fork_links(blocks_by_idx: &[Vec<crate::content::ContentBlock>]) -> App
     Ok(ids)
 }
 
-async fn get_conversation_title(pool: &sqlx::SqlitePool, conv_id: &str) -> AppResult<String> {
-    let row = sqlx::query!("SELECT title FROM conversations WHERE id = ?", conv_id)
+async fn get_conversation_title_and_kind(pool: &sqlx::SqlitePool, conv_id: &str) -> AppResult<(String, String)> {
+    let row = sqlx::query!("SELECT title, kind FROM conversations WHERE id = ?", conv_id)
         .fetch_one(pool)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
 
-    Ok(row.title)
+    Ok((row.title, row.kind))
 }
 
 #[derive(Deserialize)]

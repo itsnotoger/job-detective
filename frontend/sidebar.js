@@ -583,12 +583,12 @@ function syncConversationRow(li, conv, renaming, convIdInput) {
 	const tag = /** @type {HTMLElement | null} */ (
 		li.querySelector(".conv-kind-tag")
 	);
-	if (conv.kind === "insight" && !tag) {
+	if (conv.kind !== "chat" && !tag) {
 		const fresh = document.createElement("span");
 		fresh.className = "conv-kind-tag";
-		fresh.innerText = "insight";
+		fresh.innerText = conv.kind;
 		li.appendChild(fresh);
-	} else if (conv.kind !== "insight" && tag) {
+	} else if (conv.kind === "chat" && tag) {
 		tag.remove();
 	}
 	li.title = title;
@@ -779,6 +779,7 @@ async function fetchConversations() {
 		}
 		JD.state.conversations = data;
 		renderConversationList();
+		updateToolToggles();
 		return true;
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);

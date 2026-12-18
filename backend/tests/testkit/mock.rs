@@ -139,6 +139,12 @@ pub fn app_query_input(json: &str) -> String {
     format!("[MOCK_APP_QUERY_INPUT:{json}]")
 }
 
+/// Complete import_application tool input (full dossier shape); full-input
+/// scripting like `app_query_input` above.
+pub fn app_import(json: &str) -> String {
+    format!("[MOCK_APP_IMPORT:{json}]")
+}
+
 pub fn query_sql(query: &str) -> String {
     format!("[MOCK_QUERY_SQL:{query}]")
 }

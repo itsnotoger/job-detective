@@ -253,6 +253,9 @@ async fn kind_invalid_400() {
     asserts::status(status, StatusCode::BAD_REQUEST);
     let value: serde_json::Value = serde_json::from_str(&body).expect("response body is valid JSON: {body}");
     let error = value["error"].as_str().expect("error field is a string");
-    assert!(error.contains("kind must be 'chat' or 'insight'"), "the error names the valid literals, got: {error}");
+    assert!(
+        error.contains("kind must be one of 'chat', 'insight', 'import', 'onboarding'"),
+        "the error names the valid literals, got: {error}"
+    );
     assert!(error.contains("got 'bogus'"), "the error names the offending value, got: {error}");
 }

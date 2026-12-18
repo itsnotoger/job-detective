@@ -253,7 +253,7 @@ async function continueRun(nodeId, preAnswers) {
 				body: JSON.stringify(
 					/** @type {JDContinueRequest} */ ({
 						run_id: runId,
-						tools: JD.state.enabledTools,
+						tools: effectiveEnabledTools(),
 						answers,
 						generate_reasoning: JD.state.generateReasoning,
 						cache_ttl: JD.state.cacheTtl,

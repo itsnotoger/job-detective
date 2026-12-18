@@ -6,8 +6,8 @@ use crate::error::{AppError, AppResult};
 use crate::generation::{streaming_response, GenRelay, GenerationGuard};
 use crate::handlers::bvcv::{validate_dense_bvcv, PathCheck};
 use crate::handlers::tool_loop::{fetch_relay_row, run_tool_loop, FirstNodePlacement, RunInput, RunOutcome};
-use crate::llm::{build_messages, insert_insight_kind_notice, CacheTtl, INSIGHT_KIND_NOTICE};
-use crate::models::{ApiConversationMessage, ChatRequest, ChatResponse, Conversation};
+use crate::llm::{build_messages, insert_kind_notice, kind_notice, CacheTtl};
+use crate::models::{ApiConversationMessage, ChatRequest, ChatResponse, Conversation, GATED_CONVERSATION_KINDS};
 use crate::tools::{all_specs, specs_for, ToolSpec};
 use crate::tree;
 use axum::{extract::State, Json};
@@ -178,8 +178,8 @@ pub async fn handle_chat(
 
     let notice_blocks: Option<Vec<ContentBlock>> = crate::staleness::compute_notice(&state, &history).await?;
 
-    let kind_notice_blocks: Option<Vec<ContentBlock>> = if is_new_conv && conversation_kind == "insight" {
-        Some(vec![ContentBlock::Text { text: system_notice(INSIGHT_KIND_NOTICE) }])
+    let kind_notice_blocks: Option<Vec<ContentBlock>> = if is_new_conv {
+        kind_notice(&conversation_kind).map(|text| vec![ContentBlock::Text { text: system_notice(text) }])
     } else {
         None
     };
@@ -208,7 +208,7 @@ pub async fn handle_chat(
     }
 
     if is_new_conv {
-        insert_insight_kind_notice(&mut shaped, &conversation_kind)?;
+        insert_kind_notice(&mut shaped, &conversation_kind)?;
     }
     let in_messages = build_messages(&state, &shaped, None).await?;
 
@@ -405,11 +405,14 @@ async fn persist_chat_unit0(
         .map_err(crate::error::AppError::DatabaseError)?;
     }
 
-    // Insight conversations are user-runs: stamp the U row with the run's id
-    // ('r_' || U.id) so it heads the run, matching its N member. Only new
-    // insight conversations are stamped; legacy U rows stay NULL (no backfill).
-    let u_run_id: Option<String> =
-        if is_new_conv && conversation_kind == "insight" { Some(format!("r_{u_id}")) } else { None };
+    // Gated-kind conversations are user-runs: stamp the U row with the run's
+    // id ('r_' || U.id) so it heads the run, matching its N member. Only new
+    // gated-kind conversations are stamped; legacy U rows stay NULL (no backfill).
+    let u_run_id: Option<String> = if is_new_conv && GATED_CONVERSATION_KINDS.contains(&conversation_kind) {
+        Some(format!("r_{u_id}"))
+    } else {
+        None
+    };
     sqlx::query!(
         "INSERT INTO conversation_messages (id, conversation_id, role, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, 0, ?, 1, NULL)",
         u_id,
@@ -425,8 +428,12 @@ async fn persist_chat_unit0(
 
     let notice_id: Option<String> = match notice {
         Some((nid, nb)) => {
-            let notice_run_id: Option<String> =
-                if is_new_conv && conversation_kind == "insight" { Some(format!("r_{u_id}")) } else { None };
+            let notice_run_id: Option<String> = if is_new_conv && GATED_CONVERSATION_KINDS.contains(&conversation_kind)
+            {
+                Some(format!("r_{u_id}"))
+            } else {
+                None
+            };
             // `stop_reason` explicit NULL (a non-assistant row).
             sqlx::query!(
                 "INSERT INTO conversation_messages (id, conversation_id, role, parent_message_id, variant, run_id, branch_viewed_child_variant, stop_reason) VALUES (?, ?, ?, ?, 1, ?, 0, NULL)",
@@ -478,10 +485,12 @@ async fn persist_chat_unit0(
 
 fn parse_conversation_kind(kind: Option<&str>) -> Result<String, crate::error::AppError> {
     match kind {
-        None | Some("chat") => Ok("chat".to_string()),
-        Some("insight") => Ok("insight".to_string()),
+        None => Ok("chat".to_string()),
+        Some(k) if crate::models::CONVERSATION_KINDS.contains(&k) => Ok(k.to_string()),
         Some(other) => {
-            Err(crate::error::AppError::ValidationError(format!("kind must be 'chat' or 'insight' (got '{other}')")))
+            let accepted =
+                crate::models::CONVERSATION_KINDS.iter().map(|k| format!("'{k}'")).collect::<Vec<_>>().join(", ");
+            Err(crate::error::AppError::ValidationError(format!("kind must be one of {accepted} (got '{other}')")))
         }
     }
 }

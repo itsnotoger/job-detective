@@ -14,7 +14,7 @@ pub mod openai;
 pub mod template;
 
 pub use cache::{BranchPoint, CacheTtl};
-pub use messages::{build_messages, insert_insight_kind_notice, INSIGHT_KIND_NOTICE};
+pub use messages::{build_messages, insert_kind_notice, kind_notice};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MessageRole {

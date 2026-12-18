@@ -46,6 +46,12 @@ pub struct ChainNode {
     pub stop_reason: Option<String>,
 }
 
+pub const CONVERSATION_KINDS: [&str; 4] = ["chat", "insight", "import", "onboarding"];
+
+/// Kinds that stamp their U-as-run (U and N rows carry run_id 'r_{u_id}') and append a
+/// one-sentence kind notice on new conversations. 'chat' is deliberately excluded.
+pub const GATED_CONVERSATION_KINDS: [&str; 3] = ["insight", "import", "onboarding"];
+
 #[derive(Deserialize)]
 pub struct ChatRequest {
     pub conversation_id: Option<String>,
