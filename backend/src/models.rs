@@ -134,9 +134,6 @@ pub struct ApplicationInput {
 /// NULL columns, so for those three the DB wall is the failure point rather
 /// than serde. `id`, `revision` and `activity_log` are machine-managed and
 /// deliberately absent.
-// The write path that consumes this shape has not landed yet; remove this
-// allow with it.
-#[allow(dead_code)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImportApplicationInput {

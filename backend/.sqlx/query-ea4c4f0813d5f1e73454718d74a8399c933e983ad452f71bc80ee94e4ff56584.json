@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        INSERT INTO applications (\n            id, company_name, company_size, applicants, industry, job_title,\n            normalized_role, seniority, work_arrangement, location,\n            commute_minutes, employment_type, compensation_listed, job_description_text,\n            job_posting_url, date_posted, date_applied, date_first_response,\n            date_last_activity, created_at, discovery_source, application_method,\n            referral_contact, resume_version, cover_letter_type, work_sample_sent,\n            prep_time_minutes, action_state, next_action, nudge_count,\n            date_last_nudge, stage_screen, stage_interview_1, stage_interview_2,\n            stage_interview_3, stage_trial, trial_effort_minutes, revision, outcome,\n            rejection_reason_enum, rejection_wording, vibe_user_to_company_score,\n            vibe_company_to_user_score, interview_key_takeaway, offer_details,\n            activity_log, verdict_score, company_score, boilerplate, integrity,\n            energy_draw\n        )\n        VALUES (\n            ?, ?, ?, ?, ?, ?,\n            ?, ?, ?, ?, ?, ?,\n            ?, ?, ?, ?, ?, ?,\n            ?, ?, ?, ?, ?, ?,\n            ?, ?, ?, ?, ?, ?,\n            ?, ?, ?, ?, ?, ?,\n            ?, ?, ?, ?, ?, ?,\n            ?, ?, ?, ?, ?, ?,\n            ?, ?, ?\n        )\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 51
+    },
+    "nullable": []
+  },
+  "hash": "ea4c4f0813d5f1e73454718d74a8399c933e983ad452f71bc80ee94e4ff56584"
+}

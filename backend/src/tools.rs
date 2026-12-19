@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use crate::content::ContentBlock;
 use crate::error::AppError;
 use crate::handlers::apps::{
-    apply_job_details_edit, apply_progress_update, create_application_row, escape_like, fetch_application,
+    apply_job_details_edit, apply_progress_update, create_application_row, escape_like, fetch_application, import_v2,
     link_conversation_application, query_applications,
 };
 use crate::llm::Message;
@@ -224,7 +224,7 @@ pub async fn execute_tool(
                 .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize application: {e}")))?;
             Ok(format!("{marker}\n{detail}"))
         }
-        "create_application" | "import_application" => {
+        "create_application" => {
             let fields: crate::models::ApplicationInput = serde_json::from_value(input.clone())
                 .map_err(|e| AppError::ValidationError(format!("{name}: invalid input: {e}")))?;
             const DOSSIER_FIELDS: [&str; 11] = [
@@ -258,6 +258,17 @@ pub async fn execute_tool(
             let detail = serde_json::to_string(&app)
                 .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize application: {e}")))?;
             Ok(format!("{marker}\n{detail}"))
+        }
+        "import_application" => import_v2::import_application_row(&mut *db, input, conversation_id).await,
+        "defer_import_rows" => import_v2::defer_import_rows(&mut *db, conversation_id, input).await,
+        "fetch_job_posting" => import_v2::fetch_job_posting(input).await,
+        "discuss_import" => {
+            let question = input
+                .get("question")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| AppError::ValidationError("discuss_import requires a string `question`".to_string()))?
+                .to_string();
+            Ok(format!("continuation question posed: {question}"))
         }
         "update_progress" => {
             let update: ProgressUpdate = serde_json::from_value(input.clone())

@@ -9,6 +9,7 @@ use sqlx::Executor;
 use std::sync::Arc;
 
 pub mod coalesce;
+pub mod import_v2;
 
 mod messages;
 pub use messages::{delete_message, delete_run, update_message};

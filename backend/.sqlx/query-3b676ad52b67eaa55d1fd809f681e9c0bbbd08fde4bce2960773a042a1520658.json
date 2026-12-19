@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO import_deferred_rows (id, conversation_id, created_at, reason, payload) VALUES (?, ?, ?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "3b676ad52b67eaa55d1fd809f681e9c0bbbd08fde4bce2960773a042a1520658"
+}

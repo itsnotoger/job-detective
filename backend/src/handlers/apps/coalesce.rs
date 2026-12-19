@@ -1,7 +1,3 @@
-// Unused outside tests until the import write path lands; a bin-only crate
-// fails clippy -D warnings on dead pub items.
-#![allow(dead_code)]
-
 //! Value-level coalescing for raw import wire rows, run before deserializing
 //! into `models::ImportApplicationInput`. Only unambiguous values are
 //! transformed (enum case/trim folding, year-first dates, pure-digit numeric
@@ -261,7 +257,7 @@ fn transform_enum(field: &str, raw: &str) -> Result<(Value, Option<CoalesceEvent
     } else {
         Err(format!(
             "field '{field}': value '{raw}' is not one of [{}]; this enum has no catch-all, so the value is refused rather than guessed",
-            vocab.join(", ")
+            render_vocab(vocab)
         ))
     }
 }

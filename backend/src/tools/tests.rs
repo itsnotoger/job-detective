@@ -87,21 +87,9 @@ async fn execute_tool_validation_guards_reject_malformed_inputs() {
             serde_json::json!({"company_name": "X", "job_title": "Y", "action_state": "to_apply", "discovery_source": "linkedin"}),
             "missing required dossier field(s)",
         ),
-        (
-            "import_application",
-            serde_json::json!({}),
-            "import_application: invalid input: missing field `company_name`",
-        ),
-        (
-            "import_application",
-            serde_json::json!({"fields": {"company_name": "X"}}),
-            "import_application: invalid input: unknown field `fields`",
-        ),
-        (
-            "import_application",
-            serde_json::json!({"company_name": "X", "job_title": "Y", "action_state": "to_apply", "discovery_source": "linkedin"}),
-            "import_application: missing required dossier field(s)",
-        ),
+        ("import_application", serde_json::json!({"fields": {"company_name": "X"}}), "unknown field 'fields'"),
+        ("fetch_job_posting", serde_json::json!({}), "fetch_job_posting requires a string `url`"),
+        ("discuss_import", serde_json::json!({}), "discuss_import requires a string `question`"),
         (
             "query_applications",
             serde_json::json!({"order_by": {"column": "listing_age"}}),
@@ -126,17 +114,155 @@ async fn execute_tool_validation_guards_reject_malformed_inputs() {
 }
 
 #[tokio::test]
-async fn import_application_shares_the_create_write_path() {
+async fn import_application_takes_the_divergent_write_path() {
     let state = seeded_applications_state().await;
     let mut tx = tool_tx(&state).await;
-    let out = execute_tool(&mut tx, &state.db_ro, "import_application", &dossier_payload(), &[], "conv-test")
-        .await
-        .expect("import_application with a full dossier succeeds");
-    assert!(out.starts_with("@@jd-app "), "the import stamps the same write-observation marker: {out}");
+    let out = execute_tool(
+        &mut tx,
+        &state.db_ro,
+        "import_application",
+        &serde_json::json!({"company_name": "Delta Inc", "job_title": "Delta Role", "action_state": "to_apply"}),
+        &[],
+        "conv-test",
+    )
+    .await
+    .expect("import_application accepts a minimal payload");
+    assert!(out.starts_with("@@jd-app "), "the import stamps the write-observation marker: {out}");
     let app: Application = serde_json::from_str(out.lines().last().unwrap()).expect("record JSON");
     assert_eq!(app.company_name, "Delta Inc");
     assert_eq!(app.revision, 1);
+    assert_eq!(app.activity_log.as_deref(), Some(format!("[{}] imported", today_str()).as_str()));
+    assert_eq!(app.date_first_response, None, "import takes values verbatim, no auto-fill");
+    assert_eq!(app.nudge_count, Some(0));
     drop(tx);
+}
+
+#[tokio::test]
+async fn import_application_empty_payload_hits_the_db_not_null_wall() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+    let err = execute_tool(&mut tx, &state.db_ro, "import_application", &serde_json::json!({}), &[], "conv-test")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AppError::DatabaseError(_)), "{err}");
+    assert!(err.to_string().contains("company_name"), "{err}");
+    drop(tx);
+}
+
+#[tokio::test]
+async fn import_application_reports_coalesced_transformations() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+    let out = execute_tool(
+        &mut tx,
+        &state.db_ro,
+        "import_application",
+        &serde_json::json!({
+            "company_name": "Delta Inc",
+            "job_title": "Delta Role",
+            "action_state": "to_apply",
+            "discovery_source": "LinkedIn"
+        }),
+        &[],
+        "conv-test",
+    )
+    .await
+    .expect("import with one foldable enum value succeeds");
+    assert!(out.contains("[coalesced] discovery_source: 'LinkedIn' -> 'linkedin' (enum-fold)"), "{out}");
+    let app: Application = serde_json::from_str(out.lines().last().unwrap()).expect("record JSON");
+    assert_eq!(app.discovery_source.as_deref(), Some("linkedin"));
+    drop(tx);
+}
+
+#[tokio::test]
+async fn defer_stores_rows_and_pop_consumes_them() {
+    let state = seeded_applications_state().await;
+    let mut tx = tool_tx(&state).await;
+    let err = execute_tool(
+        &mut tx,
+        &state.db_ro,
+        "defer_import_rows",
+        &serde_json::json!({"action": "defer"}),
+        &[],
+        "conv-test",
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, AppError::ValidationError(_)), "{err}");
+    assert!(err.to_string().contains("`reason` is required"), "{err}");
+
+    let held_row =
+        serde_json::json!({"company_name": "Delta Inc", "job_title": "Delta Role", "action_state": "to_apply"});
+    let defer_input = |reason: &str| serde_json::json!({"action": "defer", "reason": reason, "payload": {"row": held_row, "source_row": "sheet row 2", "uncertainties": ["outcome"]}});
+    let first =
+        execute_tool(&mut tx, &state.db_ro, "defer_import_rows", &defer_input("missing outcome"), &[], "conv-test")
+            .await
+            .expect("first defer succeeds");
+    let first: serde_json::Value = serde_json::from_str(&first).expect("defer result JSON");
+    assert_eq!(first["action"], "defer");
+    assert_eq!(first["held"], 1);
+    let second =
+        execute_tool(&mut tx, &state.db_ro, "defer_import_rows", &defer_input("date ambiguous"), &[], "conv-test")
+            .await
+            .expect("second defer succeeds");
+    let second: serde_json::Value = serde_json::from_str(&second).expect("defer result JSON");
+    assert_eq!(second["held"], 2);
+
+    let popped = execute_tool(
+        &mut tx,
+        &state.db_ro,
+        "defer_import_rows",
+        &serde_json::json!({"action": "pop"}),
+        &[],
+        "conv-test",
+    )
+    .await
+    .expect("pop succeeds");
+    let popped: serde_json::Value = serde_json::from_str(&popped).expect("pop result JSON");
+    assert_eq!(popped["action"], "pop");
+    assert_eq!(popped["popped"], 2);
+    let ids: Vec<&str> =
+        popped["rows"].as_array().expect("rows array").iter().map(|row| row["id"].as_str().expect("held id")).collect();
+    assert!(ids.contains(&first["id"].as_str().expect("first id")), "{ids:?}");
+    assert!(ids.contains(&second["id"].as_str().expect("second id")), "{ids:?}");
+
+    let again = execute_tool(
+        &mut tx,
+        &state.db_ro,
+        "defer_import_rows",
+        &serde_json::json!({"action": "pop"}),
+        &[],
+        "conv-test",
+    )
+    .await
+    .expect("second pop succeeds");
+    let again: serde_json::Value = serde_json::from_str(&again).expect("pop result JSON");
+    assert_eq!(again["popped"], 0);
+
+    let err = execute_tool(
+        &mut tx,
+        &state.db_ro,
+        "defer_import_rows",
+        &serde_json::json!({"action": "pop", "reason": "stray"}),
+        &[],
+        "conv-test",
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, AppError::ValidationError(_)), "{err}");
+    assert!(err.to_string().contains("defer-only"), "{err}");
+    drop(tx);
+}
+
+#[test]
+fn fetch_wall_detection_is_content_based() {
+    let wall = "<html><form method=\"POST\" action=\"/cdn-cgi/l/chk_captcha\">recaptcha grecaptcha</form></html>";
+    let markers = crate::handlers::apps::import_v2::wall_markers_in(wall);
+    assert!(markers.contains(&"grecaptcha"), "{markers:?}");
+    assert!(markers.contains(&"chk_captcha"), "{markers:?}");
+    let cloudflare = "<html><script src=\"/cdn-cgi/challenge-platform/script\"></script></html>";
+    assert!(crate::handlers::apps::import_v2::wall_markers_in(cloudflare).contains(&"challenge-platform"));
+    assert!(crate::handlers::apps::import_v2::wall_markers_in("<html><h1>Staff Engineer</h1></html>").is_empty());
 }
 
 #[test]
@@ -619,6 +745,19 @@ async fn seeded_applications_state() -> AppState {
     .execute(&db)
     .await
     .expect("failed to create the conversation_applications table");
+
+    sqlx::query(
+        "CREATE TABLE import_deferred_rows (
+                id TEXT PRIMARY KEY NOT NULL,
+                conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                reason TEXT NOT NULL,
+                payload TEXT NOT NULL
+            )",
+    )
+    .execute(&db)
+    .await
+    .expect("failed to create the import_deferred_rows table");
 
     type AppSeedRow<'a> = (&'a str, &'a str, &'a str, f64, &'a str, &'a str, i64);
     let rows: [AppSeedRow; 4] = [
