@@ -482,6 +482,10 @@ Deno.test("SEND tag: tag 2 fires the real send path with its final text; the sur
 		throw new Error(
 			`FAIL: the sent text must be the tag's own final text — got ${JSON.stringify(sent.message)}`,
 		);
+	if (sent.kind !== "onboarding")
+		throw new Error(
+			`FAIL: the first-run onboarding send must tag the conversation kind "onboarding" — got ${JSON.stringify(sent.kind)}`,
+		);
 	if (document.getElementById("onboarding-landing") !== null)
 		throw new Error(
 			"FAIL: the landing must retire once the conversation exists",

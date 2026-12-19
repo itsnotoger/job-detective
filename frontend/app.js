@@ -462,6 +462,7 @@ async function sendOnboardingMessage(text) {
 		showTransientError("No models available — check your provider config.");
 		return false;
 	}
+	JD.state.pendingConversationKind = "onboarding";
 	try {
 		return await sendMessage(text, () => window.retireOnboardingLanding());
 	} finally {
