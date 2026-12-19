@@ -18,7 +18,7 @@ pub mod empty_conversation_get;
 pub mod fork_kind;
 pub mod fork_reachability;
 pub mod import_tool;
-pub mod import_v2_tools;
+pub mod import_tools;
 pub mod insight_kind_notice;
 pub mod insight_run_delete;
 pub mod malformed_bvcv;

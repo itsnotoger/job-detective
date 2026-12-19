@@ -5,7 +5,7 @@ use crate::content::ContentBlock;
 use crate::db::AppState;
 use crate::error::AppError;
 use crate::handlers::apps::{
-    apply_job_details_edit, apply_progress_update, create_application_row, escape_like, fetch_application, import_v2,
+    apply_job_details_edit, apply_progress_update, create_application_row, escape_like, fetch_application, import,
     link_conversation_application, query_applications,
 };
 use crate::llm::Message;
@@ -261,9 +261,9 @@ pub async fn execute_tool(
                 .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize application: {e}")))?;
             Ok(format!("{marker}\n{detail}"))
         }
-        "import_application" => import_v2::import_application_row(&mut *db, input, conversation_id).await,
-        "defer_import_rows" => import_v2::defer_import_rows(&mut *db, conversation_id, input).await,
-        "fetch" => import_v2::fetch(input, state, model_id).await,
+        "import_application" => import::import_application_row(&mut *db, input, conversation_id).await,
+        "defer_import_rows" => import::defer_import_rows(&mut *db, conversation_id, input).await,
+        "fetch" => import::fetch(input, state, model_id).await,
         "discuss_import" => {
             let question = input
                 .get("question")

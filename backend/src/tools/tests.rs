@@ -280,18 +280,18 @@ async fn defer_stores_rows_and_pop_consumes_them() {
 #[test]
 fn fetch_wall_detection_is_content_based() {
     let wall = "<html><form method=\"POST\" action=\"/cdn-cgi/l/chk_captcha\">recaptcha grecaptcha</form></html>";
-    let markers = crate::handlers::apps::import_v2::wall_markers_in(wall);
+    let markers = crate::handlers::apps::import::wall_markers_in(wall);
     assert!(markers.contains(&"grecaptcha"), "{markers:?}");
     assert!(markers.contains(&"chk_captcha"), "{markers:?}");
     let cloudflare = "<html><script src=\"/cdn-cgi/challenge-platform/script\"></script></html>";
-    assert!(crate::handlers::apps::import_v2::wall_markers_in(cloudflare).contains(&"challenge-platform"));
-    assert!(crate::handlers::apps::import_v2::wall_markers_in("<html><h1>Staff Engineer</h1></html>").is_empty());
+    assert!(crate::handlers::apps::import::wall_markers_in(cloudflare).contains(&"challenge-platform"));
+    assert!(crate::handlers::apps::import::wall_markers_in("<html><h1>Staff Engineer</h1></html>").is_empty());
 }
 
 #[test]
 fn fetch_wall_detection_catches_rate_limit_page_served_as_200() {
     let rate_limit = "<html><body><h1>429 - Too Many Requests</h1><p>slow down</p></body></html>";
-    let markers = crate::handlers::apps::import_v2::wall_markers_in(rate_limit);
+    let markers = crate::handlers::apps::import::wall_markers_in(rate_limit);
     assert!(markers.contains(&"too many requests"), "the rate-limit body is flagged: {markers:?}");
 }
 
@@ -299,24 +299,24 @@ fn fetch_wall_detection_catches_rate_limit_page_served_as_200() {
 fn fetch_wall_declaration_is_first_json_key_only() {
     let declaration = r#"{"wall_detected":true,"note":"the page was a rate-limit interstitial"}"#;
     assert!(
-        crate::handlers::apps::import_v2::declares_extractor_wall(declaration),
+        crate::handlers::apps::import::declares_extractor_wall(declaration),
         "the first-key declaration fires: {declaration}"
     );
 
     let mention_in_prompt = r#"mock fetch extract: {"note":"ok"} | system: make "wall_detected": true the first field"#;
     assert!(
-        !crate::handlers::apps::import_v2::declares_extractor_wall(mention_in_prompt),
+        !crate::handlers::apps::import::declares_extractor_wall(mention_in_prompt),
         "an echoed system prompt is a mention, not a declaration: {mention_in_prompt}"
     );
 
     let mention_later_key = r#"{"note":"ok","wall_detected":true}"#;
     assert!(
-        !crate::handlers::apps::import_v2::declares_extractor_wall(mention_later_key),
+        !crate::handlers::apps::import::declares_extractor_wall(mention_later_key),
         "a mention after another key is not the declaration: {mention_later_key}"
     );
 
     assert!(
-        !crate::handlers::apps::import_v2::declares_extractor_wall("no token here"),
+        !crate::handlers::apps::import::declares_extractor_wall("no token here"),
         "absent token is not a declaration"
     );
 }
@@ -324,7 +324,7 @@ fn fetch_wall_declaration_is_first_json_key_only() {
 #[test]
 fn fetch_extractor_wall_detected_maps_to_raw_tool_error() {
     let output = r#"{"wall_detected":true,"note":"the page was a rate-limit interstitial"}"#;
-    let err = crate::handlers::apps::import_v2::extractor_wall_error(output);
+    let err = crate::handlers::apps::import::extractor_wall_error(output);
     let msg = err.to_string();
     assert!(
         msg.contains("extractor-reported wall (output: "),
@@ -337,19 +337,19 @@ fn fetch_extractor_wall_detected_maps_to_raw_tool_error() {
 fn fetch_extraction_outer_fence_is_stripped() {
     let fenced_json = "```json\n{\"company\": \"Fenced Co\"}\n```";
     assert_eq!(
-        crate::handlers::apps::import_v2::strip_outer_code_fence(fenced_json),
+        crate::handlers::apps::import::strip_outer_code_fence(fenced_json),
         "{\"company\": \"Fenced Co\"}",
         "the opener (with language tag) and the closer are stripped"
     );
     let bare = "```\nplain body\n```";
     assert_eq!(
-        crate::handlers::apps::import_v2::strip_outer_code_fence(bare),
+        crate::handlers::apps::import::strip_outer_code_fence(bare),
         "plain body",
         "a bare fence (no language tag) is stripped too"
     );
     let trailing_newline = "```json\n{\"a\":1}\n```\n";
     assert_eq!(
-        crate::handlers::apps::import_v2::strip_outer_code_fence(trailing_newline),
+        crate::handlers::apps::import::strip_outer_code_fence(trailing_newline),
         "{\"a\":1}",
         "a trailing newline after the closer does not defeat detection"
     );
@@ -359,13 +359,13 @@ fn fetch_extraction_outer_fence_is_stripped() {
 fn fetch_extraction_inner_content_is_byte_preserved() {
     let mid_fence_mention = "```json\nfirst\n```\nsecond\n```";
     assert_eq!(
-        crate::handlers::apps::import_v2::strip_outer_code_fence(mid_fence_mention),
+        crate::handlers::apps::import::strip_outer_code_fence(mid_fence_mention),
         "first\n```\nsecond",
         "only the outer fence lines go; a ``` line in the middle of the body stays"
     );
     let multiline = "```json\n{\"a\": \"x\",\n \"b\": [1, 2, 3]}\n```";
     assert_eq!(
-        crate::handlers::apps::import_v2::strip_outer_code_fence(multiline),
+        crate::handlers::apps::import::strip_outer_code_fence(multiline),
         "{\"a\": \"x\",\n \"b\": [1, 2, 3]}",
         "inner formatting (line breaks, indentation) is preserved exactly"
     );
@@ -375,7 +375,7 @@ fn fetch_extraction_inner_content_is_byte_preserved() {
 fn fetch_extraction_unfenced_or_half_fenced_is_unchanged() {
     for text in ["plain extraction output", "```json\n{\"a\":1}", "text\n```", "", "```", "```json"] {
         assert_eq!(
-            crate::handlers::apps::import_v2::strip_outer_code_fence(text),
+            crate::handlers::apps::import::strip_outer_code_fence(text),
             text,
             "no partial stripping - left as-is: {text:?}"
         );
