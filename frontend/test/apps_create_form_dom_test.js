@@ -1420,7 +1420,6 @@ Deno.test("expanded-row Delete: clones the detail delete flow (confirm, DELETE /
 	const requestsBefore = sentRequests.length;
 	confirmAnswer = true;
 	deleteBtn.click();
-	// The click handler is async (verify count -> confirm -> DELETE -> refetch); let it settle.
 	await new Promise((r) => setTimeout(r, 20));
 
 	const prompts = confirmLog;
