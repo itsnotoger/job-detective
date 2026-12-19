@@ -1001,6 +1001,10 @@ function renderApplicationsView() {
 		document.getElementById("apps-new-btn")
 	);
 	if (newBtn) newBtn.hidden = slot.createFormOpen || inDetail;
+	const importBtn = /** @type {HTMLElement | null} */ (
+		document.getElementById("apps-import-btn")
+	);
+	if (importBtn) importBtn.hidden = inDetail;
 	const backBtn = /** @type {HTMLElement | null} */ (
 		document.getElementById("apps-back-btn")
 	);

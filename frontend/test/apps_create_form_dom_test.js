@@ -1357,3 +1357,30 @@ Deno.test("chip click over a dirty detail edit form: cancel keeps the user on th
 			`FAIL: answering cancel must not navigate to another detail; got ${detailFetches.length} request(s)`,
 		);
 });
+
+Deno.test("#apps-import-btn is visible only on the main applications list view", async () => {
+	resetAppsSlot();
+	window.renderApplicationsView();
+	const importBtn = doc.getElementById("apps-import-btn");
+	if (!importBtn)
+		throw new Error("harness: #apps-import-btn missing from index.html");
+	if (importBtn.hidden)
+		throw new Error(
+			"FAIL: the import launcher must be visible on the applications list view",
+		);
+
+	await openApplication("a1");
+
+	if (JD.state.applications.selectedId !== "a1")
+		throw new Error("harness: openApplication did not enter the detail state");
+	if (!importBtn.hidden)
+		throw new Error(
+			"FAIL: the import launcher must be hidden in the application detail view (the bug: it persisted outside the list)",
+		);
+
+	backToList();
+	if (importBtn.hidden)
+		throw new Error(
+			"FAIL: returning to the applications list must reveal the import launcher",
+		);
+});
