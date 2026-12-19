@@ -450,10 +450,17 @@ pub async fn fetch(input: &serde_json::Value, state: &AppState, model_id: &str) 
     )
     .await?;
     let text = turn.text();
-    if text.contains("wall_detected") {
+    if declares_extractor_wall(&text) {
         return Err(extractor_wall_error(url, &text));
     }
     Ok(text)
+}
+
+pub fn declares_extractor_wall(text: &str) -> bool {
+    match text.find("\"wall_detected\"") {
+        None => false,
+        Some(idx) => text[..idx].trim_end().ends_with('{'),
+    }
 }
 
 pub fn extractor_wall_error(url: &str, output: &str) -> AppError {

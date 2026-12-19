@@ -296,6 +296,32 @@ fn fetch_wall_detection_catches_rate_limit_page_served_as_200() {
 }
 
 #[test]
+fn fetch_wall_declaration_is_first_json_key_only() {
+    let declaration = r#"{"wall_detected":true,"note":"the page was a rate-limit interstitial"}"#;
+    assert!(
+        crate::handlers::apps::import_v2::declares_extractor_wall(declaration),
+        "the first-key declaration fires: {declaration}"
+    );
+
+    let mention_in_prompt = r#"mock fetch extract: {"note":"ok"} | system: make "wall_detected": true the first field"#;
+    assert!(
+        !crate::handlers::apps::import_v2::declares_extractor_wall(mention_in_prompt),
+        "an echoed system prompt is a mention, not a declaration: {mention_in_prompt}"
+    );
+
+    let mention_later_key = r#"{"note":"ok","wall_detected":true}"#;
+    assert!(
+        !crate::handlers::apps::import_v2::declares_extractor_wall(mention_later_key),
+        "a mention after another key is not the declaration: {mention_later_key}"
+    );
+
+    assert!(
+        !crate::handlers::apps::import_v2::declares_extractor_wall("no token here"),
+        "absent token is not a declaration"
+    );
+}
+
+#[test]
 fn fetch_extractor_wall_detected_maps_to_raw_tool_error() {
     let output = r#"{"wall_detected":true,"note":"the page was a rate-limit interstitial"}"#;
     let err = crate::handlers::apps::import_v2::extractor_wall_error("http://archive.is/x", output);
