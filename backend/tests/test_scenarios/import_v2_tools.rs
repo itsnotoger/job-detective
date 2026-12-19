@@ -358,6 +358,65 @@ async fn fetch_error_shapes_are_hermetic() {
 }
 
 #[tokio::test]
+async fn fetch_rate_limit_wall_served_as_200_maps_to_tool_error() {
+    // A rate-limit page (e.g. archive.is's) is served under HTTP 200: the
+    // status gate passes it, so only the content-based WALL_MARKERS layer can
+    // catch it - before any LLM call.
+    let rate_limit_body = "<html><body><h1>Too Many Requests</h1><p>please slow down</p></body></html>";
+    let port = canned_response_server("HTTP/1.1 200 OK", rate_limit_body);
+    let url = format!("http://127.0.0.1:{port}/job");
+
+    let calls: Vec<Value> = vec![json!({ "tool": "fetch", "input": { "url": url, "purpose": "job listing" } })];
+    let marker = mock::tool_calls(&json!({ "calls": calls }).to_string());
+
+    let forest = Forest::fresh()
+        .await
+        .grow(
+            TreeSpec::new("Fetch Rate-Limit Wall")
+                .root_user(marker)
+                .root_assy("mock tool_calls result: echoed")
+                .root_tools(["fetch"]),
+        )
+        .await;
+
+    let conv = conv_value(&forest).await;
+    let results = tool_result_blocks(&conv);
+    assert_eq!(results.len(), 1, "one tool_result per scripted fetch: {}", results.len());
+    assert_loud_error(&conv, &format!("fetch: CAPTCHA/anti-bot wall at {url} (HTTP 200); wall markers matched: too many requests; body excerpt: {rate_limit_body}"));
+}
+
+#[tokio::test]
+async fn fetch_extractor_wall_detected_maps_to_tool_error() {
+    // Layer 2: when the extraction model itself declares "wall_detected": true,
+    // the backend maps it to a raw tool error - never obfuscated, naming the
+    // url and carrying an excerpt of the extractor output. The [MOCK_FETCH_EXTRACT]
+    // seam scripts the extractor's output.
+    let payload = r#"{"wall_detected":true,"note":"the page was a rate-limit interstitial"}"#;
+    let body = mock::fetch_extract(payload);
+    let port = canned_response_server("HTTP/1.1 200 OK", &body);
+    let url = format!("http://127.0.0.1:{port}/job");
+
+    let calls: Vec<Value> = vec![json!({ "tool": "fetch", "input": { "url": url, "purpose": "job listing" } })];
+    let marker = mock::tool_calls(&json!({ "calls": calls }).to_string());
+
+    let forest = Forest::fresh()
+        .await
+        .grow(
+            TreeSpec::new("Fetch Extractor Wall Flag")
+                .root_user(marker)
+                .root_assy("mock tool_calls result: echoed")
+                .root_tools(["fetch"]),
+        )
+        .await;
+
+    let conv = conv_value(&forest).await;
+    let results = tool_result_blocks(&conv);
+    assert_eq!(results.len(), 1, "one tool_result per scripted fetch: {}", results.len());
+    assert_loud_error(&conv, &format!("fetch: extractor-reported wall at {url}; extractor output excerpt: "));
+    assert_loud_error(&conv, payload);
+}
+
+#[tokio::test]
 async fn fetch_extraction_call_shape_is_hermetic() {
     let payload = "plain extraction payload";
     let body = mock::fetch_extract(payload);

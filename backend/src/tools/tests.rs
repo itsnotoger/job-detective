@@ -289,6 +289,22 @@ fn fetch_wall_detection_is_content_based() {
 }
 
 #[test]
+fn fetch_wall_detection_catches_rate_limit_page_served_as_200() {
+    let rate_limit = "<html><body><h1>429 - Too Many Requests</h1><p>slow down</p></body></html>";
+    let markers = crate::handlers::apps::import_v2::wall_markers_in(rate_limit);
+    assert!(markers.contains(&"too many requests"), "the rate-limit body is flagged: {markers:?}");
+}
+
+#[test]
+fn fetch_extractor_wall_detected_maps_to_raw_tool_error() {
+    let output = r#"{"wall_detected":true,"note":"the page was a rate-limit interstitial"}"#;
+    let err = crate::handlers::apps::import_v2::extractor_wall_error("http://archive.is/x", output);
+    let msg = err.to_string();
+    assert!(msg.contains("http://archive.is/x"), "the error names the url: {msg}");
+    assert!(msg.contains(output), "the error carries the extractor output excerpt: {msg}");
+}
+
+#[test]
 fn only_the_onboarding_bag_is_default_off() {
     let registry = loaded_registry();
     let onboarding = registry.iter().find(|bag| bag.name == "Onboarding").expect("the Onboarding bag loads");

@@ -364,8 +364,15 @@ fn rejected(problems: Vec<String>) -> AppError {
     ))
 }
 
-const WALL_MARKERS: [&str; 6] =
-    ["grecaptcha", "chk_captcha", "cf_chl_", "challenge-platform", "challenges.cloudflare.com", "cf-turnstile"];
+const WALL_MARKERS: [&str; 7] = [
+    "grecaptcha",
+    "chk_captcha",
+    "cf_chl_",
+    "challenge-platform",
+    "challenges.cloudflare.com",
+    "cf-turnstile",
+    "too many requests",
+];
 
 pub fn wall_markers_in(body: &str) -> Vec<&'static str> {
     let lower = body.to_lowercase();
@@ -442,7 +449,18 @@ pub async fn fetch(input: &serde_json::Value, state: &AppState, model_id: &str) 
         },
     )
     .await?;
-    Ok(turn.text())
+    let text = turn.text();
+    if text.contains("wall_detected") {
+        return Err(extractor_wall_error(url, &text));
+    }
+    Ok(text)
+}
+
+pub fn extractor_wall_error(url: &str, output: &str) -> AppError {
+    AppError::BadGateway(format!(
+        "fetch: extractor-reported wall at {url}; extractor output excerpt: {}",
+        body_excerpt(output)
+    ))
 }
 
 fn body_excerpt(body: &str) -> String {
