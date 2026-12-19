@@ -1,1 +1,1 @@
-Onboard the user: import existing job applications into tracking.
+Onboard the user: import existing job applications into tracking. When fetch returns a raw error naming a CAPTCHA/anti-bot wall, the import flow SKIPS the job description for that link - do not retry-loop, do not attempt to solve or bypass the wall, and do not fabricate the JD.

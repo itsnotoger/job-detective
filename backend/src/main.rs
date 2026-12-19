@@ -172,6 +172,14 @@ async fn main() {
         );
             });
 
+    let fetch_prompt =
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".config/fetch-prompt.txt"))
+            .unwrap_or_else(|_| {
+                panic!(
+            "fetch-prompt.txt not found; ensure the provisioner has run or create backend/.config/fetch-prompt.txt"
+        );
+            });
+
     let tools = crate::tools::load_tools(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".config"));
 
     let missing = crate::llm::template::missing_required(&system_prompt, &["user_background"]);
@@ -185,6 +193,10 @@ async fn main() {
     let missing = crate::llm::template::missing_required(&inclusion_prompt, &["user_background", "questions"]);
     if !missing.is_empty() {
         panic!("inclusion-prompt.txt is missing required template variable(s): {}", missing.join(", "));
+    }
+    let missing = crate::llm::template::missing_required(&fetch_prompt, &["purpose"]);
+    if !missing.is_empty() {
+        panic!("fetch-prompt.txt is missing required template variable(s): {}", missing.join(", "));
     }
 
     let state = std::sync::Arc::new(AppState {
@@ -204,6 +216,7 @@ async fn main() {
         system_prompt: system_prompt.clone(),
         derive_prompt,
         inclusion_prompt,
+        fetch_prompt,
         generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
         tools,
     });

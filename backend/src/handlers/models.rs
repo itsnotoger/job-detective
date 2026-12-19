@@ -334,6 +334,7 @@ mod tests {
             system_prompt: String::new(),
             derive_prompt: String::new(),
             inclusion_prompt: String::new(),
+            fetch_prompt: String::new(),
             generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
             tools: Vec::new(),
         });

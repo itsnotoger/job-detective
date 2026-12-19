@@ -1,5 +1,6 @@
 use super::coalesce::coalesce_import_input;
 use super::{fetch_application, link_conversation_application, tool_writes::today};
+use crate::db::AppState;
 use crate::error::{AppError, AppResult};
 use crate::models::ImportApplicationInput;
 use sqlx::sqlite::{SqliteConnection, SqliteTransaction};
@@ -371,40 +372,77 @@ pub fn wall_markers_in(body: &str) -> Vec<&'static str> {
     WALL_MARKERS.iter().copied().filter(|marker| lower.contains(marker)).collect()
 }
 
-pub async fn fetch_job_posting(input: &serde_json::Value) -> AppResult<String> {
+pub async fn fetch(input: &serde_json::Value, state: &AppState, model_id: &str) -> AppResult<String> {
     let url = input
         .get("url")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| AppError::ValidationError("fetch_job_posting requires a string `url`".to_string()))?;
+        .ok_or_else(|| AppError::ValidationError("fetch requires a string `url`".to_string()))?;
+    let purpose = input
+        .get("purpose")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| AppError::ValidationError("fetch requires a string `purpose`".to_string()))?;
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(30))
         .build()
-        .map_err(|e| AppError::InternalError(anyhow::anyhow!("fetch_job_posting: build HTTP client: {e}")))?;
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| AppError::BadGateway(format!("fetch_job_posting: GET {url} failed: {e}")))?;
+        .map_err(|e| AppError::InternalError(anyhow::anyhow!("fetch: build HTTP client: {e}")))?;
+    let response =
+        client.get(url).send().await.map_err(|e| AppError::BadGateway(format!("fetch: GET {url} failed: {e}")))?;
     let status = response.status().as_u16();
-    let body = response.text().await.map_err(|e| {
-        AppError::BadGateway(format!("fetch_job_posting: GET {url} answered HTTP {status}, body read failed: {e}"))
-    })?;
+    let body = response
+        .text()
+        .await
+        .map_err(|e| AppError::BadGateway(format!("fetch: GET {url} answered HTTP {status}, body read failed: {e}")))?;
 
     let markers = wall_markers_in(&body);
     if !markers.is_empty() {
         return Err(AppError::BadGateway(format!(
-            "fetch_job_posting: CAPTCHA/anti-bot wall at {url} (HTTP {status}); wall markers matched: {}; body excerpt: {}",
+            "fetch: CAPTCHA/anti-bot wall at {url} (HTTP {status}); wall markers matched: {}; body excerpt: {}",
             markers.join(", "),
             body_excerpt(&body)
         )));
     }
     if !(200..300).contains(&status) {
         return Err(AppError::BadGateway(format!(
-            "fetch_job_posting: {url} answered HTTP {status}; body excerpt: {}",
+            "fetch: {url} answered HTTP {status}; body excerpt: {}",
             body_excerpt(&body)
         )));
     }
-    Ok(body)
+
+    let values = std::collections::HashMap::from([("purpose".to_string(), purpose.to_string())]);
+    let system_content = crate::llm::template::resolve(&state.fetch_prompt, &values)
+        .map_err(|e| AppError::InternalError(anyhow::anyhow!("fetch-prompt.txt: {e}")))?;
+    let messages = vec![
+        crate::llm::Message {
+            role: crate::llm::MessageRole::System,
+            content: vec![crate::content::ContentBlock::Text { text: system_content }],
+            source_id: None,
+        },
+        crate::llm::Message {
+            role: crate::llm::MessageRole::User,
+            content: vec![crate::content::ContentBlock::Text { text: body }],
+            source_id: None,
+        },
+    ];
+    let turn = crate::llm::call_llm(
+        &state.client,
+        crate::llm::LlmCallParams {
+            provider_type: state.provider_type,
+            api_key: &state.api_key,
+            base_url: &state.api_url,
+            chat_path: state.chat_path(),
+            model: model_id,
+            messages: &messages,
+            tools: &[],
+            generate_reasoning: false,
+            max_completion_tokens: state.max_completion_tokens,
+            thinking_budget_tokens: state.thinking_budget_tokens,
+            cache_ttl: crate::llm::CacheTtl::Off,
+            branch_points: &[],
+            started_relay: None,
+        },
+    )
+    .await?;
+    Ok(turn.text())
 }
 
 fn body_excerpt(body: &str) -> String {

@@ -236,9 +236,16 @@ pub async fn run_tool_loop(
 
         if !uses_noncont.is_empty() {
             let mut tx = state.db.begin().await?;
-            let result_blocks =
-                execute_tools_round(state, &mut tx, &uses_noncont, &in_messages, conversation_id, &resolved_specs)
-                    .await?;
+            let result_blocks = execute_tools_round(
+                state,
+                model_id,
+                &mut tx,
+                &uses_noncont,
+                &in_messages,
+                conversation_id,
+                &resolved_specs,
+            )
+            .await?;
             let r_id = uuid::Uuid::new_v4().to_string();
             let r_node = ChainNode {
                 id: r_id.clone(),

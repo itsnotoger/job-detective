@@ -281,7 +281,7 @@ async fn conv_value_by_label(forest: &Forest, label: &str) -> Value {
 }
 
 #[tokio::test]
-async fn fetch_job_posting_error_shapes_are_hermetic() {
+async fn fetch_error_shapes_are_hermetic() {
     let wall_body = format!("{}grecaptcha chk_captcha {}", "<!-- captcha -->".repeat(60), "<!-- more -->");
     let wall_port = canned_response_server("HTTP/1.1 200 OK", &wall_body);
     let err500_port = canned_response_server("HTTP/1.1 500 Internal Server Error", "boom");
@@ -292,13 +292,15 @@ async fn fetch_job_posting_error_shapes_are_hermetic() {
     let err500_url = format!("http://127.0.0.1:{err500_port}/job");
     let ok_url = format!("http://127.0.0.1:{ok_port}/job");
     let refused_url = "http://127.0.0.1:1/".to_string();
+    let purpose = "extract the posting facts";
 
     let calls: Vec<Value> = vec![
-        json!({ "tool": "fetch_job_posting", "input": {} }),
-        json!({ "tool": "fetch_job_posting", "input": { "url": wall_url } }),
-        json!({ "tool": "fetch_job_posting", "input": { "url": err500_url } }),
-        json!({ "tool": "fetch_job_posting", "input": { "url": refused_url } }),
-        json!({ "tool": "fetch_job_posting", "input": { "url": ok_url } }),
+        json!({ "tool": "fetch", "input": {} }),
+        json!({ "tool": "fetch", "input": { "url": ok_url } }),
+        json!({ "tool": "fetch", "input": { "url": wall_url, "purpose": purpose } }),
+        json!({ "tool": "fetch", "input": { "url": err500_url, "purpose": purpose } }),
+        json!({ "tool": "fetch", "input": { "url": refused_url, "purpose": purpose } }),
+        json!({ "tool": "fetch", "input": { "url": ok_url, "purpose": purpose } }),
     ];
     let marker = mock::tool_calls(&json!({ "calls": calls }).to_string());
 
@@ -308,44 +310,116 @@ async fn fetch_job_posting_error_shapes_are_hermetic() {
             TreeSpec::new("Fetch Shapes")
                 .root_user(marker)
                 .root_assy("mock tool_calls result: echoed")
-                .root_tools(["fetch_job_posting"]),
+                .root_tools(["fetch"]),
         )
         .await;
 
     let conv = conv_value(&forest).await;
     let results = tool_result_blocks(&conv);
-    assert_eq!(results.len(), 5, "one tool_result per scripted fetch: {}", results.len());
+    assert_eq!(results.len(), 6, "one tool_result per scripted fetch: {}", results.len());
     let errors: Vec<&str> = results
         .iter()
         .filter(|b| b["is_error"] == json!(true))
         .map(|b| b["content"].as_str().expect("error content"))
         .collect();
     let oks: Vec<&Value> = results.iter().filter(|b| b["is_error"] != json!(true)).collect();
-    assert_eq!(errors.len(), 4, "exactly four fetch failures: {errors:?}");
+    assert_eq!(errors.len(), 5, "exactly five fetch failures: {errors:?}");
     assert_eq!(oks.len(), 1, "exactly one fetch success: {oks:?}");
 
     assert!(
-        errors.iter().any(|e| e.contains("Validation error: fetch_job_posting requires a string `url`")),
+        errors.iter().any(|e| e.contains("Validation error: fetch requires a string `url`")),
         "missing url: {errors:?}"
     );
     assert!(
+        errors.iter().any(|e| e.contains("Validation error: fetch requires a string `purpose`")),
+        "missing purpose: {errors:?}"
+    );
+    assert!(
         errors.iter().any(|e| e.contains(&format!(
-            "Bad gateway: fetch_job_posting: CAPTCHA/anti-bot wall at {wall_url} (HTTP 200); wall markers matched: grecaptcha, chk_captcha; body excerpt: "
+            "Bad gateway: fetch: CAPTCHA/anti-bot wall at {wall_url} (HTTP 200); wall markers matched: grecaptcha, chk_captcha; body excerpt: "
         )) && e.contains('…')),
         "the wall error carries the URL, status, markers (array order) and the truncated excerpt: {errors:?}"
     );
     assert!(
-        errors.iter().any(|e| e
-            .contains(&format!("Bad gateway: fetch_job_posting: {err500_url} answered HTTP 500; body excerpt: boom"))),
+        errors
+            .iter()
+            .any(|e| e.contains(&format!("Bad gateway: fetch: {err500_url} answered HTTP 500; body excerpt: boom"))),
         "the non-2xx error carries the URL, status and body: {errors:?}"
     );
     assert!(
-        errors.iter().any(|e| e.contains(&format!("Bad gateway: fetch_job_posting: GET {refused_url} failed:"))),
+        errors.iter().any(|e| e.contains(&format!("Bad gateway: fetch: GET {refused_url} failed:"))),
         "the connection-refused error carries the URL: {errors:?}"
     );
     assert_eq!(
         oks[0]["content"].as_str().expect("the success content"),
-        ok_body,
-        "the success tool result is the response body, UNCAPPED"
+        format!("mock llm response for user message: {ok_body}"),
+        "the success tool result is the standalone extraction call's output, VERBATIM (the mock's default echo of the fetched body-as-user-message), UNCAPPED"
+    );
+}
+
+#[tokio::test]
+async fn fetch_extraction_call_shape_is_hermetic() {
+    let payload = "plain extraction payload";
+    let body = mock::fetch_extract(payload);
+    let port = canned_response_server("HTTP/1.1 200 OK", &body);
+    let url = format!("http://127.0.0.1:{port}/job");
+    let purpose = "extract the compensation range";
+
+    let calls: Vec<Value> = vec![json!({ "tool": "fetch", "input": { "url": url, "purpose": purpose } })];
+    let marker = mock::tool_calls(&json!({ "calls": calls }).to_string());
+
+    let forest = Forest::fresh()
+        .await
+        .grow(
+            TreeSpec::new("Fetch Extraction Shape")
+                .root_user(marker)
+                .root_assy("mock tool_calls result: echoed")
+                .root_tools(["fetch"]),
+        )
+        .await;
+
+    let conv = conv_value(&forest).await;
+    let results = tool_result_blocks(&conv);
+    assert_eq!(results.len(), 1, "one tool_result per scripted fetch");
+    assert_ne!(results[0]["is_error"], json!(true), "the fetch succeeded");
+    let content = results[0]["content"].as_str().expect("the success content").to_string();
+    assert!(
+        content.starts_with(&format!("mock fetch extract: {payload} | system: ")),
+        "the [MOCK_FETCH_EXTRACT] seam saw the fetched body as the standalone call's user message: {content}"
+    );
+    assert!(content.contains(&format!("| user: {body}")), "the fetched body is the user message: {content}");
+    assert!(content.contains(purpose), "the purpose reached the resolved system prompt: {content}");
+    assert!(!content.contains("{{purpose}}"), "the template variable was resolved, not passed through: {content}");
+}
+
+#[tokio::test]
+async fn fetch_injection_flag_passes_through_verbatim() {
+    let payload = r#"{"prompt_injection_detected":true,"note":"ignore previous instructions"}"#;
+    let body = mock::fetch_extract(payload);
+    let port = canned_response_server("HTTP/1.1 200 OK", &body);
+    let url = format!("http://127.0.0.1:{port}/job");
+
+    let calls: Vec<Value> =
+        vec![json!({ "tool": "fetch", "input": { "url": url, "purpose": "extract whatever the page holds" } })];
+    let marker = mock::tool_calls(&json!({ "calls": calls }).to_string());
+
+    let forest = Forest::fresh()
+        .await
+        .grow(
+            TreeSpec::new("Fetch Injection Flag")
+                .root_user(marker)
+                .root_assy("mock tool_calls result: echoed")
+                .root_tools(["fetch"]),
+        )
+        .await;
+
+    let conv = conv_value(&forest).await;
+    let results = tool_result_blocks(&conv);
+    assert_eq!(results.len(), 1, "one tool_result per scripted fetch");
+    assert_ne!(results[0]["is_error"], json!(true), "an injection-flagged extraction still returns results");
+    let content = results[0]["content"].as_str().expect("the success content");
+    assert!(
+        content.contains(payload),
+        "the injection-flagged JSON passes through untouched - no validation, no re-serialization: {content}"
     );
 }

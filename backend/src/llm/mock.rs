@@ -28,6 +28,7 @@ const RECOGNIZED_MOCK_STEMS: &[&str] = &[
     "ERROR",
     "HANG",
     "ECHO_SYSTEM",
+    "FETCH_EXTRACT",
     "ANTHROPIC",
     "SHAPE",
     "NATIVE_TOOL",
@@ -180,6 +181,13 @@ pub(crate) async fn mock_call(
         }
         let blocks = vec![ContentBlock::Text { text: system_text }];
         return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
+    }
+
+    if let Some(after) = first_user.split("[MOCK_FETCH_EXTRACT:").nth(1) {
+        let payload = apps::extract_query_payload(after, "FETCH_EXTRACT")?;
+        return Ok(LlmAssistantTurn::with_derived_stop_reason(vec![ContentBlock::Text {
+            text: format!("mock fetch extract: {payload} | system: {system_text} | user: {first_user}"),
+        }]));
     }
 
     if first_user.contains("[MOCK_ANTHROPIC]") {

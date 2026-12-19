@@ -604,9 +604,9 @@ pub(crate) async fn apps_gate(
     Ok(None)
 }
 
-/// Extracts a `[MOCK_APP_QUERY*:]` payload; `{`-payloads scan to the balanced closing brace so
+/// Extracts a `[MOCK_*:]` payload; `{`-payloads scan to the balanced closing brace so
 /// array-valued filter values survive instead of being cut at the first `]`.
-fn extract_query_payload(text: &str, stem: &str) -> Result<String, AppError> {
+pub(super) fn extract_query_payload(text: &str, stem: &str) -> Result<String, AppError> {
     let trimmed = text.trim_start();
     if !trimmed.starts_with('{') {
         return Ok(trimmed.split(']').next().unwrap_or_default().trim().to_string());

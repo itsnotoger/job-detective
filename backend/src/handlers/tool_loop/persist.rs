@@ -172,6 +172,7 @@ pub(super) async fn persist_internal(
 
 pub(super) async fn execute_tools_round(
     state: &Arc<AppState>,
+    model_id: &str,
     tx: &mut SqliteConnection,
     uses: &[(String, String, serde_json::Value)],
     in_messages: &[Message],
@@ -189,7 +190,7 @@ pub(super) async fn execute_tools_round(
                 true,
             )
         } else {
-            match execute_tool(&mut *tx, &state.db_ro, name, input, in_messages, conversation_id).await {
+            match execute_tool(&mut *tx, state, model_id, name, input, in_messages, conversation_id).await {
                 Ok(out) => (out, false),
                 Err(e) => (e.to_string(), true),
             }

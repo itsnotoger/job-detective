@@ -2,6 +2,7 @@ use serde::Serialize;
 use std::collections::HashSet;
 
 use crate::content::ContentBlock;
+use crate::db::AppState;
 use crate::error::AppError;
 use crate::handlers::apps::{
     apply_job_details_edit, apply_progress_update, create_application_row, escape_like, fetch_application, import_v2,
@@ -10,7 +11,7 @@ use crate::handlers::apps::{
 use crate::llm::Message;
 use crate::models::{ApplicationQuery, ApplicationQueryRow, JobDetailsEdit, OrderBy, ProgressUpdate};
 use crate::staleness::scan_block_lists;
-use sqlx::sqlite::{SqliteConnection, SqlitePool};
+use sqlx::sqlite::SqliteConnection;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ToolSpec {
@@ -201,7 +202,8 @@ async fn check_write_guard(messages: &[Message], app_id: &str, live_revision: i6
 
 pub async fn execute_tool(
     db: &mut SqliteConnection,
-    db_ro: &SqlitePool,
+    state: &AppState,
+    model_id: &str,
     name: &str,
     input: &serde_json::Value,
     messages: &[Message],
@@ -261,7 +263,7 @@ pub async fn execute_tool(
         }
         "import_application" => import_v2::import_application_row(&mut *db, input, conversation_id).await,
         "defer_import_rows" => import_v2::defer_import_rows(&mut *db, conversation_id, input).await,
-        "fetch_job_posting" => import_v2::fetch_job_posting(input).await,
+        "fetch" => import_v2::fetch(input, state, model_id).await,
         "discuss_import" => {
             let question = input
                 .get("question")
@@ -351,8 +353,11 @@ pub async fn execute_tool(
                 .ok_or_else(|| AppError::ValidationError("query_sql requires a string `query`".to_string()))?
                 .to_string();
             crate::db::validate_query(&query)?;
-            let rows =
-                sqlx::QueryBuilder::new(query).build().fetch_all(db_ro).await.map_err(AppError::DatabaseError)?;
+            let rows = sqlx::QueryBuilder::new(query)
+                .build()
+                .fetch_all(&state.db_ro)
+                .await
+                .map_err(AppError::DatabaseError)?;
             let total = rows.len();
             let values: Vec<serde_json::Value> =
                 rows.iter().take(SQL_ROW_CAP).map(crate::db::row_to_json_value).collect();
@@ -381,7 +386,7 @@ pub async fn execute_tool(
                 "SELECT id, answer, created_at, background_included, created_by FROM calibration_questions WHERE id = ?",
                 id
             )
-            .fetch_optional(db_ro)
+            .fetch_optional(&state.db_ro)
             .await
             .map_err(AppError::DatabaseError)?
             .ok_or_else(|| {
@@ -402,7 +407,7 @@ pub async fn execute_tool(
                         "SELECT id, question FROM calibration_questions WHERE background_included = 0 ORDER BY created_at ASC, rowid ASC LIMIT ?",
                         n_plus_one
                     )
-                    .fetch_all(db_ro)
+                    .fetch_all(&state.db_ro)
                     .await
                     .map_err(AppError::DatabaseError)?
                 }
@@ -414,7 +419,7 @@ pub async fn execute_tool(
                         pattern,
                         n_plus_one
                     )
-                    .fetch_all(db_ro)
+                    .fetch_all(&state.db_ro)
                     .await
                     .map_err(AppError::DatabaseError)?
                 }
@@ -424,7 +429,7 @@ pub async fn execute_tool(
                         "SELECT id, question FROM calibration_questions ORDER BY created_at ASC, rowid ASC LIMIT ?",
                         n_plus_one
                     )
-                    .fetch_all(db_ro)
+                    .fetch_all(&state.db_ro)
                     .await
                     .map_err(AppError::DatabaseError)?
                 }
@@ -436,7 +441,7 @@ pub async fn execute_tool(
                         pattern,
                         n_plus_one
                     )
-                    .fetch_all(db_ro)
+                    .fetch_all(&state.db_ro)
                     .await
                     .map_err(AppError::DatabaseError)?
                 }

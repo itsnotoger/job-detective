@@ -252,9 +252,16 @@ pub async fn continue_advance(
         let (c_uses, existing) = fetch_r_source(state, &c_id, resume.r_id.as_deref()).await?;
         let (scan_input, _scan_bps) = build_llm_input(state, &c_id, &resolved_specs).await?;
         let mut tx = state.db.begin().await?;
-        let new_results =
-            execute_tools_round(state, &mut tx, &pending_noncont, &scan_input, conversation_id, &resolved_specs)
-                .await?;
+        let new_results = execute_tools_round(
+            state,
+            &model_id,
+            &mut tx,
+            &pending_noncont,
+            &scan_input,
+            conversation_id,
+            &resolved_specs,
+        )
+        .await?;
         let r_blocks = merge_r_blocks(&c_uses, existing, &new_results);
         let r_id =
             persist_r_in_tx(&mut tx, conversation_id, &c_id, resume.r_id.as_deref(), &r_blocks, run_id_str).await?;
@@ -413,8 +420,16 @@ pub async fn continue_advance(
         let (c_uses, existing) = fetch_r_source(state, &c_id, None).await?;
         let (scan_input, _scan_bps) = build_llm_input(state, &c_id, &resolved_specs).await?;
         let mut tx = state.db.begin().await?;
-        let new_results =
-            execute_tools_round(state, &mut tx, &uses_noncont, &scan_input, conversation_id, &resolved_specs).await?;
+        let new_results = execute_tools_round(
+            state,
+            &model_id,
+            &mut tx,
+            &uses_noncont,
+            &scan_input,
+            conversation_id,
+            &resolved_specs,
+        )
+        .await?;
         let r_blocks = merge_r_blocks(&c_uses, existing, &new_results);
         let r_id =
             persist_r_in_tx(&mut tx, conversation_id, &c_id, None, &r_blocks, run_id.as_deref().unwrap()).await?;

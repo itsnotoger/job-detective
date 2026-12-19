@@ -21,6 +21,7 @@ async fn test_state() -> AppState {
         system_prompt: String::new(),
         derive_prompt: String::new(),
         inclusion_prompt: String::new(),
+        fetch_prompt: String::new(),
         generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
         tools: Vec::new(),
     }
@@ -64,7 +65,7 @@ fn all_bags_flatten_to_the_registry_exactly_once() {
 async fn execute_tool_validation_guards_reject_malformed_inputs() {
     let state = test_state().await;
     let mut tx = tool_tx(&state).await;
-    let cases: [(&str, serde_json::Value, &str); 20] = [
+    let cases: [(&str, serde_json::Value, &str); 21] = [
         ("get_application", serde_json::json!({}), "get_application requires a string `id`"),
         ("get_application", serde_json::json!({"id": 42}), "get_application requires a string `id`"),
         ("update_progress", serde_json::json!({}), "missing field `application_id`"),
@@ -88,7 +89,8 @@ async fn execute_tool_validation_guards_reject_malformed_inputs() {
             "missing required dossier field(s)",
         ),
         ("import_application", serde_json::json!({"fields": {"company_name": "X"}}), "unknown field 'fields'"),
-        ("fetch_job_posting", serde_json::json!({}), "fetch_job_posting requires a string `url`"),
+        ("fetch", serde_json::json!({}), "fetch requires a string `url`"),
+        ("fetch", serde_json::json!({"url": "http://x"}), "fetch requires a string `purpose`"),
         ("discuss_import", serde_json::json!({}), "discuss_import requires a string `question`"),
         (
             "query_applications",
@@ -107,7 +109,7 @@ async fn execute_tool_validation_guards_reject_malformed_inputs() {
         ("get_question", serde_json::json!({}), "get_question requires a string `id`"),
     ];
     for (tool, input, expected) in cases {
-        let err = execute_tool(&mut tx, &state.db_ro, tool, &input, &[], "conv-test").await.unwrap_err();
+        let err = execute_tool(&mut tx, &state, "test-model", tool, &input, &[], "conv-test").await.unwrap_err();
         assert!(matches!(err, AppError::ValidationError(_)), "{tool} {input}");
         assert!(err.to_string().contains(expected), "{tool} {input}");
     }
@@ -119,7 +121,8 @@ async fn import_application_takes_the_divergent_write_path() {
     let mut tx = tool_tx(&state).await;
     let out = execute_tool(
         &mut tx,
-        &state.db_ro,
+        &state,
+        "test-model",
         "import_application",
         &serde_json::json!({"company_name": "Delta Inc", "job_title": "Delta Role", "action_state": "to_apply"}),
         &[],
@@ -141,9 +144,10 @@ async fn import_application_takes_the_divergent_write_path() {
 async fn import_application_empty_payload_hits_the_db_not_null_wall() {
     let state = seeded_applications_state().await;
     let mut tx = tool_tx(&state).await;
-    let err = execute_tool(&mut tx, &state.db_ro, "import_application", &serde_json::json!({}), &[], "conv-test")
-        .await
-        .unwrap_err();
+    let err =
+        execute_tool(&mut tx, &state, "test-model", "import_application", &serde_json::json!({}), &[], "conv-test")
+            .await
+            .unwrap_err();
     assert!(matches!(err, AppError::DatabaseError(_)), "{err}");
     assert!(err.to_string().contains("company_name"), "{err}");
     drop(tx);
@@ -155,7 +159,8 @@ async fn import_application_reports_coalesced_transformations() {
     let mut tx = tool_tx(&state).await;
     let out = execute_tool(
         &mut tx,
-        &state.db_ro,
+        &state,
+        "test-model",
         "import_application",
         &serde_json::json!({
             "company_name": "Delta Inc",
@@ -180,7 +185,8 @@ async fn defer_stores_rows_and_pop_consumes_them() {
     let mut tx = tool_tx(&state).await;
     let err = execute_tool(
         &mut tx,
-        &state.db_ro,
+        &state,
+        "test-model",
         "defer_import_rows",
         &serde_json::json!({"action": "defer"}),
         &[],
@@ -194,23 +200,38 @@ async fn defer_stores_rows_and_pop_consumes_them() {
     let held_row =
         serde_json::json!({"company_name": "Delta Inc", "job_title": "Delta Role", "action_state": "to_apply"});
     let defer_input = |reason: &str| serde_json::json!({"action": "defer", "reason": reason, "payload": {"row": held_row, "source_row": "sheet row 2", "uncertainties": ["outcome"]}});
-    let first =
-        execute_tool(&mut tx, &state.db_ro, "defer_import_rows", &defer_input("missing outcome"), &[], "conv-test")
-            .await
-            .expect("first defer succeeds");
+    let first = execute_tool(
+        &mut tx,
+        &state,
+        "test-model",
+        "defer_import_rows",
+        &defer_input("missing outcome"),
+        &[],
+        "conv-test",
+    )
+    .await
+    .expect("first defer succeeds");
     let first: serde_json::Value = serde_json::from_str(&first).expect("defer result JSON");
     assert_eq!(first["action"], "defer");
     assert_eq!(first["held"], 1);
-    let second =
-        execute_tool(&mut tx, &state.db_ro, "defer_import_rows", &defer_input("date ambiguous"), &[], "conv-test")
-            .await
-            .expect("second defer succeeds");
+    let second = execute_tool(
+        &mut tx,
+        &state,
+        "test-model",
+        "defer_import_rows",
+        &defer_input("date ambiguous"),
+        &[],
+        "conv-test",
+    )
+    .await
+    .expect("second defer succeeds");
     let second: serde_json::Value = serde_json::from_str(&second).expect("defer result JSON");
     assert_eq!(second["held"], 2);
 
     let popped = execute_tool(
         &mut tx,
-        &state.db_ro,
+        &state,
+        "test-model",
         "defer_import_rows",
         &serde_json::json!({"action": "pop"}),
         &[],
@@ -228,7 +249,8 @@ async fn defer_stores_rows_and_pop_consumes_them() {
 
     let again = execute_tool(
         &mut tx,
-        &state.db_ro,
+        &state,
+        "test-model",
         "defer_import_rows",
         &serde_json::json!({"action": "pop"}),
         &[],
@@ -241,7 +263,8 @@ async fn defer_stores_rows_and_pop_consumes_them() {
 
     let err = execute_tool(
         &mut tx,
-        &state.db_ro,
+        &state,
+        "test-model",
         "defer_import_rows",
         &serde_json::json!({"action": "pop", "reason": "stray"}),
         &[],
@@ -274,7 +297,7 @@ fn only_the_onboarding_bag_is_default_off() {
     names.sort();
     assert_eq!(
         names,
-        ["defer_import_rows", "discuss_import", "fetch_job_posting", "import_application"],
+        ["defer_import_rows", "discuss_import", "fetch", "import_application"],
         "the Onboarding bag holds exactly the 0171 import toolset"
     );
     for bag in registry.iter().filter(|bag| bag.name != "Onboarding") {
@@ -293,9 +316,10 @@ async fn execute_tool_get_question_unknown_id_is_a_404_validation_error() {
         .expect("create the calibration_questions table in the in-memory pool");
     let mut tx = tool_tx(&state).await;
     let id = "00000000-0000-0000-0000-000000000000";
-    let err = execute_tool(&mut tx, &state.db_ro, "get_question", &serde_json::json!({ "id": id }), &[], "conv-test")
-        .await
-        .unwrap_err();
+    let err =
+        execute_tool(&mut tx, &state, "test-model", "get_question", &serde_json::json!({ "id": id }), &[], "conv-test")
+            .await
+            .unwrap_err();
     assert!(matches!(err, AppError::ValidationError(_)), "{err}");
     assert!(
         err.to_string().contains(&format!("no calibration question with id {id} — it may have been deleted")),
@@ -307,10 +331,17 @@ async fn execute_tool_get_question_unknown_id_is_a_404_validation_error() {
 async fn get_question_returns_the_answer_without_the_question() {
     let state = seeded_query_questions_state(&[("q-not-1", "0116 unit not-derived one")], &[]).await;
     let mut tx = tool_tx(&state).await;
-    let out =
-        execute_tool(&mut tx, &state.db_ro, "get_question", &serde_json::json!({ "id": "q-not-1" }), &[], "conv-test")
-            .await
-            .expect("the lookup of a seeded row succeeds");
+    let out = execute_tool(
+        &mut tx,
+        &state,
+        "test-model",
+        "get_question",
+        &serde_json::json!({ "id": "q-not-1" }),
+        &[],
+        "conv-test",
+    )
+    .await
+    .expect("the lookup of a seeded row succeeds");
     let row: serde_json::Value = serde_json::from_str(&out).expect("the output is a JSON object: {out}");
     let mut keys: Vec<&str> =
         row.as_object().expect("the output is a JSON object: {out}").keys().map(|s| s.as_str()).collect();
@@ -374,7 +405,7 @@ fn five_rows() -> (Vec<SeedRow>, Vec<SeedRow>) {
 
 async fn run_query_questions(state: &AppState, input: &serde_json::Value) -> serde_json::Value {
     let mut tx = tool_tx(state).await;
-    let out = execute_tool(&mut tx, &state.db_ro, "query_questions", input, &[], "conv-test")
+    let out = execute_tool(&mut tx, state, "test-model", "query_questions", input, &[], "conv-test")
         .await
         .expect("query_questions succeeds on the seeded fixture");
     serde_json::from_str(&out).expect("the query_questions output is a JSON object")
@@ -483,9 +514,10 @@ async fn query_questions_truncates_at_the_limit_with_the_flag() {
 async fn execute_tool_query_applications_zero_filters_is_a_top_n_query() {
     let state = seeded_applications_state().await;
     let mut tx = tool_tx(&state).await;
-    let out = execute_tool(&mut tx, &state.db_ro, "query_applications", &serde_json::json!({}), &[], "conv-test")
-        .await
-        .expect("zero filters is a valid top-N query");
+    let out =
+        execute_tool(&mut tx, &state, "test-model", "query_applications", &serde_json::json!({}), &[], "conv-test")
+            .await
+            .expect("zero filters is a valid top-N query");
     let obj: serde_json::Value =
         serde_json::from_str(out.lines().last().unwrap()).expect("the detail line parses as JSON");
     assert_eq!(obj["truncated"].as_bool(), Some(false), "{out}");
@@ -505,7 +537,8 @@ async fn execute_tool_query_applications_null_filters_are_absent_not_zero_match(
     let mut tx = tool_tx(&state).await;
     let out = execute_tool(
         &mut tx,
-        &state.db_ro,
+        &state,
+        "test-model",
         "query_applications",
         &serde_json::json!({
             "filters": {
@@ -541,7 +574,8 @@ async fn execute_tool_query_applications_rejects_unknown_top_level_keys() {
 
     let err = execute_tool(
         &mut tx,
-        &state.db_ro,
+        &state,
+        "test-model",
         "query_applications",
         &serde_json::json!({"fliters": {"company_name": "Acme"}}),
         &[],
@@ -559,7 +593,8 @@ async fn execute_tool_query_applications_rejects_unknown_top_level_keys() {
 
     let err = execute_tool(
         &mut tx,
-        &state.db_ro,
+        &state,
+        "test-model",
         "query_applications",
         &serde_json::json!({"top_n": 5, "fliters": {}}),
         &[],
@@ -572,7 +607,8 @@ async fn execute_tool_query_applications_rejects_unknown_top_level_keys() {
 
     let out = execute_tool(
         &mut tx,
-        &state.db_ro,
+        &state,
+        "test-model",
         "query_applications",
         &serde_json::json!({"filters": {"company_name": "Acme"}}),
         &[],
@@ -805,6 +841,7 @@ async fn seeded_applications_state() -> AppState {
         system_prompt: String::new(),
         derive_prompt: String::new(),
         inclusion_prompt: String::new(),
+        fetch_prompt: String::new(),
         generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
         tools: Vec::new(),
     }
@@ -848,7 +885,8 @@ async fn update_guard_blocks_a_never_observed_application() {
     let mut tx = tool_tx(&state).await;
     let err = execute_tool(
         &mut tx,
-        &state.db_ro,
+        &state,
+        "test-model",
         "update_progress",
         &serde_json::json!({ "application_id": "app-1", "note": "guard probe", "verdict_score": 9 }),
         &[],
@@ -870,12 +908,15 @@ async fn update_guard_counts_the_create_marker_as_observation() {
     let state = seeded_applications_state().await;
     let mut tx = tool_tx(&state).await;
     let created =
-        execute_tool(&mut tx, &state.db_ro, "create_application", &dossier_payload(), &[], "conv-test").await.unwrap();
+        execute_tool(&mut tx, &state, "test-model", "create_application", &dossier_payload(), &[], "conv-test")
+            .await
+            .unwrap();
     let created_app: Application = serde_json::from_str(created.lines().last().unwrap()).expect("create result JSON");
     let input = input_with_marker(&created);
     let out = execute_tool(
         &mut tx,
-        &state.db_ro,
+        &state,
+        "test-model",
         "update_progress",
         &serde_json::json!({ "application_id": created_app.id, "note": "guard probe", "verdict_score": 4 }),
         &input,
@@ -893,7 +934,8 @@ async fn update_guard_treats_a_notice_line_as_not_observation() {
     let input = input_with_marker("@@jd-app app-2 notice observed:1 notified:2");
     let err = execute_tool(
         &mut tx,
-        &state.db_ro,
+        &state,
+        "test-model",
         "update_progress",
         &serde_json::json!({ "application_id": "app-2", "note": "guard probe", "verdict_score": 6 }),
         &input,
@@ -917,7 +959,8 @@ async fn update_guard_rejects_an_observed_revision_above_live() {
     let input = input_with_marker("@@jd-app app-1 read observed:99");
     let err = execute_tool(
         &mut tx,
-        &state.db_ro,
+        &state,
+        "test-model",
         "update_progress",
         &serde_json::json!({ "application_id": "app-1", "note": "guard probe", "verdict_score": 9 }),
         &input,
@@ -940,7 +983,8 @@ async fn update_guard_falls_through_for_an_unknown_id() {
     let mut tx = tool_tx(&state).await;
     let err = execute_tool(
         &mut tx,
-        &state.db_ro,
+        &state,
+        "test-model",
         "update_progress",
         &serde_json::json!({ "application_id": "ghost", "note": "guard probe" }),
         &[],
@@ -965,7 +1009,7 @@ async fn write_tool_record(
     payload: serde_json::Value,
 ) -> Result<Application, AppError> {
     let input = input_with_marker(&format!("@@jd-app {app_id} read observed:{observed_rev}"));
-    let out = execute_tool(tx, &state.db_ro, tool, &payload, &input, "conv-test").await?;
+    let out = execute_tool(tx, state, "test-model", tool, &payload, &input, "conv-test").await?;
     Ok(serde_json::from_str(out.lines().last().unwrap()).expect("tool output ends with the record JSON"))
 }
 
@@ -1019,7 +1063,8 @@ async fn progress_next_action_clear_is_loud_in_the_result() {
     let input = input_with_marker("@@jd-app app-1 read observed:1");
     let out = execute_tool(
         &mut tx,
-        &state.db_ro,
+        &state,
+        "test-model",
         "update_progress",
         &serde_json::json!({
             "application_id": "app-1",
@@ -1057,7 +1102,8 @@ async fn progress_next_action_clear_is_loud_when_only_the_row_carries_one() {
     let input = input_with_marker("@@jd-app app-1 read observed:1");
     let out = execute_tool(
         &mut tx,
-        &state.db_ro,
+        &state,
+        "test-model",
         "update_progress",
         &serde_json::json!({
             "application_id": "app-1",
@@ -1087,7 +1133,8 @@ async fn progress_close_without_any_next_action_is_quiet() {
     let input = input_with_marker("@@jd-app app-1 read observed:1");
     let out = execute_tool(
         &mut tx,
-        &state.db_ro,
+        &state,
+        "test-model",
         "update_progress",
         &serde_json::json!({
             "application_id": "app-1",
@@ -1122,7 +1169,8 @@ async fn progress_next_action_persistence_is_quiet() {
     let input = input_with_marker("@@jd-app app-1 read observed:1");
     let out = execute_tool(
         &mut tx,
-        &state.db_ro,
+        &state,
+        "test-model",
         "update_progress",
         &serde_json::json!({
             "application_id": "app-1",
@@ -1555,14 +1603,16 @@ async fn create_closed_without_outcome_surfaces_the_raw_check_error() {
     let mut tx = tool_tx(&state).await;
     let mut payload = dossier_payload();
     payload["action_state"] = serde_json::json!("closed");
-    let err = execute_tool(&mut tx, &state.db_ro, "create_application", &payload, &[], "conv-test").await.unwrap_err();
+    let err = execute_tool(&mut tx, &state, "test-model", "create_application", &payload, &[], "conv-test")
+        .await
+        .unwrap_err();
     assert!(matches!(err, AppError::DatabaseError(_)));
     assert!(err.to_string().contains("CHECK constraint failed"), "{err}");
 
     let mut payload = dossier_payload();
     payload["action_state"] = serde_json::json!("closed");
     payload["outcome"] = serde_json::json!("ghosted");
-    let out = execute_tool(&mut tx, &state.db_ro, "create_application", &payload, &[], "conv-test")
+    let out = execute_tool(&mut tx, &state, "test-model", "create_application", &payload, &[], "conv-test")
         .await
         .expect("closed create with an outcome satisfies the CHECK");
     let app: Application = serde_json::from_str(out.lines().last().unwrap()).expect("record JSON");

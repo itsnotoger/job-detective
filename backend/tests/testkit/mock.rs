@@ -75,6 +75,10 @@ pub fn tool_calls(payload: &str) -> String {
     format!("[MOCK_TOOL_CALLS:{payload}]")
 }
 
+pub fn fetch_extract(payload: &str) -> String {
+    format!("[MOCK_FETCH_EXTRACT:{payload}]")
+}
+
 /// Colon form only — the bare stem is NOT parsed (unlike the `continuation` / `ask_calibration` siblings).
 pub fn multi_calibration(n: u32) -> String {
     format!("[MOCK_MULTI_CALIBRATION:{n}]")
