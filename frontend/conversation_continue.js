@@ -91,7 +91,7 @@ function pendingAskCalibrations(leaf) {
 	/** @type {Array<{id: string, question: string, choices: string[], preamble: string, tab_name: string}>} */
 	const infos = [];
 	for (const p of pending) {
-		if (p.name !== "ask_calibration") continue;
+		if (!isContinuationTool(p.name)) continue;
 		const block = findToolUseBlockById(leaf, p.id);
 		if (!block) continue;
 		const { question, choices, preamble, tab_name } =

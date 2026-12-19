@@ -120,6 +120,9 @@ function fireEnter(input) {
 	);
 }
 
+// ask_calibration (continues: true) must be registered here: the first test's
+// precondition needs the multi input bar, shown only for isContinuationTool-matched
+// tools.
 /**
  * @param {string | Request | URL} input
  * @param {RequestInit | undefined} init
@@ -153,7 +156,23 @@ globalThis.fetch = (input, init) => {
 			: path === "/models"
 				? { models: [{ id: "m1", name: "Test Model" }] }
 				: path === "/tools"
-					? { bags: [] }
+					? {
+							bags: [
+								{
+									name: "Calibration",
+									description: "calibration tools",
+									tools: [
+										{
+											name: "ask_calibration",
+											description: "ask",
+											input_schema: {},
+											continues: true,
+											records_calibration: true,
+										},
+									],
+								},
+							],
+						}
 					: path === "/conversations"
 						? []
 						: path === "/conversations/c1"

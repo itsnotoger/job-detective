@@ -350,7 +350,7 @@ Deno.test("launcher: #apps-import-btn click arms the import kind, starts a new c
 			`FAIL: createNewConversation must clear the open-conversation input, got ${JSON.stringify(convIdInput?.value)}`,
 		);
 	}
-	const forced = ["Onboarding", "Insights"];
+	const forced = ["Applications", "Onboarding", "Insights"];
 	for (const bagName of forced) {
 		const cb = bagCheckbox(bagName);
 		if (!cb.checked) {
@@ -365,7 +365,7 @@ Deno.test("launcher: #apps-import-btn click arms the import kind, starts a new c
 		}
 		assertMergedTooltip(bagName, true);
 	}
-	for (const bagName of ["Applications", "Calibration"]) {
+	for (const bagName of ["Calibration"]) {
 		const cb = bagCheckbox(bagName);
 		if (cb.disabled) {
 			throw new Error(
@@ -463,7 +463,7 @@ Deno.test("viewed kind: the open-conversation input resolves the forced bags per
 
 	convIdInput.value = "c1";
 	updateToolToggles();
-	assertForced(["Onboarding", "Insights"]);
+	assertForced(["Applications", "Onboarding", "Insights"]);
 
 	// onboarding forces only the Onboarding bag.
 	JD.state.conversations[0].kind = "onboarding";
@@ -487,7 +487,7 @@ Deno.test("viewed kind: the open-conversation input resolves the forced bags per
 	convIdInput.value = "";
 	JD.state.pendingConversationKind = "import";
 	updateToolToggles();
-	assertForced(["Onboarding", "Insights"]);
+	assertForced(["Applications", "Onboarding", "Insights"]);
 
 	resetViewport();
 	assertForced([]);
@@ -559,7 +559,7 @@ Deno.test("the first chat POST after the import launcher carries kind 'import' a
 	]) {
 		if (!names.includes(name)) {
 			throw new Error(
-				`FAIL: the send tools must include ${name} (the forced Onboarding/Insights tools ride along), got ${JSON.stringify(names)}`,
+				`FAIL: the send tools must include ${name} (the forced Applications/Onboarding/Insights tools ride along), got ${JSON.stringify(names)}`,
 			);
 		}
 	}

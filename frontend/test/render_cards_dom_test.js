@@ -38,6 +38,35 @@ for (const file of [
 // biome-ignore lint/security/noGlobalEval: classic-script harness
 globalThis.eval(loadedTexts.join(";\n"));
 
+window.JD.state.toolBags.push(
+	{
+		name: "Calibration",
+		description: "calibration tools",
+		tools: [
+			{
+				name: "ask_calibration",
+				description: "ask",
+				input_schema: {},
+				continues: true,
+				records_calibration: true,
+			},
+		],
+	},
+	{
+		name: "Onboarding",
+		description: "onboarding tools",
+		tools: [
+			{
+				name: "discuss_import",
+				description: "discuss",
+				input_schema: {},
+				continues: true,
+				records_calibration: false,
+			},
+		],
+	},
+);
+
 /** @type {Array<{messageEl: HTMLElement, role: JDRole, messageId: string, options: {hideEdit?: boolean, hideFork?: boolean, hideDelete?: boolean, hideContinue?: boolean, showSiblings?: boolean, showBranch?: boolean}}>} */
 const chromeCalls = [];
 /**
@@ -232,6 +261,67 @@ Deno.test("ask_calibration CSS: the preamble is not bold (font-weight 400), the 
 		throw new Error(
 			"messages.css: .ask-calibration-question must keep font-weight: 600",
 		);
+});
+
+Deno.test("continuation UI: discuss_import gets the same answer UI, skip enables send (0171)", () => {
+	/** @type {Message} */
+	const discussNode = {
+		id: "c2",
+		role: "tool_use",
+		content: [
+			{
+				type: "tool_use",
+				id: "tu_d1",
+				name: "discuss_import",
+				input: {
+					question: "Which rows should I import?",
+					choices: ["All rows", "Only new rows"],
+				},
+			},
+		],
+		run_id: "r_d",
+		stop_reason: null,
+		variant: 0,
+		parent_id: "u2",
+		provisional: false,
+		unseen: false,
+	};
+	appendRunCard([discussNode], true);
+	const composer = document.querySelector("#composer");
+	if (!composer) throw new Error("harness: #composer slot missing");
+	const forms = composer.querySelectorAll(".ask-calibration-form");
+	if (forms.length !== 1) {
+		throw new Error(
+			`a discuss_import continuation must mount the answer UI — expected 1 .ask-calibration-form in #composer, got ${forms.length}`,
+		);
+	}
+	const question = forms[0].querySelector(".ask-calibration-question");
+	if (!question?.textContent?.includes("Which rows should I import?")) {
+		throw new Error(
+			`the discuss_import question must render in the form — got ${JSON.stringify(question?.textContent)}`,
+		);
+	}
+	const skipBtn = /** @type {HTMLButtonElement | null} */ (
+		forms[0].querySelector(".ask-calibration-skip")
+	);
+	if (!skipBtn)
+		throw new Error(
+			"the discuss_import form must offer the same Skip control as ask_calibration",
+		);
+	const sendBtn = /** @type {HTMLButtonElement | null} */ (
+		document.getElementById("send-btn")
+	);
+	if (sendBtn && !sendBtn.disabled) {
+		throw new Error(
+			"#send-btn must stay disabled until every pending continuation is answered",
+		);
+	}
+	skipBtn.click();
+	if (sendBtn?.disabled) {
+		throw new Error(
+			"answering via Skip must enable #send-btn (isMultiInputBarReady path)",
+		);
+	}
 });
 
 const MULTI_TEXT = "line1\nline2";

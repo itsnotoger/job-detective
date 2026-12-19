@@ -1,12 +1,12 @@
 /// <reference path="./global.d.ts" />
 
 /**
- * The multi input bar: the ONE answer UI for a run paused on ask_calibration
- * call(s). Signaling: showMultiInputBar(terminalId, askInfos) when the
- * visible leaf is so paused, hideMultiInputBar() when it is not (any
- * re-render or conversation switch). Selection is a visual state: the
- * free-form value is never wiped when a choice is picked. Loaded after
- * render_cards.js + conversation_continue.js, before app.js.
+ * The multi input bar: the ONE answer UI for a run paused on continuation
+ * tool call(s) (any tool whose schema declares "continues"). Signaling:
+ * showMultiInputBar(terminalId, askInfos) when the visible leaf is so
+ * paused, hideMultiInputBar() when it is not (any re-render or conversation
+ * switch). Loaded after render_cards.js + conversation_continue.js, before
+ * app.js (a dependency-map pointer, not a correctness constraint).
  */
 
 const TAB_LABEL_MAX = 30;
@@ -152,11 +152,10 @@ function wirePanelCapture(i, form) {
 }
 
 /**
- * Show the bar for a run paused on ask_calibration call(s). Rebuilds from
- * scratch - a re-render resets the local capture (mirrors the reload
- * behavior).
+ * Rebuilds from scratch - a re-render resets the local capture (mirrors
+ * the reload behavior).
  * @param {string} terminalId the paused run's terminal node id (a C/R leaf)
- * @param {Array<{id: string, question: string, choices: string[], preamble: string, tab_name: string}>} askInfos the pending ask_calibration blocks (C order)
+ * @param {Array<{id: string, question: string, choices: string[], preamble: string, tab_name: string}>} askInfos the pending continuation tool blocks (C order)
  */
 function showMultiInputBar(terminalId, askInfos) {
 	const composer = /** @type {HTMLElement | null} */ (

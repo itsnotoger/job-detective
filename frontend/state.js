@@ -121,7 +121,7 @@ window.JD = { state };
 const KIND_FORCED_BAGS =
 	/** @type {Partial<Record<JDConversationKind, ReadonlyArray<string>>>} */ ({
 		insight: ["Insights"],
-		import: ["Onboarding", "Insights"],
+		import: ["Applications", "Onboarding", "Insights"],
 		onboarding: ["Onboarding"],
 	});
 window.KIND_FORCED_BAGS = KIND_FORCED_BAGS;
