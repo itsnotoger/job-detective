@@ -129,6 +129,8 @@ globalThis.fetch = (
 		body = [];
 	} else if (path === "/applications/a1" && method === "PUT") {
 		body = { status: "updated", application_id: "a1", fields_updated: 2 };
+	} else if (path === "/applications/a1" && method === "DELETE") {
+		body = { status: "deleted", application_id: "a1", links_removed: 0 };
 	} else if (path === "/applications/a1") {
 		body = detailFetchBodyOverride ?? APP_DETAIL_FIXTURE;
 	} else if (path === "/generations") {
@@ -1383,4 +1385,122 @@ Deno.test("#apps-import-btn is visible only on the main applications list view",
 		throw new Error(
 			"FAIL: returning to the applications list must reveal the import launcher",
 		);
+});
+
+// --- Expanded-row delete guard ---------------------------------------------------
+
+Deno.test("expanded-row Delete: clones the detail delete flow (confirm, DELETE /applications/:id, list + expanded state cleanup)", async () => {
+	resetAppsSlot();
+	const slot = JD.state.applications;
+	slot.listStatus = "done";
+	slot.items = [APP_DETAIL_FIXTURE];
+	slot.expandedId = "a1";
+	slot.selectedId = null;
+	window.renderApplicationsView();
+
+	const actionsRow = doc.querySelector(".apps-expand-actions");
+	if (!actionsRow)
+		throw new Error(
+			"harness: the expanded row rendered no .apps-expand-actions",
+		);
+	const deleteBtn = Array.from(actionsRow.querySelectorAll("button")).find(
+		(b) => b.innerText === "Delete",
+	);
+	if (!deleteBtn) {
+		throw new Error(
+			`FAIL: the expanded row's action row must carry a Delete button (present: ${JSON.stringify(Array.from(actionsRow.querySelectorAll("button")).map((b) => b.innerText))}) - the user must be able to clean up a row without opening its detail view`,
+		);
+	}
+	if (!deleteBtn.classList.contains("danger-btn")) {
+		throw new Error(
+			`FAIL: the expanded-row Delete must reuse the detail delete button's danger-btn styling (#apps-delete-btn), got class ${JSON.stringify(deleteBtn.className)}`,
+		);
+	}
+
+	const requestsBefore = sentRequests.length;
+	confirmAnswer = true;
+	deleteBtn.click();
+	// The click handler is async (verify count -> confirm -> DELETE -> refetch); let it settle.
+	await new Promise((r) => setTimeout(r, 20));
+
+	const prompts = confirmLog;
+	if (prompts.length !== 1) {
+		throw new Error(
+			`FAIL: the expanded-row Delete must prompt exactly once via confirm() (same as the detail flow), got ${JSON.stringify(prompts)}`,
+		);
+	}
+	if (!prompts[0].includes('Delete application "OldCo"?')) {
+		throw new Error(
+			`FAIL: the confirm prompt must name the application (company label), got ${JSON.stringify(prompts[0])}`,
+		);
+	}
+	const dels = sentRequests
+		.slice(requestsBefore)
+		.filter((r) => r.method === "DELETE");
+	if (dels.length !== 1 || dels[0].path !== "/applications/a1") {
+		throw new Error(
+			`FAIL: the expanded-row Delete must fire exactly one DELETE /applications/a1, got ${JSON.stringify(dels)}`,
+		);
+	}
+	if (slot.items.some((item) => item.id === "a1")) {
+		throw new Error(
+			`FAIL: after deletion the list must no longer contain the application, got ${JSON.stringify(slot.items.map((i) => i.id))}`,
+		);
+	}
+	if (slot.expandedId !== null) {
+		throw new Error(
+			`FAIL: the deleted id must not linger in slot.expandedId, got ${JSON.stringify(slot.expandedId)}`,
+		);
+	}
+	if (!slot.notice.includes("Deleted application a1")) {
+		throw new Error(
+			`FAIL: the post-delete notice must report the deletion (mirroring the detail flow), got ${JSON.stringify(slot.notice)}`,
+		);
+	}
+});
+
+Deno.test("expanded-row Delete: declining the confirm leaves the row and state untouched", async () => {
+	resetAppsSlot();
+	const slot = JD.state.applications;
+	slot.listStatus = "done";
+	slot.items = [APP_DETAIL_FIXTURE];
+	slot.expandedId = "a1";
+	slot.selectedId = null;
+	window.renderApplicationsView();
+
+	const actionsRow = doc.querySelector(".apps-expand-actions");
+	const deleteBtn = actionsRow
+		? Array.from(actionsRow.querySelectorAll("button")).find(
+				(b) => b.innerText === "Delete",
+			)
+		: undefined;
+	if (!deleteBtn) {
+		throw new Error(
+			"FAIL: the expanded row's action row must carry a Delete button",
+		);
+	}
+
+	const requestsBefore = sentRequests.length;
+	confirmAnswer = false;
+	deleteBtn.click();
+	await new Promise((r) => setTimeout(r, 20));
+
+	const dels = sentRequests
+		.slice(requestsBefore)
+		.filter((r) => r.method === "DELETE");
+	if (dels.length !== 0) {
+		throw new Error(
+			`FAIL: declining the confirm must not DELETE anything, got ${JSON.stringify(dels)}`,
+		);
+	}
+	if (!slot.items.some((item) => item.id === "a1")) {
+		throw new Error(
+			"FAIL: declining the confirm must keep the row in the list",
+		);
+	}
+	if (slot.expandedId !== "a1") {
+		throw new Error(
+			`FAIL: declining the confirm must keep the row expanded, got ${JSON.stringify(slot.expandedId)}`,
+		);
+	}
 });

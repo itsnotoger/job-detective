@@ -262,7 +262,15 @@ function renderAppsList(listEl) {
 				e.stopPropagation();
 				openApplicationEdit(item.id);
 			};
-			expandActions.append(expandDetailsBtn, expandEditBtn);
+			const expandDeleteBtn = document.createElement("button");
+			expandDeleteBtn.type = "button";
+			expandDeleteBtn.className = "apps-action-btn danger-btn";
+			expandDeleteBtn.innerText = "Delete";
+			expandDeleteBtn.onclick = (e) => {
+				e.stopPropagation();
+				deleteApplicationById(item.id, item.company_name);
+			};
+			expandActions.append(expandDetailsBtn, expandEditBtn, expandDeleteBtn);
 			expandCell.appendChild(expandActions);
 			expandRow.appendChild(expandCell);
 			grid.appendChild(expandRow);
@@ -870,6 +878,18 @@ async function handleAppsDelete() {
 	const id = slot.selectedId;
 	if (!id || slot.detailStatus === "pending") return;
 	const label = slot.detail ? slot.detail.company_name : id;
+	await deleteApplicationById(id, label);
+}
+
+/**
+ * Shared delete flow for the detail view (#apps-delete-btn) and the expanded-row
+ * button: verify linked-conversation count, confirm, DELETE, then clean up state.
+ *
+ * @param {string} id
+ * @param {string} label
+ */
+async function deleteApplicationById(id, label) {
+	const slot = JD.state.applications;
 
 	let linked = /** @type {Array<JDJobConversationItem>} */ ([]);
 	try {
@@ -934,6 +954,7 @@ async function handleAppsDelete() {
 			JD.state.currentConversationApplicationIds,
 		);
 	}
+	if (slot.expandedId === id) slot.expandedId = null;
 	backToList();
 	slot.notice = deleteNotice;
 	renderApplicationsView();
