@@ -402,17 +402,10 @@ pub async fn fetch(input: &serde_json::Value, state: &AppState, model_id: &str) 
 
     let markers = wall_markers_in(&body);
     if !markers.is_empty() {
-        return Err(AppError::BadGateway(format!(
-            "fetch: CAPTCHA/anti-bot wall at {url} (HTTP {status}); wall markers matched: {}; body excerpt: {}",
-            markers.join(", "),
-            body_excerpt(&body)
-        )));
+        return Err(AppError::BadGateway(format!("fetch: CAPTCHA or anti-bot wall (markers: {})", markers.join(", "))));
     }
     if !(200..300).contains(&status) {
-        return Err(AppError::BadGateway(format!(
-            "fetch: {url} answered HTTP {status}; body excerpt: {}",
-            body_excerpt(&body)
-        )));
+        return Err(AppError::BadGateway(format!("fetch: HTTP {status} (body: {})", body_excerpt(&body))));
     }
 
     let values = std::collections::HashMap::from([("purpose".to_string(), purpose.to_string())]);
@@ -449,11 +442,27 @@ pub async fn fetch(input: &serde_json::Value, state: &AppState, model_id: &str) 
         },
     )
     .await?;
-    let text = turn.text();
+    let text = strip_outer_code_fence(&turn.text());
     if declares_extractor_wall(&text) {
-        return Err(extractor_wall_error(url, &text));
+        return Err(extractor_wall_error(&text));
     }
     Ok(text)
+}
+
+pub fn strip_outer_code_fence(text: &str) -> String {
+    let mut lines = text.split('\n');
+    let first = lines.next().unwrap_or_default();
+    if !first.starts_with("```") {
+        return text.to_string();
+    }
+    let rest: Vec<&str> = lines.collect();
+    let Some(close) = rest.iter().rposition(|line| !line.trim().is_empty()) else {
+        return text.to_string();
+    };
+    if rest[close].trim_end() != "```" {
+        return text.to_string();
+    }
+    rest[..close].join("\n")
 }
 
 pub fn declares_extractor_wall(text: &str) -> bool {
@@ -463,11 +472,8 @@ pub fn declares_extractor_wall(text: &str) -> bool {
     }
 }
 
-pub fn extractor_wall_error(url: &str, output: &str) -> AppError {
-    AppError::BadGateway(format!(
-        "fetch: extractor-reported wall at {url}; extractor output excerpt: {}",
-        body_excerpt(output)
-    ))
+pub fn extractor_wall_error(output: &str) -> AppError {
+    AppError::BadGateway(format!("fetch: extractor-reported wall (output: {})", body_excerpt(output)))
 }
 
 fn body_excerpt(body: &str) -> String {

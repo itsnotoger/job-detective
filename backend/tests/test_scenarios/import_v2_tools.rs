@@ -335,17 +335,20 @@ async fn fetch_error_shapes_are_hermetic() {
         "missing purpose: {errors:?}"
     );
     assert!(
-        errors.iter().any(|e| e.contains(&format!(
-            "Bad gateway: fetch: CAPTCHA/anti-bot wall at {wall_url} (HTTP 200); wall markers matched: grecaptcha, chk_captcha; body excerpt: "
-        )) && e.contains('…')),
-        "the wall error carries the URL, status, markers (array order) and the truncated excerpt: {errors:?}"
-    );
-    assert!(
         errors
             .iter()
-            .any(|e| e.contains(&format!("Bad gateway: fetch: {err500_url} answered HTTP 500; body excerpt: boom"))),
-        "the non-2xx error carries the URL, status and body: {errors:?}"
+            .any(|e| e.contains("Bad gateway: fetch: CAPTCHA or anti-bot wall (markers: grecaptcha, chk_captcha)")),
+        "the wall error states the wall and the matched markers, and nothing else: {errors:?}"
     );
+    assert!(
+        !errors.iter().any(|e| e.contains(&wall_url)),
+        "the wall error omits the url (the model asked for it): {errors:?}"
+    );
+    assert!(
+        errors.iter().any(|e| e.contains("Bad gateway: fetch: HTTP 500 (body: boom)")),
+        "the non-2xx error carries the status and the body, and nothing else: {errors:?}"
+    );
+    assert!(!errors.iter().any(|e| e.contains(&err500_url)), "the non-2xx error omits the url: {errors:?}");
     assert!(
         errors.iter().any(|e| e.contains(&format!("Bad gateway: fetch: GET {refused_url} failed:"))),
         "the connection-refused error carries the URL: {errors:?}"
@@ -382,15 +385,14 @@ async fn fetch_rate_limit_wall_served_as_200_maps_to_tool_error() {
     let conv = conv_value(&forest).await;
     let results = tool_result_blocks(&conv);
     assert_eq!(results.len(), 1, "one tool_result per scripted fetch: {}", results.len());
-    assert_loud_error(&conv, &format!("fetch: CAPTCHA/anti-bot wall at {url} (HTTP 200); wall markers matched: too many requests; body excerpt: {rate_limit_body}"));
+    assert_loud_error(&conv, "fetch: CAPTCHA or anti-bot wall (markers: too many requests)");
 }
 
 #[tokio::test]
 async fn fetch_extractor_wall_detected_maps_to_tool_error() {
     // Layer 2: when the extraction model itself declares "wall_detected": true,
-    // the backend maps it to a raw tool error - never obfuscated, naming the
-    // url and carrying an excerpt of the extractor output. The [MOCK_FETCH_EXTRACT]
-    // seam scripts the extractor's output.
+    // the backend maps it to a raw tool error carrying the extractor output as
+    // evidence. The [MOCK_FETCH_EXTRACT] seam scripts the extractor's output.
     let payload = r#"{"wall_detected":true,"note":"the page was a rate-limit interstitial"}"#;
     let body = mock::fetch_extract(payload);
     let port = canned_response_server("HTTP/1.1 200 OK", &body);
@@ -412,7 +414,7 @@ async fn fetch_extractor_wall_detected_maps_to_tool_error() {
     let conv = conv_value(&forest).await;
     let results = tool_result_blocks(&conv);
     assert_eq!(results.len(), 1, "one tool_result per scripted fetch: {}", results.len());
-    assert_loud_error(&conv, &format!("fetch: extractor-reported wall at {url}; extractor output excerpt: "));
+    assert_loud_error(&conv, "fetch: extractor-reported wall (output: ");
     assert_loud_error(&conv, payload);
 }
 
@@ -480,5 +482,45 @@ async fn fetch_injection_flag_passes_through_verbatim() {
     assert!(
         content.contains(payload),
         "the injection-flagged JSON passes through untouched - no validation, no re-serialization: {content}"
+    );
+}
+
+#[tokio::test]
+async fn fetch_fenced_extraction_arrives_unfenced() {
+    let payload = r#"{"company_name": "Fenced Co", "job_title": "Wrapped Role"}"#;
+    let body = mock::fetch_extract_fenced(payload);
+    let port = canned_response_server("HTTP/1.1 200 OK", &body);
+    let url = format!("http://127.0.0.1:{port}/job");
+
+    let calls: Vec<Value> =
+        vec![json!({ "tool": "fetch", "input": { "url": url, "purpose": "extract the posting facts" } })];
+    let marker = mock::tool_calls(&json!({ "calls": calls }).to_string());
+
+    let forest = Forest::fresh()
+        .await
+        .grow(
+            TreeSpec::new("Fetch Fenced Extraction")
+                .root_user(marker)
+                .root_assy("mock tool_calls result: echoed")
+                .root_tools(["fetch"]),
+        )
+        .await;
+
+    let conv = conv_value(&forest).await;
+    let results = tool_result_blocks(&conv);
+    assert_eq!(results.len(), 1, "one tool_result per scripted fetch");
+    assert_ne!(results[0]["is_error"], json!(true), "the fetch succeeded");
+    let content = results[0]["content"].as_str().expect("the success content").to_string();
+    assert!(
+        !content.starts_with("```"),
+        "the fence opener is stripped by the backend, not passed to the model: {content}"
+    );
+    assert!(
+        !content.ends_with("```"),
+        "the fence closer is stripped by the backend, not passed to the model: {content}"
+    );
+    assert!(
+        content.starts_with(&format!("mock fetch extract: {payload} | system: ")),
+        "the inner text survives the strip, byte-for-byte: {content}"
     );
 }

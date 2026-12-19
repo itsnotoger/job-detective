@@ -324,10 +324,62 @@ fn fetch_wall_declaration_is_first_json_key_only() {
 #[test]
 fn fetch_extractor_wall_detected_maps_to_raw_tool_error() {
     let output = r#"{"wall_detected":true,"note":"the page was a rate-limit interstitial"}"#;
-    let err = crate::handlers::apps::import_v2::extractor_wall_error("http://archive.is/x", output);
+    let err = crate::handlers::apps::import_v2::extractor_wall_error(output);
     let msg = err.to_string();
-    assert!(msg.contains("http://archive.is/x"), "the error names the url: {msg}");
+    assert!(
+        msg.contains("extractor-reported wall (output: "),
+        "the error states the wall and labels the evidence: {msg}"
+    );
     assert!(msg.contains(output), "the error carries the extractor output excerpt: {msg}");
+}
+
+#[test]
+fn fetch_extraction_outer_fence_is_stripped() {
+    let fenced_json = "```json\n{\"company\": \"Fenced Co\"}\n```";
+    assert_eq!(
+        crate::handlers::apps::import_v2::strip_outer_code_fence(fenced_json),
+        "{\"company\": \"Fenced Co\"}",
+        "the opener (with language tag) and the closer are stripped"
+    );
+    let bare = "```\nplain body\n```";
+    assert_eq!(
+        crate::handlers::apps::import_v2::strip_outer_code_fence(bare),
+        "plain body",
+        "a bare fence (no language tag) is stripped too"
+    );
+    let trailing_newline = "```json\n{\"a\":1}\n```\n";
+    assert_eq!(
+        crate::handlers::apps::import_v2::strip_outer_code_fence(trailing_newline),
+        "{\"a\":1}",
+        "a trailing newline after the closer does not defeat detection"
+    );
+}
+
+#[test]
+fn fetch_extraction_inner_content_is_byte_preserved() {
+    let mid_fence_mention = "```json\nfirst\n```\nsecond\n```";
+    assert_eq!(
+        crate::handlers::apps::import_v2::strip_outer_code_fence(mid_fence_mention),
+        "first\n```\nsecond",
+        "only the outer fence lines go; a ``` line in the middle of the body stays"
+    );
+    let multiline = "```json\n{\"a\": \"x\",\n \"b\": [1, 2, 3]}\n```";
+    assert_eq!(
+        crate::handlers::apps::import_v2::strip_outer_code_fence(multiline),
+        "{\"a\": \"x\",\n \"b\": [1, 2, 3]}",
+        "inner formatting (line breaks, indentation) is preserved exactly"
+    );
+}
+
+#[test]
+fn fetch_extraction_unfenced_or_half_fenced_is_unchanged() {
+    for text in ["plain extraction output", "```json\n{\"a\":1}", "text\n```", "", "```", "```json"] {
+        assert_eq!(
+            crate::handlers::apps::import_v2::strip_outer_code_fence(text),
+            text,
+            "no partial stripping - left as-is: {text:?}"
+        );
+    }
 }
 
 #[test]
