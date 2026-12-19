@@ -870,9 +870,6 @@ async function handleAppsSave(e) {
 	renderApplicationsView();
 }
 
-/**
- * Deletes the application row; linked conversations survive (only their link rows go).
- */
 async function handleAppsDelete() {
 	const slot = JD.state.applications;
 	const id = slot.selectedId;
@@ -882,9 +879,6 @@ async function handleAppsDelete() {
 }
 
 /**
- * Shared delete flow for the detail view (#apps-delete-btn) and the expanded-row
- * button: verify linked-conversation count, confirm, DELETE, then clean up state.
- *
  * @param {string} id
  * @param {string} label
  */
@@ -1006,9 +1000,7 @@ function renderApplicationsView() {
 	if (listPane) listPane.hidden = slot.createFormOpen || inDetail;
 	if (detailPane) detailPane.hidden = !inDetail || slot.createFormOpen;
 
-	/**
-	 * @param {string} id the element id of the notice copy to render
-	 */
+	/** @param {string} id */
 	const renderNotice = (id) => {
 		const el = /** @type {HTMLElement | null} */ (document.getElementById(id));
 		if (!el) return;
