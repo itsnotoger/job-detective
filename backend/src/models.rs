@@ -127,6 +127,118 @@ pub struct ApplicationInput {
     pub next_action: Option<String>,
 }
 
+/// Import wire shape: the 48 writable columns of `applications`, flat and
+/// 1:1 with columns. Value-level coalescing runs in
+/// `handlers::apps::coalesce` before this struct sees the input. Every field
+/// is optional here, but company_name, job_title and action_state are NOT
+/// NULL columns, so for those three the DB wall is the failure point rather
+/// than serde. `id`, `revision` and `activity_log` are machine-managed and
+/// deliberately absent.
+// The write path that consumes this shape has not landed yet; remove this
+// allow with it.
+#[allow(dead_code)]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportApplicationInput {
+    #[serde(default)]
+    pub company_name: Option<String>,
+    #[serde(default)]
+    pub job_title: Option<String>,
+    #[serde(default)]
+    pub normalized_role: Option<String>,
+    #[serde(default)]
+    pub seniority: Option<String>,
+    #[serde(default)]
+    pub work_arrangement: Option<String>,
+    #[serde(default)]
+    pub employment_type: Option<String>,
+    #[serde(default)]
+    pub industry: Option<String>,
+    #[serde(default)]
+    pub company_size: Option<String>,
+    #[serde(default)]
+    pub job_description_text: Option<String>,
+    #[serde(default)]
+    pub job_posting_url: Option<String>,
+    #[serde(default)]
+    pub date_posted: Option<String>,
+    #[serde(default)]
+    pub applicants: Option<i64>,
+    #[serde(default)]
+    pub commute_minutes: Option<i64>,
+    #[serde(default)]
+    pub compensation_listed: Option<String>,
+    #[serde(default)]
+    pub location: Option<String>,
+    #[serde(default)]
+    pub discovery_source: Option<String>,
+    #[serde(default)]
+    pub application_method: Option<String>,
+    #[serde(default)]
+    pub referral_contact: Option<String>,
+    #[serde(default)]
+    pub resume_version: Option<String>,
+    #[serde(default)]
+    pub cover_letter_type: Option<String>,
+    #[serde(default)]
+    pub work_sample_sent: Option<String>,
+    #[serde(default)]
+    pub prep_time_minutes: Option<i64>,
+    // wire name; maps to the trial_effort_minutes column
+    #[serde(default)]
+    pub trial_minutes_spent: Option<i64>,
+    #[serde(default)]
+    pub action_state: Option<String>,
+    #[serde(default)]
+    pub outcome: Option<String>,
+    #[serde(default)]
+    pub next_action: Option<String>,
+    #[serde(default)]
+    pub date_applied: Option<String>,
+    #[serde(default)]
+    pub date_first_response: Option<String>,
+    #[serde(default)]
+    pub stage_screen: Option<String>,
+    #[serde(default)]
+    pub stage_interview_1: Option<String>,
+    #[serde(default)]
+    pub stage_interview_2: Option<String>,
+    #[serde(default)]
+    pub stage_interview_3: Option<String>,
+    #[serde(default)]
+    pub stage_trial: Option<String>,
+    #[serde(default)]
+    pub rejection_reason_enum: Option<String>,
+    #[serde(default)]
+    pub rejection_wording: Option<String>,
+    #[serde(default)]
+    pub offer_details: Option<String>,
+    #[serde(default)]
+    pub interview_key_takeaway: Option<String>,
+    #[serde(default)]
+    pub vibe_user_to_company_score: Option<f64>,
+    #[serde(default)]
+    pub vibe_company_to_user_score: Option<f64>,
+    #[serde(default)]
+    pub verdict_score: Option<f64>,
+    #[serde(default)]
+    pub company_score: Option<f64>,
+    #[serde(default)]
+    pub boilerplate: Option<String>,
+    #[serde(default)]
+    pub integrity: Option<String>,
+    #[serde(default)]
+    pub energy_draw: Option<String>,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub date_last_activity: Option<String>,
+    #[serde(default)]
+    pub nudge_count: Option<i64>,
+    #[serde(default)]
+    pub date_last_nudge: Option<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StageUpdate {

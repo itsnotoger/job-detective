@@ -1,0 +1,13 @@
+{
+  "description": "Poses one discussion question to the user during the PRE-IMPORT discussion - the dedicated non-recording variant of ask_calibration. The run pauses until the user answers; the tool result is the user's answer verbatim - either the label of the choice they picked, their free-form text, or the skip signal `[skipped]`. A `[skipped]` result means the user declined to answer: proceed without that information. Unlike ask_calibration, NOTHING is recorded: the question is never saved to the questions library, never becomes a calibration question, and never updates user background - this surface exists only to settle the import at hand (how to source the sample, format conventions, ambiguous date orders, systematic enum gaps). Use it sparingly: pressure/blast-radius discipline applies, and one coalesced answer can fix a whole source-dataset gap.",
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "preamble": { "type": "string", "description": "An optional conversational lead-in shown in chat before the question (why you are asking, a transition)." },
+      "question": { "type": "string", "description": "The discussion question to pose to the user." },
+      "choices": { "type": "array", "items": { "type": "string" }, "description": "Optional option labels the user can pick from (you compose these); omit for a free-form question." }
+    },
+    "required": ["question"]
+  },
+  "continues": true
+}

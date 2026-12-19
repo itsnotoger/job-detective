@@ -8,6 +8,8 @@ use axum::{extract::Path, extract::State, Json};
 use sqlx::Executor;
 use std::sync::Arc;
 
+pub mod coalesce;
+
 mod messages;
 pub use messages::{delete_message, delete_run, update_message};
 

@@ -144,8 +144,13 @@ fn only_the_onboarding_bag_is_default_off() {
     let registry = loaded_registry();
     let onboarding = registry.iter().find(|bag| bag.name == "Onboarding").expect("the Onboarding bag loads");
     assert!(onboarding.default_off, "the Onboarding bag carries the default-off marker file");
-    assert_eq!(onboarding.tools.len(), 1, "the Onboarding bag holds exactly import_application");
-    assert_eq!(onboarding.tools[0].name, "import_application");
+    let mut names: Vec<&str> = onboarding.tools.iter().map(|t| t.name.as_str()).collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["defer_import_rows", "discuss_import", "fetch_job_posting", "import_application"],
+        "the Onboarding bag holds exactly the 0171 import toolset"
+    );
     for bag in registry.iter().filter(|bag| bag.name != "Onboarding") {
         assert!(!bag.default_off, "bag {} ships all-on by default", bag.name);
     }
