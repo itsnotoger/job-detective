@@ -35,6 +35,7 @@ const RECOGNIZED_MOCK_STEMS: &[&str] = &[
     "HALLUCINATED_TOOL",
     "CONTINUATION",
     "ASK_CALIBRATION",
+    "DISCUSS_IMPORT",
     "MULTI_CALIBRATION",
     "GET_QUESTION",
     "QUERY_QUESTIONS",
@@ -419,6 +420,52 @@ pub(crate) async fn mock_call(
             blocks.push(mock_reasoning_block());
         }
         blocks.push(ContentBlock::Text { text: format!("mock ask_calibration completed: {echoed}") });
+        return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
+    }
+
+    let discuss_import = first_user.contains("[MOCK_DISCUSS_IMPORT]") || first_user.contains("[MOCK_DISCUSS_IMPORT:");
+    if tools.iter().any(|t| t.name == "discuss_import") && discuss_import {
+        let depth: usize = match first_user.split("[MOCK_DISCUSS_IMPORT:").nth(1) {
+            Some(after) => after.split(']').next().unwrap_or_default().trim().parse().unwrap_or(1),
+            None => 1,
+        };
+        let tool_result_contents: Vec<String> = messages
+            .iter()
+            .flat_map(|m| m.content.iter())
+            .filter_map(|b| match b {
+                ContentBlock::ToolResult { content, .. } => Some(crate::content::tool_result_content_string(content)),
+                _ => None,
+            })
+            .collect();
+        let done = tool_result_contents.len();
+        if done < depth {
+            let mut blocks: Vec<ContentBlock> = Vec::new();
+            if reasoning {
+                blocks.push(mock_reasoning_block());
+            }
+            blocks.push(ContentBlock::ToolUse {
+                id: format!("mock_tu_{}", done + 1),
+                name: "discuss_import".to_string(),
+                input: json!({
+                    "question": format!("mock discuss_import question (pause {}/{} of the run)", done + 1, depth),
+                    "choices": ["Choice A", "Choice B"],
+                }),
+            });
+            return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
+        }
+        let echoed = match tool_result_contents.last() {
+            Some(c) => c.clone(),
+            None => {
+                return Err(AppError::InternalError(anyhow::anyhow!(
+                    "mock [MOCK_DISCUSS_IMPORT]: expected a ToolResult block (the answer) but found none"
+                )))
+            }
+        };
+        let mut blocks: Vec<ContentBlock> = Vec::new();
+        if reasoning {
+            blocks.push(mock_reasoning_block());
+        }
+        blocks.push(ContentBlock::Text { text: format!("mock discuss_import completed: {echoed}") });
         return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
     }
 

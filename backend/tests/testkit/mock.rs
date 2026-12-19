@@ -64,6 +64,14 @@ pub fn ask_calibration(depth: Option<u32>) -> String {
     }
 }
 
+#[allow(dead_code)]
+pub fn discuss_import(depth: Option<u32>) -> String {
+    match depth {
+        Some(depth) => format!("[MOCK_DISCUSS_IMPORT: {depth}]"),
+        None => "[MOCK_DISCUSS_IMPORT]".to_string(),
+    }
+}
+
 /// Colon form only — the bare stem is NOT parsed (unlike the `continuation` / `ask_calibration` siblings).
 pub fn multi_calibration(n: u32) -> String {
     format!("[MOCK_MULTI_CALIBRATION:{n}]")
