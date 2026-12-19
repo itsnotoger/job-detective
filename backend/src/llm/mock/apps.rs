@@ -13,6 +13,60 @@ pub(crate) async fn apps_gate(
     reasoning: bool,
     first_user: &str,
 ) -> Result<Option<LlmAssistantTurn>, AppError> {
+    if let Some(after) = first_user.split("[MOCK_TOOL_CALLS:").nth(1) {
+        let payload = extract_query_payload(after, "[MOCK_TOOL_CALLS:")?;
+        if !payload.is_empty() {
+            let parsed: serde_json::Value = serde_json::from_str(&payload).map_err(|e| {
+                AppError::InternalError(anyhow::anyhow!(
+                    "[MOCK_TOOL_CALLS:] payload is not valid JSON: `{payload}` ({e})"
+                ))
+            })?;
+            let calls = parsed.get("calls").and_then(|c| c.as_array()).ok_or_else(|| {
+                AppError::InternalError(anyhow::anyhow!(
+                    "[MOCK_TOOL_CALLS:] payload must be an object with a `calls` array: `{payload}`"
+                ))
+            })?;
+            let calls: Vec<(String, serde_json::Value)> = calls
+                .iter()
+                .enumerate()
+                .map(|(i, call)| {
+                    let name = call.get("tool").and_then(|t| t.as_str());
+                    let input = call.get("input").filter(|v| v.is_object());
+                    match (name, input) {
+                        (Some(name), Some(input)) => Ok((name.to_string(), input.clone())),
+                        _ => Err(AppError::InternalError(anyhow::anyhow!(
+                            "[MOCK_TOOL_CALLS:] calls[{i}] must be an object with a string `tool` and an object `input`: `{call}`"
+                        ))),
+                    }
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let done = tool_result_contents(messages).len();
+            let mut blocks: Vec<ContentBlock> = Vec::new();
+            if reasoning {
+                blocks.push(mock_reasoning_block());
+            }
+            if done < calls.len() {
+                let (name, input) = &calls[done];
+                blocks.push(ContentBlock::ToolUse {
+                    id: format!("mock_tu_{}", done + 1),
+                    name: name.clone(),
+                    input: input.clone(),
+                });
+                return Ok(Some(LlmAssistantTurn::with_derived_stop_reason(blocks)));
+            }
+            let echoed = match tool_result_contents(messages).last() {
+                Some(c) => c.clone(),
+                None => {
+                    return Err(AppError::InternalError(anyhow::anyhow!(
+                        "mock [MOCK_TOOL_CALLS:]: expected a ToolResult block but found none"
+                    )))
+                }
+            };
+            blocks.push(ContentBlock::Text { text: format!("mock tool_calls result: {echoed}") });
+            return Ok(Some(LlmAssistantTurn::with_derived_stop_reason(blocks)));
+        }
+    }
+
     if tools.iter().any(|t| t.name == "update_progress") {
         if let Some(after) = first_user.split("[MOCK_APP_UPDATE:").nth(1) {
             let uuid = after.split(']').next().unwrap_or_default().trim().to_string();

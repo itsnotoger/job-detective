@@ -3,6 +3,7 @@
 //! canary no legitimate test writes — its presence means an earlier test's
 //! cleanup failed. `Forest::assert_clean()` panics if it is present and
 //! sweeps only when the DB is already clean.
+#![recursion_limit = "256"]
 
 mod app_refetch;
 mod applications;

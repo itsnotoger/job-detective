@@ -59,6 +59,7 @@ const RECOGNIZED_MOCK_STEMS: &[&str] = &[
     "APP_TAKE",
     "APP_RETAKE",
     "APP_QUERY_LINKED",
+    "TOOL_CALLS",
     // src/staleness.rs (recognized, not acted on by this file)
     "FORCE_STALENESS",
 ];

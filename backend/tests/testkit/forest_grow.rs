@@ -301,7 +301,9 @@ impl ForestGrow for Forest {
 
         if let Some(ref id) = pre_created_conv_id {
             self.push_cleanup(id.clone());
-            self.first_conv_id = Some(id.clone());
+            if self.first_conv_id.is_none() {
+                self.first_conv_id = Some(id.clone());
+            }
         }
 
         if let (Some(app_id), Some(ref id)) = (spec.link_application.as_ref(), pre_created_conv_id.as_ref()) {
@@ -374,7 +376,9 @@ impl ForestGrow for Forest {
         let conv_id = resp["conversation_id"].as_str().expect("root chat response missing conversation_id").to_string();
         if pre_created_conv_id.is_none() {
             self.push_cleanup(conv_id.clone());
-            self.first_conv_id = Some(conv_id.clone());
+            if self.first_conv_id.is_none() {
+                self.first_conv_id = Some(conv_id.clone());
+            }
         }
         let mut ctx = BranchCtx::new(conv_id.clone());
         let new_messages = resp["new_messages"].as_array().expect("root chat response missing the new_messages array");
@@ -475,7 +479,9 @@ impl Forest {
 
         self.branch_viewed_child_variant.clear();
         self.clear_op_responses();
-        self.first_conv_id = Some(conv_id.clone());
+        if self.first_conv_id.is_none() {
+            self.first_conv_id = Some(conv_id.clone());
+        }
 
         let (status, value) =
             http::get_parsed(&self.client, &format!("{}/conversations/{}", self.base_url, conv_id)).await;

@@ -114,7 +114,7 @@ async fn query_rejects_disallowed_table() {
     assert_guard_400(
         status,
         &value,
-        "Query must target the 'applications', 'calibration_questions', 'content_blocks', 'conversations', 'conversation_messages', 'conversation_applications', or 'user_background' tables.",
+        "Query must target the 'applications', 'calibration_questions', 'content_blocks', 'conversations', 'conversation_messages', 'conversation_applications', 'user_background', or 'import_deferred_rows' tables.",
     );
 }
 
