@@ -19,9 +19,7 @@ use std::sync::Arc;
 /// appended as a trailing user message (`source_id: None`) that is never
 /// persisted; `max_tokens` overrides the per-request completion cap.
 /// Cancellation surfaces as `Err(InternalError)`.
-// `allow` (not `expect`) for dead_code: the fn is used by the cfg(test) build,
-// where an unfulfilled expectation would warn.
-#[allow(dead_code, clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 pub async fn conversation_tangent(
     state: &Arc<AppState>,
     relay: &GenRelay,
@@ -65,6 +63,46 @@ pub async fn conversation_tangent(
         }
     };
     Ok(turn.text())
+}
+
+pub(crate) fn round_limit_eval_question(limit: usize) -> String {
+    format!(
+        "{limit} tool call limit reached. check for looping. you determine if the conversation here makes sense to continue. answer only true or false, one word only, no explanation"
+    )
+}
+
+pub(crate) fn round_limit_eval_says_continue(answer: &str) -> bool {
+    answer.trim().to_lowercase() == "true"
+}
+
+// Fail-closed by design: any eval failure yields false; the caller's own
+// round-limit error is what the user sees.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn round_limit_eval_continue(
+    state: &Arc<AppState>,
+    relay: &GenRelay,
+    leaf_id: &str,
+    model: &str,
+    resolved_specs: &[ToolSpec],
+    cache_ttl: CacheTtl,
+    limit: usize,
+) -> bool {
+    match conversation_tangent(
+        state,
+        relay,
+        leaf_id,
+        model,
+        resolved_specs,
+        cache_ttl,
+        &round_limit_eval_question(limit),
+        1,
+        false,
+    )
+    .await
+    {
+        Ok(answer) => round_limit_eval_says_continue(&answer),
+        Err(_) => false,
+    }
 }
 
 #[cfg(test)]

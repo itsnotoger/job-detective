@@ -8,6 +8,7 @@ use crate::db::AppState;
 use crate::error::{AppError, AppResult};
 use crate::generation::GenRelay;
 use crate::handlers::chat::fetch_history;
+use crate::handlers::tangent::round_limit_eval_continue;
 use crate::llm::{call_llm, CacheTtl, LlmCallParams, StopReason};
 use crate::models::{ApiConversationMessage, ChainNode};
 use crate::tools::ToolSpec;
@@ -307,10 +308,30 @@ pub async fn continue_advance(
     }
 
     const MAX_ROUNDS: usize = 10;
-    for _round in 0..MAX_ROUNDS {
+    let mut budget: usize = MAX_ROUNDS;
+    let mut round: usize = 0;
+    loop {
+        if round == budget {
+            let eval_continue = round_limit_eval_continue(
+                state,
+                relay,
+                &current_parent,
+                &model_id,
+                &resolved_specs,
+                cache_ttl,
+                MAX_ROUNDS,
+            )
+            .await;
+            if eval_continue {
+                budget += MAX_ROUNDS;
+                continue;
+            }
+            break;
+        }
         if relay.is_stopped() {
             return Ok(ContinueOutcome::Stopped);
         }
+        round += 1;
         let turn = tokio::select! {
             res = call_llm(
                 &state.client,

@@ -2,6 +2,7 @@ use crate::content::ContentBlock;
 use crate::db::AppState;
 use crate::error::{AppError, AppResult};
 use crate::generation::GenRelay;
+use crate::handlers::tangent::round_limit_eval_continue;
 use crate::llm::{call_llm, BranchPoint, CacheTtl, LlmCallParams, Message, MessageRole, StopReason};
 use crate::models::{ApiConversationMessage, ChainNode};
 use crate::tools::ToolSpec;
@@ -77,10 +78,28 @@ pub async fn run_tool_loop(
     let mut auto_continue_used: usize = 0;
 
     const MAX_ROUNDS: usize = 10;
-    for round in 0..MAX_ROUNDS {
+    let mut budget: usize = MAX_ROUNDS;
+    let mut round: usize = 0;
+    loop {
+        if round == budget {
+            let eval_continue = match prev_id.as_deref() {
+                Some(leaf) => {
+                    round_limit_eval_continue(state, relay, leaf, model_id, &resolved_specs, cache_ttl, MAX_ROUNDS)
+                        .await
+                }
+                None => false,
+            };
+            if eval_continue {
+                budget += MAX_ROUNDS;
+                continue;
+            }
+            break;
+        }
         if relay.is_stopped() {
             return Ok(RunOutcome::Stopped);
         }
+        let first_round = round == 0;
+        round += 1;
 
         let turn = tokio::select! {
             res = call_llm(
@@ -115,7 +134,7 @@ pub async fn run_tool_loop(
 
         if uses.is_empty() {
             let stop_reason = turn.stop_reason.clone();
-            let a_id = if round == 0 {
+            let a_id = if first_round {
                 match &first {
                     FirstNodePlacement::Branch { head_id: h, .. } => h.clone(),
                     FirstNodePlacement::Chat { .. } => uuid::Uuid::new_v4().to_string(),
@@ -129,7 +148,7 @@ pub async fn run_tool_loop(
                 blocks: turn.blocks.clone(),
                 stop_reason: stop_reason.clone(),
             };
-            let a_row = if round == 0 {
+            let a_row = if first_round {
                 let rid = format!("r_{a_id}");
                 let (notice_node, nvariant) = persist_head(state, relay, &node, &rid, &first, conversation_id).await?;
                 if relay.is_stopped() {
@@ -196,7 +215,7 @@ pub async fn run_tool_loop(
             break;
         }
 
-        let c_id = if round == 0 {
+        let c_id = if first_round {
             match &first {
                 FirstNodePlacement::Branch { head_id: h, .. } => h.clone(),
                 FirstNodePlacement::Chat { .. } => uuid::Uuid::new_v4().to_string(),
@@ -206,7 +225,7 @@ pub async fn run_tool_loop(
         };
         let c_node =
             ChainNode { id: c_id.clone(), role: "tool_use".into(), blocks: turn.blocks.clone(), stop_reason: None };
-        if round == 0 {
+        if first_round {
             let rid = format!("r_{c_id}");
             let (notice_node, nvariant) = persist_head(state, relay, &c_node, &rid, &first, conversation_id).await?;
             if relay.is_stopped() {
