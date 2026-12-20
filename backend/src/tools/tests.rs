@@ -65,7 +65,7 @@ fn all_bags_flatten_to_the_registry_exactly_once() {
 async fn execute_tool_validation_guards_reject_malformed_inputs() {
     let state = test_state().await;
     let mut tx = tool_tx(&state).await;
-    let cases: [(&str, serde_json::Value, &str); 21] = [
+    let cases: [(&str, serde_json::Value, &str); 20] = [
         ("get_application", serde_json::json!({}), "get_application requires a string `id`"),
         ("get_application", serde_json::json!({"id": 42}), "get_application requires a string `id`"),
         ("update_progress", serde_json::json!({}), "missing field `application_id`"),
@@ -91,7 +91,6 @@ async fn execute_tool_validation_guards_reject_malformed_inputs() {
         ("import_application", serde_json::json!({"fields": {"company_name": "X"}}), "unknown group 'fields'"),
         ("fetch", serde_json::json!({}), "fetch requires a string `url`"),
         ("fetch", serde_json::json!({"url": "http://x"}), "fetch requires a string `purpose`"),
-        ("discuss_import", serde_json::json!({}), "discuss_import requires a string `question`"),
         (
             "query_applications",
             serde_json::json!({"order_by": {"column": "listing_age"}}),

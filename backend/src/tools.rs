@@ -264,14 +264,6 @@ pub async fn execute_tool(
         "import_application" => import::import_application_row(&mut *db, input, conversation_id).await,
         "defer_import_rows" => import::defer_import_rows(&mut *db, conversation_id, input).await,
         "fetch" => import::fetch(input, state, model_id).await,
-        "discuss_import" => {
-            let question = input
-                .get("question")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| AppError::ValidationError("discuss_import requires a string `question`".to_string()))?
-                .to_string();
-            Ok(format!("continuation question posed: {question}"))
-        }
         "update_progress" => {
             let update: ProgressUpdate = serde_json::from_value(input.clone())
                 .map_err(|e| AppError::ValidationError(format!("update_progress: invalid input: {e}")))?;
@@ -367,14 +359,6 @@ pub async fn execute_tool(
                 result.push_str(&format!(" // [truncated: showing first {SQL_ROW_CAP} of {total} rows]"));
             }
             Ok(result)
-        }
-        "ask_calibration" => {
-            let question = input
-                .get("question")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| AppError::ValidationError("ask_calibration requires a string `question`".to_string()))?
-                .to_string();
-            Ok(format!("continuation question posed: {question}"))
         }
         "get_question" => {
             let id = input
