@@ -127,16 +127,30 @@ pub struct ApplicationInput {
     pub next_action: Option<String>,
 }
 
-/// Import wire shape: the 48 writable columns of `applications`, flat and
-/// 1:1 with columns. Value-level coalescing runs in
-/// `handlers::apps::coalesce` before this struct sees the input. Every field
-/// is optional here, but company_name, job_title and action_state are NOT
-/// NULL columns, so for those three the DB wall is the failure point rather
-/// than serde. `id`, `revision` and `activity_log` are machine-managed and
-/// deliberately absent.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ImportApplicationInput {
+    #[serde(default)]
+    pub identity_class: Option<ImportIdentityClass>,
+    #[serde(default)]
+    pub posting: Option<ImportPosting>,
+    #[serde(default)]
+    pub prep: Option<ImportPrep>,
+    #[serde(default)]
+    pub journey: Option<ImportJourney>,
+    #[serde(default)]
+    pub stages: Option<ImportStages>,
+    #[serde(default)]
+    pub ending_vibe: Option<ImportEndingVibe>,
+    #[serde(default)]
+    pub assessment: Option<ImportAssessment>,
+    #[serde(default)]
+    pub stamps: Option<ImportStamps>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportIdentityClass {
     #[serde(default)]
     pub company_name: Option<String>,
     #[serde(default)]
@@ -153,6 +167,11 @@ pub struct ImportApplicationInput {
     pub industry: Option<String>,
     #[serde(default)]
     pub company_size: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportPosting {
     #[serde(default)]
     pub job_description_text: Option<String>,
     #[serde(default)]
@@ -167,6 +186,11 @@ pub struct ImportApplicationInput {
     pub compensation_listed: Option<String>,
     #[serde(default)]
     pub location: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportPrep {
     #[serde(default)]
     pub discovery_source: Option<String>,
     #[serde(default)]
@@ -184,6 +208,11 @@ pub struct ImportApplicationInput {
     // wire name; maps to the trial_effort_minutes column
     #[serde(default)]
     pub trial_minutes_spent: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportJourney {
     #[serde(default)]
     pub action_state: Option<String>,
     #[serde(default)]
@@ -194,6 +223,11 @@ pub struct ImportApplicationInput {
     pub date_applied: Option<String>,
     #[serde(default)]
     pub date_first_response: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportStages {
     #[serde(default)]
     pub stage_screen: Option<String>,
     #[serde(default)]
@@ -204,6 +238,11 @@ pub struct ImportApplicationInput {
     pub stage_interview_3: Option<String>,
     #[serde(default)]
     pub stage_trial: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportEndingVibe {
     #[serde(default)]
     pub rejection_reason_enum: Option<String>,
     #[serde(default)]
@@ -216,6 +255,11 @@ pub struct ImportApplicationInput {
     pub vibe_user_to_company_score: Option<f64>,
     #[serde(default)]
     pub vibe_company_to_user_score: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportAssessment {
     #[serde(default)]
     pub verdict_score: Option<f64>,
     #[serde(default)]
@@ -226,6 +270,11 @@ pub struct ImportApplicationInput {
     pub integrity: Option<String>,
     #[serde(default)]
     pub energy_draw: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportStamps {
     #[serde(default)]
     pub created_at: Option<String>,
     #[serde(default)]

@@ -1,56 +1,105 @@
 {
-  "description": "Imports one existing application record into tracking and links it to this conversation. Use once per existing application during an import: the facts about the posting plus its lifecycle, brought into tracking rather than newly created. Everything that *happens* afterwards - replies, interviews, outcomes, verdict revisions - is logged through update_progress; rare corrections to static posting facts go through edit_job_details. The input accepts exactly the 48 writable tracking columns, flat, grouped in surface order: identity, posting, prep, journey, stages, ending-vibe, assessment, stamps. EVERY field is optional at the app layer; omit what you do not know rather than inventing it. Three fields are NOT NULL database columns - company_name, job_title and action_state - so for those three the database itself is the wall: a call missing them fails at the DB, not here. action_state 'closed'/'reopened' additionally requires `outcome` in the same call (database-enforced). id, revision and activity_log are machine-managed and are never accepted: the backend generates the id, seeds revision 1 and stamps activity_log '[date] imported'. VALUE COALESCING CONTRACT (every transformation is reported back as a '[coalesced] field: from -> to (class)' line in the tool result; hard rejections are exhaustive and fail the call): (1) enum fields are case/whitespace-folded against their database whitelists - 'LinkedIn' or ' Passed ' fold to the canonical member and are reported; (2) unknown enum values on discovery_source (-> 'other'), company_size (-> 'unknown') and rejection_reason_enum (-> 'unknown') fold to that catch-all and are reported - this is value-lossy by design and the report is the only trace; every other enum hard-rejects an out-of-vocabulary value rather than guessing; (3) dates must be year-first and unambiguous - YYYY-MM-DD or YYYY/MM/DD, optionally with a HH:MM[:SS] time component which is dropped and reported; ambiguous numeric dates (12/11/26) and impossible calendar dates are hard-rejected, never guessed; (4) pure-digit numeric strings are coerced to numbers and reported - '3.0' and negative values fall through to serde and the database CHECK wall, and score ranges (1.0-10.0) are enforced by the database with no clamping; (5) free-text fields are stored raw. Wire name note: `trial_minutes_spent` maps to the trial_effort_minutes column. Linking is a user convenience: it lets the user find, from an application, the conversations about it. Linking is non-authoritative; the application's revision and your own observations govern.",
+  "description": "Imports one existing application record into tracking. Use once per existing application during an import: the facts about the posting plus its lifecycle, brought into tracking rather than newly created. Everything that *happens* afterwards - replies, interviews, outcomes, verdict revisions - is logged through update_progress; rare corrections to static posting facts go through edit_job_details. The input is eight top-level group objects in surface order - identity_class, posting, prep, journey, stages, ending_vibe, assessment, stamps - holding exactly the 48 writable tracking columns as leaf fields. EVERY field is optional at the app layer; omit what you do not know rather than inventing it. Three fields are NOT NULL database columns - company_name, job_title and action_state - so for those three the database itself is the wall: a call missing them fails at the DB, not here. action_state 'closed'/'reopened' additionally requires `outcome` in the same call (database-enforced). id, revision and activity_log are machine-managed and are never accepted: the backend generates the id, seeds revision 1 and stamps activity_log '[date] imported'. VALUE COALESCING CONTRACT (every transformation is reported back as a '[coalesced] field: from -> to (class)' line in the tool result; hard rejections are exhaustive and fail the call): (1) enum fields are case/whitespace-folded against their database whitelists - 'LinkedIn' or ' Passed ' fold to the canonical member and are reported; (2) unknown enum values on discovery_source (-> 'other'), company_size (-> 'unknown') and rejection_reason_enum (-> 'unknown') fold to that catch-all and are reported - this is value-lossy by design and the report is the only trace; every other enum hard-rejects an out-of-vocabulary value rather than guessing; (3) dates must be year-first and unambiguous - YYYY-MM-DD or YYYY/MM/DD, optionally with a HH:MM[:SS] time component which is dropped and reported; ambiguous numeric dates (12/11/26) and impossible calendar dates are hard-rejected, never guessed; (4) pure-digit numeric strings are coerced to numbers and reported - '3.0' and negative values fall through to serde and the database CHECK wall, and score ranges (1.0-10.0) are enforced by the database with no clamping; (5) free-text fields are stored raw. Wire name note: `trial_minutes_spent` maps to the trial_effort_minutes column.",
   "input_schema": {
     "type": "object",
+    "required": [],
     "properties": {
-      "company_name": { "type": "string", "description": "Company name. NOT NULL database column - the DB rejects a call without it." },
-      "job_title": { "type": "string", "description": "Title of the role. NOT NULL database column - the DB rejects a call without it." },
-      "normalized_role": { "type": "string", "description": "Standardized category for analytics GROUP BY, e.g. 'backend_engineer'." },
-      "seniority": { "type": "string", "enum": ["entry", "mid", "senior", "lead_mgmt", "general"] },
-      "work_arrangement": { "type": "string", "enum": ["onsite", "hybrid", "remote"] },
-      "employment_type": { "type": "string", "enum": ["full_time", "part_time", "contract", "shift_temp"] },
-      "industry": { "type": "string", "description": "Inferred industry of the company." },
-      "company_size": { "type": "string", "enum": ["1-10", "11-50", "51-250", "251-1000", "1000+", "unknown"] },
-      "job_description_text": { "type": "string", "description": "The full archived JD text - fetch or ask before importing; title-only tracking is impossible by design." },
-      "job_posting_url": { "type": "string" },
-      "date_posted": { "type": "string", "description": "Date the posting went live. Year-first unambiguous formats only (see coalescing contract)." },
-      "applicants": { "type": "integer", "description": "Applicant count as listed at discovery (birth snapshot)." },
-      "commute_minutes": { "type": "integer", "description": "One-way estimated commute in minutes." },
-      "compensation_listed": { "type": "string", "description": "Raw salary/hourly string or range as listed." },
-      "location": { "type": "string", "description": "City/region of the role." },
-      "discovery_source": { "type": "string", "enum": ["linkedin", "indeed", "company_site", "referral", "agency", "walk_in", "other"] },
-      "application_method": { "type": "string", "enum": ["easy_apply", "ats_portal", "direct_email", "in_person"] },
-      "referral_contact": { "type": "string" },
-      "resume_version": { "type": "string" },
-      "cover_letter_type": { "type": "string", "enum": ["none", "template", "light_edit", "tailored"] },
-      "work_sample_sent": { "type": "string" },
-      "prep_time_minutes": { "type": "integer" },
-      "trial_minutes_spent": { "type": "integer", "description": "Minutes spent on a trial task. Maps to the trial_effort_minutes column." },
-      "action_state": { "type": "string", "enum": ["to_apply", "our_turn", "their_turn", "closed", "reopened"], "description": "Lifecycle state as of import. NOT NULL database column. 'closed'/'reopened' require `outcome` in the same call." },
-      "outcome": { "type": "string", "enum": ["offer_accepted", "offer_declined", "rejected", "withdrawn", "ghosted"], "description": "Required when action_state is 'closed'/'reopened'; otherwise omit for a live application." },
-      "next_action": { "type": "string", "description": "Specific pending task when action_state requires user action ('our_turn')." },
-      "date_applied": { "type": "string", "description": "Set only if already applied; otherwise update_progress owns the timeline. Year-first unambiguous formats only." },
-      "date_first_response": { "type": "string", "description": "First employer-side response date, taken as given - the import path never derives it. Year-first unambiguous formats only." },
-      "stage_screen": { "type": "string", "enum": ["not_applicable", "scheduled", "passed", "failed"], "description": "Omit when the stage was never reached; 'not_applicable' is a recorded decision, not a placeholder." },
-      "stage_interview_1": { "type": "string", "enum": ["not_applicable", "scheduled", "passed", "failed"] },
-      "stage_interview_2": { "type": "string", "enum": ["not_applicable", "scheduled", "passed", "failed"] },
-      "stage_interview_3": { "type": "string", "enum": ["not_applicable", "scheduled", "passed", "failed"] },
-      "stage_trial": { "type": "string", "enum": ["not_applicable", "scheduled", "passed", "failed"] },
-      "rejection_reason_enum": { "type": "string", "enum": ["automated", "filled_internally", "underqualified", "overqualified", "salary_mismatch", "location_schedule", "cancelled", "unknown"] },
-      "rejection_wording": { "type": "string", "description": "The rejection message verbatim, if any." },
-      "offer_details": { "type": "string" },
-      "interview_key_takeaway": { "type": "string" },
-      "vibe_user_to_company_score": { "type": "number", "description": "1.0-10.0; the database CHECK is the wall (no clamping)." },
-      "vibe_company_to_user_score": { "type": "number", "description": "1.0-10.0; the database CHECK is the wall (no clamping)." },
-      "verdict_score": { "type": "number", "description": "Your aggregate apply-worthy verdict, 1.0-10.0. Revisable via update_progress." },
-      "company_score": { "type": "number", "description": "Rating of the company itself (rating site or LLM estimate), 1.0-10.0." },
-      "boilerplate": { "type": "string", "enum": ["low", "medium", "high"], "description": "Information density of the listing read: high = mostly boilerplate." },
-      "integrity": { "type": "string", "enum": ["performed", "mixed", "substantiated"], "description": "Substantiated-vs-performed values in the posting." },
-      "energy_draw": { "type": "string", "enum": ["low", "medium", "high"], "description": "Cognitive-load draw of the role vs your background." },
-      "created_at": { "type": "string", "description": "Machine-managed in practice: omit unless correcting a record's origin; the backend stamps it otherwise." },
-      "date_last_activity": { "type": "string", "description": "Machine-managed in practice: omit unless correcting; the backend stamps it otherwise." },
-      "nudge_count": { "type": "integer", "description": "Absolute value as of import; update_progress increments it afterwards." },
-      "date_last_nudge": { "type": "string", "description": "Year-first unambiguous formats only." }
+      "identity_class": {
+        "type": "object",
+        "description": "Who the role is and how it classifies. Flip for every row.",
+        "properties": {
+          "company_name": { "type": "string", "description": "Company name. NOT NULL database column - the DB rejects a call without it." },
+          "job_title": { "type": "string", "description": "Title of the role. NOT NULL database column - the DB rejects a call without it." },
+          "normalized_role": { "type": "string", "description": "Standardized category for analytics GROUP BY, e.g. 'backend_engineer'." },
+          "seniority": { "type": "string", "enum": ["entry", "mid", "senior", "lead_mgmt", "general"] },
+          "work_arrangement": { "type": "string", "enum": ["onsite", "hybrid", "remote"] },
+          "employment_type": { "type": "string", "enum": ["full_time", "part_time", "contract", "shift_temp"] },
+          "industry": { "type": "string", "description": "Inferred industry of the company." },
+          "company_size": { "type": "string", "enum": ["1-10", "11-50", "51-250", "251-1000", "1000+", "unknown"] }
+        }
+      },
+      "posting": {
+        "type": "object",
+        "description": "What the posting looked like at discovery (birth snapshot). Flip when the source record carries posting facts.",
+        "properties": {
+          "job_description_text": { "type": "string", "description": "The full archived JD text - fetch or ask before importing; title-only tracking is impossible by design." },
+          "job_posting_url": { "type": "string" },
+          "date_posted": { "type": "string", "description": "Date the posting went live. Year-first unambiguous formats only (see coalescing contract)." },
+          "applicants": { "type": "integer", "description": "Applicant count as listed at discovery (birth snapshot)." },
+          "commute_minutes": { "type": "integer", "description": "One-way estimated commute in minutes." },
+          "compensation_listed": { "type": "string", "description": "Raw salary/hourly string or range as listed." },
+          "location": { "type": "string", "description": "City/region of the role." }
+        }
+      },
+      "prep": {
+        "type": "object",
+        "description": "What the user did to apply. Flip when the source has application-method or prep facts.",
+        "properties": {
+          "discovery_source": { "type": "string", "enum": ["linkedin", "indeed", "company_site", "referral", "agency", "walk_in", "other"] },
+          "application_method": { "type": "string", "enum": ["easy_apply", "ats_portal", "direct_email", "in_person"] },
+          "referral_contact": { "type": "string" },
+          "resume_version": { "type": "string" },
+          "cover_letter_type": { "type": "string", "enum": ["none", "template", "light_edit", "tailored"] },
+          "work_sample_sent": { "type": "string" },
+          "prep_time_minutes": { "type": "integer" },
+          "trial_minutes_spent": { "type": "integer", "description": "Minutes spent on a trial task. Maps to the trial_effort_minutes column." }
+        }
+      },
+      "journey": {
+        "type": "object",
+        "description": "The lifecycle: current state, terminal outcome, timeline. Flip when the source carries lifecycle facts.",
+        "properties": {
+          "action_state": { "type": "string", "enum": ["to_apply", "our_turn", "their_turn", "closed", "reopened"], "description": "Lifecycle state as of import. NOT NULL database column. 'closed'/'reopened' require `outcome` in the same call." },
+          "outcome": { "type": "string", "enum": ["offer_accepted", "offer_declined", "rejected", "withdrawn", "ghosted"], "description": "Required when action_state is 'closed'/'reopened'; otherwise omit for a live application." },
+          "next_action": { "type": "string", "description": "Specific pending task when action_state requires user action ('our_turn')." },
+          "date_applied": { "type": "string", "description": "Set only if already applied; otherwise update_progress owns the timeline. Year-first unambiguous formats only." },
+          "date_first_response": { "type": "string", "description": "First employer-side response date, taken as given - the import path never derives it. Year-first unambiguous formats only." }
+        }
+      },
+      "stages": {
+        "type": "object",
+        "description": "The pipeline strip: screening, interviews, trial. Flip per stage the source documents.",
+        "properties": {
+          "stage_screen": { "type": "string", "enum": ["not_applicable", "scheduled", "passed", "failed"], "description": "Omit when the stage was never reached; 'not_applicable' is a recorded decision, not a placeholder." },
+          "stage_interview_1": { "type": "string", "enum": ["not_applicable", "scheduled", "passed", "failed"] },
+          "stage_interview_2": { "type": "string", "enum": ["not_applicable", "scheduled", "passed", "failed"] },
+          "stage_interview_3": { "type": "string", "enum": ["not_applicable", "scheduled", "passed", "failed"] },
+          "stage_trial": { "type": "string", "enum": ["not_applicable", "scheduled", "passed", "failed"] }
+        }
+      },
+      "ending_vibe": {
+        "type": "object",
+        "description": "How the record ended and how it felt. Flip only for rows whose ending the source documents.",
+        "properties": {
+          "rejection_reason_enum": { "type": "string", "enum": ["automated", "filled_internally", "underqualified", "overqualified", "salary_mismatch", "location_schedule", "cancelled", "unknown"] },
+          "rejection_wording": { "type": "string", "description": "The rejection message verbatim, if any." },
+          "offer_details": { "type": "string" },
+          "interview_key_takeaway": { "type": "string" },
+          "vibe_user_to_company_score": { "type": "number", "description": "1.0-10.0; the database CHECK is the wall (no clamping)." },
+          "vibe_company_to_user_score": { "type": "number", "description": "1.0-10.0; the database CHECK is the wall (no clamping)." }
+        }
+      },
+      "assessment": {
+        "type": "object",
+        "description": "The quality verdicts. Flip when the source supports a verdict; for historical imports these transcribe the record's own assessment.",
+        "properties": {
+          "verdict_score": { "type": "number", "description": "Your aggregate apply-worthy verdict, 1.0-10.0. Revisable via update_progress." },
+          "company_score": { "type": "number", "description": "Rating of the company itself (rating site or LLM estimate), 1.0-10.0." },
+          "boilerplate": { "type": "string", "enum": ["low", "medium", "high"], "description": "Information density of the listing read: high = mostly boilerplate." },
+          "integrity": { "type": "string", "enum": ["performed", "mixed", "substantiated"], "description": "Substantiated-vs-performed values in the posting." },
+          "energy_draw": { "type": "string", "enum": ["low", "medium", "high"], "description": "Cognitive-load draw of the role vs your background." }
+        }
+      },
+      "stamps": {
+        "type": "object",
+        "description": "Machine truth, backdated at birth. Flip ONLY from the source record's own timestamps/counts; omission lets the backend stamp today and initialize counts.",
+        "properties": {
+          "created_at": { "type": "string", "description": "Machine-managed in practice: omit unless correcting a record's origin; the backend stamps it otherwise." },
+          "date_last_activity": { "type": "string", "description": "Machine-managed in practice: omit unless correcting; the backend stamps it otherwise." },
+          "nudge_count": { "type": "integer", "description": "Absolute value as of import; update_progress increments it afterwards." },
+          "date_last_nudge": { "type": "string", "description": "Year-first unambiguous formats only." }
+        }
+      }
     }
   }
 }

@@ -50,7 +50,7 @@ fn defer_input(reason: &str, source_row: &str) -> Value {
         "action": "defer",
         "reason": reason,
         "payload": {
-            "row": { "company_name": "Held Co", "job_title": "Held Role" },
+            "row": { "identity_class": { "company_name": "Held Co", "job_title": "Held Role" } },
             "source_row": source_row,
             "uncertainties": ["outcome unknown"],
         },
@@ -140,7 +140,7 @@ async fn defer_pop_round_trip_within_one_run() {
     assert_eq!(popped_ids, held_ids, "the pop returns exactly the held rows");
     for row in rows {
         assert_eq!(
-            row["payload"]["row"]["company_name"],
+            row["payload"]["row"]["identity_class"]["company_name"],
             json!("Held Co"),
             "the held payload round-trips verbatim: {row}"
         );

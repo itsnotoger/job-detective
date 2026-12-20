@@ -1,5 +1,5 @@
 use super::coalesce::coalesce_import_input;
-use super::{fetch_application, link_conversation_application, tool_writes::today};
+use super::{fetch_application, tool_writes::today};
 use crate::db::AppState;
 use crate::error::{AppError, AppResult};
 use crate::models::ImportApplicationInput;
@@ -9,7 +9,12 @@ use sqlx::Connection;
 pub async fn import_application_row(
     db: &mut SqliteConnection,
     input: &serde_json::Value,
-    conversation_id: &str,
+    // Bulk imports deliberately write no conversation_application link: an
+    // import session can carry hundreds of records, and a link is only
+    // meaningful when the user talks about one specific application. The
+    // targeted tools (create_application, update_progress, edit_job_details,
+    // take_ownership) create that link on touch instead.
+    _conversation_id: &str,
 ) -> AppResult<String> {
     let coalesced = coalesce_import_input(input);
     if !coalesced.rejections.is_empty() {
@@ -25,8 +30,16 @@ pub async fn import_application_row(
     let app_id = uuid::Uuid::new_v4().to_string();
     let now_stamp = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
     let today_stamp = today();
-    let created_at = fields.created_at.as_deref().unwrap_or(&now_stamp);
-    let date_last_activity = fields.date_last_activity.as_deref().unwrap_or(&today_stamp);
+    let identity = fields.identity_class.as_ref();
+    let posting = fields.posting.as_ref();
+    let prep = fields.prep.as_ref();
+    let journey = fields.journey.as_ref();
+    let stages = fields.stages.as_ref();
+    let ending_vibe = fields.ending_vibe.as_ref();
+    let assessment = fields.assessment.as_ref();
+    let stamps = fields.stamps.as_ref();
+    let created_at = stamps.and_then(|g| g.created_at.as_deref()).unwrap_or(&now_stamp);
+    let date_last_activity = stamps.and_then(|g| g.date_last_activity.as_deref()).unwrap_or(&today_stamp);
     let activity_log = format!("[{today_stamp}] imported");
 
     sqlx::query!(
@@ -59,62 +72,61 @@ pub async fn import_application_row(
         )
         "#,
         app_id,
-        fields.company_name.as_deref(),
-        fields.company_size.as_deref(),
-        fields.applicants,
-        fields.industry.as_deref(),
-        fields.job_title.as_deref(),
-        fields.normalized_role.as_deref(),
-        fields.seniority.as_deref(),
-        fields.work_arrangement.as_deref(),
-        fields.location.as_deref(),
-        fields.commute_minutes,
-        fields.employment_type.as_deref(),
-        fields.compensation_listed.as_deref(),
-        fields.job_description_text.as_deref(),
-        fields.job_posting_url.as_deref(),
-        fields.date_posted.as_deref(),
-        fields.date_applied.as_deref(),
-        fields.date_first_response.as_deref(),
+        identity.and_then(|g| g.company_name.as_deref()),
+        identity.and_then(|g| g.company_size.as_deref()),
+        posting.and_then(|g| g.applicants),
+        identity.and_then(|g| g.industry.as_deref()),
+        identity.and_then(|g| g.job_title.as_deref()),
+        identity.and_then(|g| g.normalized_role.as_deref()),
+        identity.and_then(|g| g.seniority.as_deref()),
+        identity.and_then(|g| g.work_arrangement.as_deref()),
+        posting.and_then(|g| g.location.as_deref()),
+        posting.and_then(|g| g.commute_minutes),
+        identity.and_then(|g| g.employment_type.as_deref()),
+        posting.and_then(|g| g.compensation_listed.as_deref()),
+        posting.and_then(|g| g.job_description_text.as_deref()),
+        posting.and_then(|g| g.job_posting_url.as_deref()),
+        posting.and_then(|g| g.date_posted.as_deref()),
+        journey.and_then(|g| g.date_applied.as_deref()),
+        journey.and_then(|g| g.date_first_response.as_deref()),
         date_last_activity,
         created_at,
-        fields.discovery_source.as_deref(),
-        fields.application_method.as_deref(),
-        fields.referral_contact.as_deref(),
-        fields.resume_version.as_deref(),
-        fields.cover_letter_type.as_deref(),
-        fields.work_sample_sent.as_deref(),
-        fields.prep_time_minutes,
-        fields.action_state.as_deref(),
-        fields.next_action.as_deref(),
-        fields.nudge_count.unwrap_or(0),
-        fields.date_last_nudge.as_deref(),
-        fields.stage_screen.as_deref(),
-        fields.stage_interview_1.as_deref(),
-        fields.stage_interview_2.as_deref(),
-        fields.stage_interview_3.as_deref(),
-        fields.stage_trial.as_deref(),
-        fields.trial_minutes_spent,
+        prep.and_then(|g| g.discovery_source.as_deref()),
+        prep.and_then(|g| g.application_method.as_deref()),
+        prep.and_then(|g| g.referral_contact.as_deref()),
+        prep.and_then(|g| g.resume_version.as_deref()),
+        prep.and_then(|g| g.cover_letter_type.as_deref()),
+        prep.and_then(|g| g.work_sample_sent.as_deref()),
+        prep.and_then(|g| g.prep_time_minutes),
+        journey.and_then(|g| g.action_state.as_deref()),
+        journey.and_then(|g| g.next_action.as_deref()),
+        stamps.and_then(|g| g.nudge_count).unwrap_or(0),
+        stamps.and_then(|g| g.date_last_nudge.as_deref()),
+        stages.and_then(|g| g.stage_screen.as_deref()),
+        stages.and_then(|g| g.stage_interview_1.as_deref()),
+        stages.and_then(|g| g.stage_interview_2.as_deref()),
+        stages.and_then(|g| g.stage_interview_3.as_deref()),
+        stages.and_then(|g| g.stage_trial.as_deref()),
+        prep.and_then(|g| g.trial_minutes_spent),
         1_i64,
-        fields.outcome.as_deref(),
-        fields.rejection_reason_enum.as_deref(),
-        fields.rejection_wording.as_deref(),
-        fields.vibe_user_to_company_score,
-        fields.vibe_company_to_user_score,
-        fields.interview_key_takeaway.as_deref(),
-        fields.offer_details.as_deref(),
+        journey.and_then(|g| g.outcome.as_deref()),
+        ending_vibe.and_then(|g| g.rejection_reason_enum.as_deref()),
+        ending_vibe.and_then(|g| g.rejection_wording.as_deref()),
+        ending_vibe.and_then(|g| g.vibe_user_to_company_score),
+        ending_vibe.and_then(|g| g.vibe_company_to_user_score),
+        ending_vibe.and_then(|g| g.interview_key_takeaway.as_deref()),
+        ending_vibe.and_then(|g| g.offer_details.as_deref()),
         activity_log,
-        fields.verdict_score,
-        fields.company_score,
-        fields.boilerplate.as_deref(),
-        fields.integrity.as_deref(),
-        fields.energy_draw.as_deref(),
+        assessment.and_then(|g| g.verdict_score),
+        assessment.and_then(|g| g.company_score),
+        assessment.and_then(|g| g.boilerplate.as_deref()),
+        assessment.and_then(|g| g.integrity.as_deref()),
+        assessment.and_then(|g| g.energy_draw.as_deref()),
     )
     .execute(&mut *db)
     .await
     .map_err(AppError::DatabaseError)?;
 
-    link_conversation_application(&mut *db, conversation_id, &app_id).await?;
     let app = fetch_application(&mut *db, &app_id).await?;
 
     let mut parts = vec![format!("@@jd-app {} write observed:{}", app.id, app.revision)];

@@ -7,6 +7,74 @@
 
 use serde_json::{Map, Value};
 
+const GROUPS: [(&str, &[&str]); 8] = [
+    (
+        "identity_class",
+        &[
+            "company_name",
+            "job_title",
+            "normalized_role",
+            "seniority",
+            "work_arrangement",
+            "employment_type",
+            "industry",
+            "company_size",
+        ],
+    ),
+    (
+        "posting",
+        &[
+            "job_description_text",
+            "job_posting_url",
+            "date_posted",
+            "applicants",
+            "commute_minutes",
+            "compensation_listed",
+            "location",
+        ],
+    ),
+    (
+        "prep",
+        &[
+            "discovery_source",
+            "application_method",
+            "referral_contact",
+            "resume_version",
+            "cover_letter_type",
+            "work_sample_sent",
+            "prep_time_minutes",
+            "trial_minutes_spent",
+        ],
+    ),
+    ("journey", &["action_state", "outcome", "next_action", "date_applied", "date_first_response"]),
+    ("stages", &["stage_screen", "stage_interview_1", "stage_interview_2", "stage_interview_3", "stage_trial"]),
+    (
+        "ending_vibe",
+        &[
+            "rejection_reason_enum",
+            "rejection_wording",
+            "offer_details",
+            "interview_key_takeaway",
+            "vibe_user_to_company_score",
+            "vibe_company_to_user_score",
+        ],
+    ),
+    ("assessment", &["verdict_score", "company_score", "boilerplate", "integrity", "energy_draw"]),
+    ("stamps", &["created_at", "date_last_activity", "nudge_count", "date_last_nudge"]),
+];
+
+fn is_known_group(name: &str) -> bool {
+    GROUPS.iter().any(|(group, _)| *group == name)
+}
+
+fn group_of_leaf(leaf: &str) -> Option<&'static str> {
+    GROUPS.iter().find(|(_, leaves)| leaves.contains(&leaf)).map(|(name, _)| *name)
+}
+
+fn leaves_of_group(name: &str) -> &'static [&'static str] {
+    GROUPS.iter().find(|(group, _)| *group == name).map(|(_, leaves)| *leaves).unwrap_or(&[])
+}
+
 /// Reason-class token in the R1 report grammar `[coalesced] field: 'from' ->
 /// 'to' (class)`; the `[coalesced]` prefix keeps it clear of `@@jd-app`
 /// staleness markers.
@@ -203,38 +271,63 @@ pub fn coalesce_import_input(input: &Value) -> CoalescedRow {
         }
     };
 
-    for (key, value) in map {
-        let Some(kind) = classify(key) else {
+    for (group_name, group_value) in map {
+        if !is_known_group(group_name) {
             rejections.push(format!(
-                "unknown field '{key}': the import wire shape is exactly the 48 documented fields; id, revision and activity_log are machine-managed and never accepted"
+                "unknown group '{group_name}': the import wire shape is eight group objects - identity_class, posting, prep, journey, stages, ending_vibe, assessment, stamps; id, revision and activity_log are machine-managed and never accepted"
             ));
             continue;
-        };
-        if value.is_null() {
-            row.insert(key.clone(), Value::Null);
+        }
+        if group_value.is_null() {
             continue;
         }
-        let transformed = match kind {
-            FieldKind::FreeText => Ok((value.clone(), None)),
-            FieldKind::Enum => match value {
-                Value::String(s) => transform_enum(key, s),
-                other => Err(format!("field '{key}' expects a string, got {}", json_type_name(other))),
-            },
-            FieldKind::Date => match value {
-                Value::String(s) => transform_date(key, s),
-                other => Err(format!("field '{key}' expects a string, got {}", json_type_name(other))),
-            },
-            FieldKind::Integer | FieldKind::Real => transform_numeric(key, value),
+        let Value::Object(leaves) = group_value else {
+            rejections.push(format!("group '{group_name}' expects an object, got {}", json_type_name(group_value)));
+            continue;
         };
-        match transformed {
-            Ok((v, Some(ev))) => {
-                events.push(ev);
-                row.insert(key.clone(), v);
+        let members = leaves_of_group(group_name);
+        let mut out_leaves = Map::new();
+        for (leaf, value) in leaves {
+            match (classify(leaf), group_of_leaf(leaf)) {
+                (Some(kind), Some(owner)) if owner == group_name => {
+                    if value.is_null() {
+                        out_leaves.insert(leaf.clone(), Value::Null);
+                        continue;
+                    }
+                    let transformed = match kind {
+                        FieldKind::FreeText => Ok((value.clone(), None)),
+                        FieldKind::Enum => match value {
+                            Value::String(s) => transform_enum(leaf, s),
+                            other => Err(format!("field '{leaf}' expects a string, got {}", json_type_name(other))),
+                        },
+                        FieldKind::Date => match value {
+                            Value::String(s) => transform_date(leaf, s),
+                            other => Err(format!("field '{leaf}' expects a string, got {}", json_type_name(other))),
+                        },
+                        FieldKind::Integer | FieldKind::Real => transform_numeric(leaf, value),
+                    };
+                    match transformed {
+                        Ok((v, Some(ev))) => {
+                            events.push(ev);
+                            out_leaves.insert(leaf.clone(), v);
+                        }
+                        Ok((v, None)) => {
+                            out_leaves.insert(leaf.clone(), v);
+                        }
+                        Err(msg) => rejections.push(msg),
+                    }
+                }
+                (_, Some(owner)) => {
+                    rejections.push(format!("field '{leaf}' belongs to the '{owner}' group, not '{group_name}'"))
+                }
+                (_, None) => rejections.push(format!(
+                    "unknown field '{leaf}' in group '{group_name}': this group accepts {}",
+                    render_vocab(members)
+                )),
             }
-            Ok((v, None)) => {
-                row.insert(key.clone(), v);
-            }
-            Err(msg) => rejections.push(msg),
+        }
+        if !out_leaves.is_empty() {
+            row.insert(group_name.to_string(), Value::Object(out_leaves));
         }
     }
 
@@ -408,17 +501,17 @@ mod tests {
 
     #[test]
     fn enum_case_and_trim_folding_is_reported() {
-        let out = coalesce(json!({ "seniority": "  SENIOR ", "work_arrangement": "hybrid" }));
+        let out = coalesce(json!({ "identity_class": { "seniority": "  SENIOR ", "work_arrangement": "hybrid" } }));
         assert!(out.rejections.is_empty(), "{:?}", out.rejections);
-        assert_eq!(out.row["seniority"], json!("senior"));
+        assert_eq!(out.row["identity_class"]["seniority"], json!("senior"));
         assert_eq!(out.events.len(), 1);
         assert_eq!(out.events[0].class, ReasonClass::EnumFold);
         assert_eq!(out.events[0].r1_line(), "[coalesced] seniority: '  SENIOR ' -> 'senior' (enum-fold)");
         // "hybrid" is already canonical: no event for it.
-        assert_eq!(out.row["work_arrangement"], json!("hybrid"));
+        assert_eq!(out.row["identity_class"]["work_arrangement"], json!("hybrid"));
 
         // A non-string enum value is a type rejection, not a fold.
-        let out = coalesce(json!({ "seniority": 5 }));
+        let out = coalesce(json!({ "identity_class": { "seniority": 5 } }));
         assert_eq!(out.rejections.len(), 1);
         assert!(out.rejections[0].contains("expects a string, got a number"), "{}", out.rejections[0]);
     }
@@ -433,13 +526,15 @@ mod tests {
         assert_eq!(catch_all_value("stage_screen"), None);
 
         // The 'from' of a catch-all event preserves the original raw value.
-        let out = coalesce(
-            json!({ "discovery_source": " StackOverflow ", "company_size": "1-billion", "rejection_reason_enum": "layoffs" }),
-        );
+        let out = coalesce(json!({
+            "prep": { "discovery_source": " StackOverflow " },
+            "identity_class": { "company_size": "1-billion" },
+            "ending_vibe": { "rejection_reason_enum": "layoffs" }
+        }));
         assert!(out.rejections.is_empty(), "{:?}", out.rejections);
-        assert_eq!(out.row["discovery_source"], json!("other"));
-        assert_eq!(out.row["company_size"], json!("unknown"));
-        assert_eq!(out.row["rejection_reason_enum"], json!("unknown"));
+        assert_eq!(out.row["prep"]["discovery_source"], json!("other"));
+        assert_eq!(out.row["identity_class"]["company_size"], json!("unknown"));
+        assert_eq!(out.row["ending_vibe"]["rejection_reason_enum"], json!("unknown"));
         assert!(out.events.iter().all(|e| e.class == ReasonClass::EnumCatchAll));
         assert_eq!(out.events.len(), 3);
         let ev = out.events.iter().find(|e| e.field == "discovery_source");
@@ -449,11 +544,10 @@ mod tests {
     #[test]
     fn enums_without_catch_all_reject_exhaustively_in_one_pass() {
         let out = coalesce(json!({
-            "seniority": "principal",
-            "action_state": "done",
-            "outcome": "burned_out",
-            "stage_screen": "na",
-            "cover_letter_type": "ghostwritten"
+            "identity_class": { "seniority": "principal" },
+            "journey": { "action_state": "done", "outcome": "burned_out" },
+            "stages": { "stage_screen": "na" },
+            "prep": { "cover_letter_type": "ghostwritten" }
         }));
         assert_eq!(out.rejections.len(), 5, "{:?}", out.rejections);
         assert!(out.events.is_empty());
@@ -482,21 +576,18 @@ mod tests {
     #[test]
     fn unambiguous_dates_normalize_to_iso_date_only() {
         let out = coalesce(json!({
-            "date_posted": "2021-2-1",
-            "date_applied": "2021/03/05",
-            "date_first_response": "2021-05-06 10:30:00",
-            "date_last_activity": "2021-5-6T05:00",
-            "created_at": "2021-05-06",
-            "date_last_nudge": "  2021-05-06  "
+            "posting": { "date_posted": "2021-2-1" },
+            "journey": { "date_applied": "2021/03/05", "date_first_response": "2021-05-06 10:30:00" },
+            "stamps": { "date_last_activity": "2021-5-6T05:00", "created_at": "2021-05-06", "date_last_nudge": "  2021-05-06  " }
         }));
         assert!(out.rejections.is_empty(), "{:?}", out.rejections);
-        assert_eq!(out.row["date_posted"], json!("2021-02-01"));
-        assert_eq!(out.row["date_applied"], json!("2021-03-05"));
-        assert_eq!(out.row["date_first_response"], json!("2021-05-06"));
-        assert_eq!(out.row["date_last_activity"], json!("2021-05-06"));
+        assert_eq!(out.row["posting"]["date_posted"], json!("2021-02-01"));
+        assert_eq!(out.row["journey"]["date_applied"], json!("2021-03-05"));
+        assert_eq!(out.row["journey"]["date_first_response"], json!("2021-05-06"));
+        assert_eq!(out.row["stamps"]["date_last_activity"], json!("2021-05-06"));
         // Already-canonical values produce no event.
-        assert_eq!(out.row["created_at"], json!("2021-05-06"));
-        assert_eq!(out.row["date_last_nudge"], json!("2021-05-06"));
+        assert_eq!(out.row["stamps"]["created_at"], json!("2021-05-06"));
+        assert_eq!(out.row["stamps"]["date_last_nudge"], json!("2021-05-06"));
         let mut normalized: Vec<&str> = out.events.iter().map(|e| e.field.as_str()).collect();
         normalized.sort();
         assert_eq!(
@@ -510,11 +601,9 @@ mod tests {
     #[test]
     fn ambiguous_and_impossible_dates_are_rejected() {
         let out = coalesce(json!({
-            "date_posted": "12/11/26",
-            "date_applied": "2021-02-30",
-            "date_first_response": "tuesday",
-            "date_last_activity": "2021-13-01",
-            "created_at": "2021-02/01"
+            "posting": { "date_posted": "12/11/26" },
+            "journey": { "date_applied": "2021-02-30", "date_first_response": "tuesday" },
+            "stamps": { "date_last_activity": "2021-13-01", "created_at": "2021-02/01" }
         }));
         assert_eq!(out.rejections.len(), 5, "{:?}", out.rejections);
         let expected = [
@@ -538,56 +627,72 @@ mod tests {
     #[test]
     fn pure_digit_numeric_strings_coerce_and_report() {
         let out = coalesce(json!({
-            "applicants": "42",
-            "trial_minutes_spent": "0",
-            "verdict_score": "7",
-            "commute_minutes": "-3",
-            "prep_time_minutes": "3.0",
-            "nudge_count": 12
+            "posting": { "applicants": "42", "commute_minutes": "-3" },
+            "prep": { "trial_minutes_spent": "0", "prep_time_minutes": "3.0" },
+            "assessment": { "verdict_score": "7" },
+            "stamps": { "nudge_count": 12 }
         }));
         assert!(out.rejections.is_empty(), "{:?}", out.rejections);
-        assert_eq!(out.row["applicants"], json!(42));
-        assert_eq!(out.row["trial_minutes_spent"], json!(0));
-        assert_eq!(out.row["verdict_score"], json!(7));
-        assert_eq!(out.row["commute_minutes"], json!("-3"));
-        assert_eq!(out.row["prep_time_minutes"], json!("3.0"));
-        assert_eq!(out.row["nudge_count"], json!(12));
+        assert_eq!(out.row["posting"]["applicants"], json!(42));
+        assert_eq!(out.row["prep"]["trial_minutes_spent"], json!(0));
+        assert_eq!(out.row["assessment"]["verdict_score"], json!(7));
+        assert_eq!(out.row["posting"]["commute_minutes"], json!("-3"));
+        assert_eq!(out.row["prep"]["prep_time_minutes"], json!("3.0"));
+        assert_eq!(out.row["stamps"]["nudge_count"], json!(12));
         assert_eq!(out.events.len(), 3);
         assert!(out.events.iter().all(|e| e.class == ReasonClass::NumericCoerced));
     }
 
     #[test]
     fn overflowing_numeric_string_rejects() {
-        let out = coalesce(json!({ "applicants": "99999999999999999999" }));
+        let out = coalesce(json!({ "posting": { "applicants": "99999999999999999999" } }));
         assert_eq!(out.rejections.len(), 1);
         assert!(out.rejections[0].contains("overflows i64"), "{}", out.rejections[0]);
         // An empty string is not a pure-digit string: it falls through to serde.
-        let out = coalesce(json!({ "applicants": "" }));
+        let out = coalesce(json!({ "posting": { "applicants": "" } }));
         assert!(out.rejections.is_empty());
-        assert_eq!(out.row["applicants"], json!(""));
+        assert_eq!(out.row["posting"]["applicants"], json!(""));
     }
 
     #[test]
     fn unknown_fields_reject_exhaustively() {
-        let out = coalesce(
-            json!({ "id": "x", "revision": 1, "activity_log": "y", "trial_effort_minutes": 5, "company_name": "Acme" }),
-        );
-        assert_eq!(out.rejections.len(), 4, "{:?}", out.rejections);
-        assert!(out.rejections.iter().all(|r| r.contains("unknown field")));
-        assert!(out.rejections.iter().any(|r| r.contains("trial_effort_minutes")));
-        assert_eq!(out.row["company_name"], json!("Acme"));
+        let out = coalesce(json!({
+            "id": "x",
+            "revision": 1,
+            "activity_log": "y",
+            "identity_class": { "trial_effort_minutes": 5, "company_name": "Acme" },
+            "journey": { "company_name": "x" }
+        }));
+        assert_eq!(out.rejections.len(), 5, "{:?}", out.rejections);
+        assert_eq!(out.rejections.iter().filter(|r| r.contains("unknown group")).count(), 3);
+        assert!(out
+            .rejections
+            .iter()
+            .any(|r| r.contains("unknown field 'trial_effort_minutes' in group 'identity_class'")));
+        assert!(out
+            .rejections
+            .iter()
+            .any(|r| r.contains("field 'company_name' belongs to the 'identity_class' group, not 'journey'")));
+        assert_eq!(out.row["identity_class"]["company_name"], json!("Acme"));
+        assert!(out.row.get("journey").is_none(), "a group with no accepted leaves is not emitted: {:?}", out.row);
     }
 
     #[test]
     fn null_is_equivalent_to_absent() {
-        let out = coalesce(
-            json!({ "seniority": null, "date_posted": null, "applicants": null, "company_name": null, "verdict_score": null }),
-        );
+        let out = coalesce(json!({
+            "identity_class": { "seniority": null, "company_name": null },
+            "posting": { "date_posted": null, "applicants": null },
+            "assessment": { "verdict_score": null }
+        }));
         assert!(out.rejections.is_empty(), "{:?}", out.rejections);
         assert!(out.events.is_empty());
         assert_eq!(
             out.row,
-            json!({ "seniority": null, "date_posted": null, "applicants": null, "company_name": null, "verdict_score": null })
+            json!({
+                "identity_class": { "seniority": null, "company_name": null },
+                "posting": { "date_posted": null, "applicants": null },
+                "assessment": { "verdict_score": null }
+            })
         );
     }
 
@@ -608,13 +713,25 @@ mod tests {
                 "vocab/classify disagree on {field}"
             );
         }
+        assert_eq!(GROUPS.len(), 8);
+        let mut flattened: Vec<&str> = GROUPS.iter().flat_map(|(_, leaves)| leaves.iter().copied()).collect();
+        flattened.sort();
+        let mut wire: Vec<&str> = WIRE_FIELDS.to_vec();
+        wire.sort();
+        assert_eq!(flattened, wire, "GROUPS leaves must equal the 48 wire fields");
+        for (group, _) in GROUPS {
+            assert!(is_known_group(group), "{group} must be a known group");
+            assert!(classify(group).is_none(), "{group} is a group name, not a wire field");
+        }
     }
 
     #[test]
     fn r1_lines_never_use_the_staleness_marker_grammar() {
-        let out = coalesce(
-            json!({ "seniority": "SENIOR", "applicants": "42", "date_posted": "2021-2-1", "discovery_source": "stackoverflow" }),
-        );
+        let out = coalesce(json!({
+            "identity_class": { "seniority": "SENIOR" },
+            "posting": { "applicants": "42", "date_posted": "2021-2-1" },
+            "prep": { "discovery_source": "stackoverflow" }
+        }));
         assert!(out.rejections.is_empty(), "unexpected rejections: {:?}", out.rejections);
         assert_eq!(out.events.len(), 4);
         for ev in &out.events {
@@ -630,6 +747,14 @@ mod tests {
             let out = coalesce(input.clone());
             assert_eq!(out.rejections.len(), 1, "{input}");
             assert_eq!(out.row, Value::Null);
+            assert!(out.events.is_empty());
+        }
+        for input in
+            [json!({ "identity_class": "rows" }), json!({ "identity_class": [] }), json!({ "identity_class": 7 })]
+        {
+            let out = coalesce(input.clone());
+            assert_eq!(out.rejections.len(), 1, "{input}");
+            assert!(out.rejections[0].contains("expects an object"), "{}", out.rejections[0]);
             assert!(out.events.is_empty());
         }
     }

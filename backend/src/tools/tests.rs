@@ -88,7 +88,7 @@ async fn execute_tool_validation_guards_reject_malformed_inputs() {
             serde_json::json!({"company_name": "X", "job_title": "Y", "action_state": "to_apply", "discovery_source": "linkedin"}),
             "missing required dossier field(s)",
         ),
-        ("import_application", serde_json::json!({"fields": {"company_name": "X"}}), "unknown field 'fields'"),
+        ("import_application", serde_json::json!({"fields": {"company_name": "X"}}), "unknown group 'fields'"),
         ("fetch", serde_json::json!({}), "fetch requires a string `url`"),
         ("fetch", serde_json::json!({"url": "http://x"}), "fetch requires a string `purpose`"),
         ("discuss_import", serde_json::json!({}), "discuss_import requires a string `question`"),
@@ -124,7 +124,10 @@ async fn import_application_takes_the_divergent_write_path() {
         &state,
         "test-model",
         "import_application",
-        &serde_json::json!({"company_name": "Delta Inc", "job_title": "Delta Role", "action_state": "to_apply"}),
+        &serde_json::json!({
+            "identity_class": { "company_name": "Delta Inc", "job_title": "Delta Role" },
+            "journey": { "action_state": "to_apply" }
+        }),
         &[],
         "conv-test",
     )
@@ -163,10 +166,9 @@ async fn import_application_reports_coalesced_transformations() {
         "test-model",
         "import_application",
         &serde_json::json!({
-            "company_name": "Delta Inc",
-            "job_title": "Delta Role",
-            "action_state": "to_apply",
-            "discovery_source": "LinkedIn"
+            "identity_class": { "company_name": "Delta Inc", "job_title": "Delta Role" },
+            "journey": { "action_state": "to_apply" },
+            "prep": { "discovery_source": "LinkedIn" }
         }),
         &[],
         "conv-test",
@@ -197,8 +199,10 @@ async fn defer_stores_rows_and_pop_consumes_them() {
     assert!(matches!(err, AppError::ValidationError(_)), "{err}");
     assert!(err.to_string().contains("`reason` is required"), "{err}");
 
-    let held_row =
-        serde_json::json!({"company_name": "Delta Inc", "job_title": "Delta Role", "action_state": "to_apply"});
+    let held_row = serde_json::json!({
+        "identity_class": { "company_name": "Delta Inc", "job_title": "Delta Role" },
+        "journey": { "action_state": "to_apply" }
+    });
     let defer_input = |reason: &str| serde_json::json!({"action": "defer", "reason": reason, "payload": {"row": held_row, "source_row": "sheet row 2", "uncertainties": ["outcome"]}});
     let first = execute_tool(
         &mut tx,

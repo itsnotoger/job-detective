@@ -12,21 +12,31 @@ use crate::testkit::{asserts, get_parsed, mock, Forest, ForestGrow, TreeSpec};
 /// Complete `import_application` input: every field the tool layer presence-checks.
 fn valid_import_input(company_name: &str) -> String {
     json!({
-        "company_name": company_name,
-        "job_title": "Imported Role",
-        "action_state": "to_apply",
-        "discovery_source": "other",
-        "verdict_score": 5.0,
-        "company_score": 5.0,
-        "boilerplate": "medium",
-        "integrity": "mixed",
-        "energy_draw": "medium",
-        "normalized_role": "imported role",
-        "seniority": "general",
-        "work_arrangement": "remote",
-        "employment_type": "full_time",
-        "location": "Import City",
-        "job_description_text": "Imported JD text",
+        "identity_class": {
+            "company_name": company_name,
+            "job_title": "Imported Role",
+            "normalized_role": "imported role",
+            "seniority": "general",
+            "work_arrangement": "remote",
+            "employment_type": "full_time",
+        },
+        "posting": {
+            "location": "Import City",
+            "job_description_text": "Imported JD text",
+        },
+        "prep": {
+            "discovery_source": "other",
+        },
+        "journey": {
+            "action_state": "to_apply",
+        },
+        "assessment": {
+            "verdict_score": 5.0,
+            "company_score": 5.0,
+            "boilerplate": "medium",
+            "integrity": "mixed",
+            "energy_draw": "medium",
+        },
     })
     .to_string()
 }
@@ -69,12 +79,39 @@ fn key_set(row: &Value) -> std::collections::BTreeSet<String> {
     row.as_object().unwrap_or_else(|| panic!("the application row is a JSON object: {row}")).keys().cloned().collect()
 }
 
+async fn application_ids(forest: &Forest) -> std::collections::BTreeSet<String> {
+    let (status, list) = get_parsed(&forest.client, &format!("{}/applications", forest.base_url)).await;
+    asserts::status(status, StatusCode::OK);
+    list.as_array()
+        .expect("the applications list is an array")
+        .iter()
+        .filter_map(|item| item["id"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// The integration suite runs with --test-threads=1, so this id-set diff is
+/// race-free; the company-name filter keeps other writers' rows out.
+async fn grown_rows(before: &std::collections::BTreeSet<String>, forest: &Forest, company_name: &str) -> Vec<String> {
+    let after = application_ids(forest).await;
+    let mut fresh: Vec<String> = after.into_iter().filter(|id| !before.contains(id)).collect();
+    fresh.sort();
+    let mut mine = Vec::new();
+    for id in fresh {
+        let row = app_row(forest, &id).await;
+        if row["company_name"] == json!(company_name) {
+            mine.push(id);
+        }
+    }
+    mine
+}
+
 #[tokio::test]
 async fn test_import_application_dispatch_creates_one_row_per_call() {
     // "One row per call" is exercised across two conversations: the mock seam
     // echoes (rather than re-emits a ToolUse) once a run already carries tool
     // results, so a single conversation cannot script two import calls.
     let forest = Forest::fresh().await;
+    let pre_one = application_ids(&forest).await;
     let forest = forest
         .grow(
             TreeSpec::new("Import Dispatch One")
@@ -83,6 +120,7 @@ async fn test_import_application_dispatch_creates_one_row_per_call() {
                 .root_tools(["import_application"]),
         )
         .await;
+    let pre_two = application_ids(&forest).await;
     let mut forest = forest
         .grow(
             TreeSpec::new("Import Dispatch Two")
@@ -92,10 +130,15 @@ async fn test_import_application_dispatch_creates_one_row_per_call() {
         )
         .await;
 
-    let one = forest.linked_apps("Import Dispatch One").await;
-    let two = forest.linked_apps("Import Dispatch Two").await;
-    assert_eq!(one.len(), 1, "the first import call links exactly one application row: {one:?}");
-    assert_eq!(two.len(), 1, "the second import call links exactly one application row: {two:?}");
+    let linked_one = forest.linked_apps("Import Dispatch One").await;
+    let linked_two = forest.linked_apps("Import Dispatch Two").await;
+    assert!(linked_one.is_empty(), "the bulk import writes no conversation link, got: {linked_one:?}");
+    assert!(linked_two.is_empty(), "the bulk import writes no conversation link, got: {linked_two:?}");
+
+    let one = grown_rows(&pre_one, &forest, "Import One Co").await;
+    let two = grown_rows(&pre_two, &forest, "Import Two Co").await;
+    assert_eq!(one.len(), 1, "the first import call creates exactly one application row: {one:?}");
+    assert_eq!(two.len(), 1, "the second import call creates exactly one application row: {two:?}");
     assert_ne!(one[0], two[0], "the two calls must create distinct rows");
 
     for (app_ids, company) in [(&one, "Import One Co"), (&two, "Import Two Co")] {
@@ -113,8 +156,9 @@ async fn test_import_application_dispatch_creates_one_row_per_call() {
 
 #[tokio::test]
 async fn test_import_application_empty_payload_hits_the_db_not_null_wall() {
-    let forest = Forest::fresh()
-        .await
+    let forest = Forest::fresh().await;
+    let pre = application_ids(&forest).await;
+    let forest = forest
         .grow(
             TreeSpec::new("Import Invalid Input")
                 .root_user(mock::app_import("{}"))
@@ -129,70 +173,122 @@ async fn test_import_application_empty_payload_hits_the_db_not_null_wall() {
 
     let linked = forest.linked_apps("Import Invalid Input").await;
     assert!(linked.is_empty(), "a DB-wall-rejected import must not create a row, got: {linked:?}");
+    let post = application_ids(&forest).await;
+    assert!(post.is_subset(&pre), "a DB-wall-rejected import must not create a row: {post:?}");
 }
 
-fn full_wire_input(company_name: &str) -> Value {
-    // A single 48-entry `json!` literal exhausts the macro's recursion limit,
-    // so build the object from a flat pair list instead.
+fn group(pairs: &[(&str, Value)]) -> Value {
     let mut map = serde_json::Map::new();
-    for (key, value) in [
-        ("company_name", json!(company_name)),
-        ("job_title", json!("Full Wire Role")),
-        ("normalized_role", json!("full wire role")),
-        ("seniority", json!("mid")),
-        ("work_arrangement", json!("hybrid")),
-        ("employment_type", json!("contract")),
-        ("industry", json!("widgets")),
-        ("company_size", json!("11-50")),
-        ("job_description_text", json!("full wire JD text")),
-        ("job_posting_url", json!("https://example.com/job/full-wire-1")),
-        ("date_posted", json!("2024-03-05")),
-        ("applicants", json!(42)),
-        ("commute_minutes", json!(30)),
-        ("compensation_listed", json!("yes")),
-        ("location", json!("Wire City")),
-        ("discovery_source", json!("indeed")),
-        ("application_method", json!("ats_portal")),
-        ("referral_contact", json!("wired ref")),
-        ("resume_version", json!("v3")),
-        ("cover_letter_type", json!("tailored")),
-        ("work_sample_sent", json!("yes")),
-        ("prep_time_minutes", json!(15)),
-        ("trial_minutes_spent", json!(90)),
-        ("action_state", json!("their_turn")),
-        ("next_action", json!("await their turn")),
-        ("date_applied", json!("2024-03-10")),
-        ("date_first_response", json!("2024-03-12")),
-        ("stage_screen", json!("scheduled")),
-        ("stage_interview_1", json!("passed")),
-        ("stage_interview_2", json!("not_applicable")),
-        ("stage_interview_3", json!("not_applicable")),
-        ("stage_trial", json!("scheduled")),
-        ("rejection_reason_enum", json!("salary_mismatch")),
-        ("rejection_wording", json!("polite no")),
-        ("offer_details", json!("none yet")),
-        ("interview_key_takeaway", json!("clear comp story")),
-        ("vibe_user_to_company_score", json!(7.5)),
-        ("vibe_company_to_user_score", json!(6.5)),
-        ("verdict_score", json!(8.0)),
-        ("company_score", json!(7.0)),
-        ("boilerplate", json!("low")),
-        ("integrity", json!("performed")),
-        ("energy_draw", json!("high")),
-        ("created_at", json!("2020-01-02")),
-        ("date_last_activity", json!("2024-03-15")),
-        ("nudge_count", json!(2)),
-        ("date_last_nudge", json!("2024-03-14")),
-    ] {
-        map.insert(key.to_string(), value);
+    for (key, value) in pairs {
+        map.insert(key.to_string(), value.clone());
     }
     Value::Object(map)
 }
 
+fn full_wire_input(company_name: &str) -> Value {
+    // A single `json!` literal for the whole wire object exhausts the macro's
+    // recursion limit, so build each group object from a pair list instead.
+    let mut wire = serde_json::Map::new();
+    let groups: [(&str, &[(&str, Value)]); 8] = [
+        (
+            "identity_class",
+            &[
+                ("company_name", json!(company_name)),
+                ("job_title", json!("Full Wire Role")),
+                ("normalized_role", json!("full wire role")),
+                ("seniority", json!("mid")),
+                ("work_arrangement", json!("hybrid")),
+                ("employment_type", json!("contract")),
+                ("industry", json!("widgets")),
+                ("company_size", json!("11-50")),
+            ],
+        ),
+        (
+            "posting",
+            &[
+                ("job_description_text", json!("full wire JD text")),
+                ("job_posting_url", json!("https://example.com/job/full-wire-1")),
+                ("date_posted", json!("2024-03-05")),
+                ("applicants", json!(42)),
+                ("commute_minutes", json!(30)),
+                ("compensation_listed", json!("yes")),
+                ("location", json!("Wire City")),
+            ],
+        ),
+        (
+            "prep",
+            &[
+                ("discovery_source", json!("indeed")),
+                ("application_method", json!("ats_portal")),
+                ("referral_contact", json!("wired ref")),
+                ("resume_version", json!("v3")),
+                ("cover_letter_type", json!("tailored")),
+                ("work_sample_sent", json!("yes")),
+                ("prep_time_minutes", json!(15)),
+                ("trial_minutes_spent", json!(90)),
+            ],
+        ),
+        (
+            "journey",
+            &[
+                ("action_state", json!("their_turn")),
+                ("next_action", json!("await their turn")),
+                ("date_applied", json!("2024-03-10")),
+                ("date_first_response", json!("2024-03-12")),
+            ],
+        ),
+        (
+            "stages",
+            &[
+                ("stage_screen", json!("scheduled")),
+                ("stage_interview_1", json!("passed")),
+                ("stage_interview_2", json!("not_applicable")),
+                ("stage_interview_3", json!("not_applicable")),
+                ("stage_trial", json!("scheduled")),
+            ],
+        ),
+        (
+            "ending_vibe",
+            &[
+                ("rejection_reason_enum", json!("salary_mismatch")),
+                ("rejection_wording", json!("polite no")),
+                ("offer_details", json!("none yet")),
+                ("interview_key_takeaway", json!("clear comp story")),
+                ("vibe_user_to_company_score", json!(7.5)),
+                ("vibe_company_to_user_score", json!(6.5)),
+            ],
+        ),
+        (
+            "assessment",
+            &[
+                ("verdict_score", json!(8.0)),
+                ("company_score", json!(7.0)),
+                ("boilerplate", json!("low")),
+                ("integrity", json!("performed")),
+                ("energy_draw", json!("high")),
+            ],
+        ),
+        (
+            "stamps",
+            &[
+                ("created_at", json!("2020-01-02")),
+                ("date_last_activity", json!("2024-03-15")),
+                ("nudge_count", json!(2)),
+                ("date_last_nudge", json!("2024-03-14")),
+            ],
+        ),
+    ];
+    for (group_name, pairs) in groups {
+        wire.insert(group_name.to_string(), group(pairs));
+    }
+    Value::Object(wire)
+}
+
 #[tokio::test]
 async fn test_import_application_full_wire_shape_lands_verbatim() {
-    let forest = Forest::fresh()
-        .await
+    let forest = Forest::fresh().await;
+    let pre = application_ids(&forest).await;
+    let forest = forest
         .grow(
             TreeSpec::new("Import Full Wire")
                 .root_user(mock::app_import(&full_wire_input("Full Wire Co").to_string()))
@@ -202,11 +298,13 @@ async fn test_import_application_full_wire_shape_lands_verbatim() {
         .await;
 
     let linked = forest.linked_apps("Import Full Wire").await;
-    assert_eq!(linked.len(), 1, "the import links exactly one row: {linked:?}");
+    assert!(linked.is_empty(), "the bulk import writes no conversation link, got: {linked:?}");
+    let created = grown_rows(&pre, &forest, "Full Wire Co").await;
+    assert_eq!(created.len(), 1, "the import creates exactly one row: {created:?}");
     let mut forest = forest;
-    forest.push_cleanup_app(linked[0].clone());
+    forest.push_cleanup_app(created[0].clone());
 
-    let row = app_row(&forest, &linked[0]).await;
+    let row = app_row(&forest, &created[0]).await;
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
 
     for (pointer, expected) in [
@@ -269,7 +367,7 @@ async fn test_import_application_full_wire_shape_lands_verbatim() {
         .as_array()
         .expect("the applications list is an array")
         .iter()
-        .find(|item| item["id"].as_str() == Some(linked[0].as_str()))
+        .find(|item| item["id"].as_str() == Some(created[0].as_str()))
         .expect("the imported row appears in the application list");
     let created_at = list_item["created_at"].as_str().expect("the list item carries created_at");
     assert!(created_at.contains("2020-01-02"), "the backdated created_at lands verbatim: {created_at:?}");
@@ -285,30 +383,39 @@ async fn test_import_application_full_wire_shape_lands_verbatim() {
     assert_eq!(lines.len(), 2, "a clean import produces exactly 2 result lines (header + record JSON): {content:?}");
     assert_eq!(
         lines[0],
-        format!("@@jd-app {} write observed:1", linked[0]),
+        format!("@@jd-app {} write observed:1", created[0]),
         "the header names the row and revision: {content:?}"
     );
     let record: Value = serde_json::from_str(lines[1]).expect("the last line is the record JSON");
-    assert_eq!(record["id"], json!(linked[0]), "the record JSON is the written row");
+    assert_eq!(record["id"], json!(created[0]), "the record JSON is the written row");
     assert_eq!(record["company_name"], json!("Full Wire Co"));
 }
 
 #[tokio::test]
 async fn test_import_application_coalescer_reports_each_transformation() {
-    let forest = Forest::fresh()
-        .await
+    let forest = Forest::fresh().await;
+    let pre = application_ids(&forest).await;
+    let forest = forest
         .grow(
             TreeSpec::new("Import Coalesce")
                 .root_user(mock::app_import(
                     &json!({
-                        "company_name": "Coalesce Co",
-                        "job_title": "Coalesce Role",
-                        "action_state": "to_apply",
-                        "discovery_source": "LinkedIn",
-                        "company_size": "9 billion",
-                        "date_posted": "2024/03/05",
-                        "applicants": "42",
-                        "seniority": "  Mid ",
+                        "identity_class": {
+                            "company_name": "Coalesce Co",
+                            "job_title": "Coalesce Role",
+                            "company_size": "9 billion",
+                            "seniority": "  Mid ",
+                        },
+                        "journey": {
+                            "action_state": "to_apply",
+                        },
+                        "prep": {
+                            "discovery_source": "LinkedIn",
+                        },
+                        "posting": {
+                            "date_posted": "2024/03/05",
+                            "applicants": "42",
+                        },
                     })
                     .to_string(),
                 ))
@@ -318,9 +425,11 @@ async fn test_import_application_coalescer_reports_each_transformation() {
         .await;
 
     let linked = forest.linked_apps("Import Coalesce").await;
-    assert_eq!(linked.len(), 1, "the coalesced import links exactly one row: {linked:?}");
+    assert!(linked.is_empty(), "the bulk import writes no conversation link, got: {linked:?}");
+    let created = grown_rows(&pre, &forest, "Coalesce Co").await;
+    assert_eq!(created.len(), 1, "the coalesced import creates exactly one row: {created:?}");
     let mut forest = forest;
-    forest.push_cleanup_app(linked[0].clone());
+    forest.push_cleanup_app(created[0].clone());
 
     let results = tool_result_blocks(&conv_value(&forest).await);
     assert_eq!(results.len(), 1, "exactly one tool_result: {results:?}");
@@ -338,7 +447,7 @@ async fn test_import_application_coalescer_reports_each_transformation() {
     }
     assert_eq!(coalesced.len(), 5, "exactly five transformations are reported: {coalesced:?}");
 
-    let row = app_row(&forest, &linked[0]).await;
+    let row = app_row(&forest, &created[0]).await;
     asserts::field(&row, "/discovery_source", &json!("linkedin"));
     asserts::field(&row, "/company_size", &json!("unknown"));
     asserts::field(&row, "/date_posted", &json!("2024-03-05"));
@@ -348,17 +457,24 @@ async fn test_import_application_coalescer_reports_each_transformation() {
 
 #[tokio::test]
 async fn test_import_application_coalescer_hard_rejects_ambiguity() {
-    let forest = Forest::fresh()
-        .await
+    let forest = Forest::fresh().await;
+    let pre = application_ids(&forest).await;
+    let forest = forest
         .grow(
             TreeSpec::new("Import Coalesce Reject")
                 .root_user(mock::app_import(
                     &json!({
-                        "company_name": "Reject Co",
-                        "job_title": "Reject Role",
-                        "action_state": "to_apply",
-                        "seniority": "wizard",
-                        "date_posted": "12/11/26",
+                        "identity_class": {
+                            "company_name": "Reject Co",
+                            "job_title": "Reject Role",
+                            "seniority": "wizard",
+                        },
+                        "journey": {
+                            "action_state": "to_apply",
+                        },
+                        "posting": {
+                            "date_posted": "12/11/26",
+                        },
                         "bogus_field": "x",
                     })
                     .to_string(),
@@ -373,23 +489,30 @@ async fn test_import_application_coalescer_hard_rejects_ambiguity() {
     assert_loud_error(&conv, "field 'seniority': value 'wizard' is not one of");
     assert_loud_error(&conv, "this enum has no catch-all, so the value is refused rather than guessed");
     assert_loud_error(&conv, "field 'date_posted': date '12/11/26' is an ambiguous numeric date");
-    assert_loud_error(&conv, "unknown field 'bogus_field': the import wire shape is exactly the 48 documented fields");
+    assert_loud_error(&conv, "unknown group 'bogus_field': the import wire shape is eight group objects");
 
     let linked = forest.linked_apps("Import Coalesce Reject").await;
     assert!(linked.is_empty(), "a hard-rejected import must not create a row, got: {linked:?}");
+    let post = application_ids(&forest).await;
+    assert!(post.is_subset(&pre), "a hard-rejected import must not create a row: {post:?}");
 }
 
 #[tokio::test]
 async fn test_import_application_closed_state_requires_outcome_db_check_wall() {
     let forest = Forest::fresh().await;
+    let pre = application_ids(&forest).await;
     let forest = forest
         .grow(
             TreeSpec::new("Import Closed No Outcome")
                 .root_user(mock::app_import(
                     &json!({
-                        "company_name": "Closed Wall Co",
-                        "job_title": "Closed Wall Role",
-                        "action_state": "closed",
+                        "identity_class": {
+                            "company_name": "Closed Wall Co",
+                            "job_title": "Closed Wall Role",
+                        },
+                        "journey": {
+                            "action_state": "closed",
+                        },
                     })
                     .to_string(),
                 ))
@@ -402,10 +525,14 @@ async fn test_import_application_closed_state_requires_outcome_db_check_wall() {
             TreeSpec::new("Import Closed With Outcome")
                 .root_user(mock::app_import(
                     &json!({
-                        "company_name": "Closed Pass Co",
-                        "job_title": "Closed Pass Role",
-                        "action_state": "closed",
-                        "outcome": "rejected",
+                        "identity_class": {
+                            "company_name": "Closed Pass Co",
+                            "job_title": "Closed Pass Role",
+                        },
+                        "journey": {
+                            "action_state": "closed",
+                            "outcome": "rejected",
+                        },
                     })
                     .to_string(),
                 ))
@@ -421,10 +548,12 @@ async fn test_import_application_closed_state_requires_outcome_db_check_wall() {
     assert!(wall_linked.is_empty(), "the CHECK-walled import must not create a row, got: {wall_linked:?}");
 
     let pass_linked = forest.linked_apps("Import Closed With Outcome").await;
-    assert_eq!(pass_linked.len(), 1, "closed-with-outcome passes the CHECK and links one row: {pass_linked:?}");
+    assert!(pass_linked.is_empty(), "the bulk import writes no conversation link, got: {pass_linked:?}");
+    let pass_created = grown_rows(&pre, &forest, "Closed Pass Co").await;
+    assert_eq!(pass_created.len(), 1, "closed-with-outcome passes the CHECK and creates one row: {pass_created:?}");
     let mut forest = forest;
-    forest.push_cleanup_app(pass_linked[0].clone());
-    let row = app_row(&forest, &pass_linked[0]).await;
+    forest.push_cleanup_app(pass_created[0].clone());
+    let row = app_row(&forest, &pass_created[0]).await;
     asserts::field(&row, "/action_state", &json!("closed"));
     asserts::field(&row, "/outcome", &json!("rejected"));
 }
@@ -433,6 +562,7 @@ async fn test_import_application_closed_state_requires_outcome_db_check_wall() {
 async fn test_import_row_is_indistinguishable_from_create_row() {
     // import_application shares create_application's write path, so birth rows must be identical.
     let forest = Forest::fresh().await;
+    let pre = application_ids(&forest).await;
     let forest = forest
         .grow(
             TreeSpec::new("Import Provenance Import")
@@ -450,10 +580,12 @@ async fn test_import_row_is_indistinguishable_from_create_row() {
         )
         .await;
 
-    let imported = forest.linked_apps("Import Provenance Import").await;
+    let unlinked_import = forest.linked_apps("Import Provenance Import").await;
+    assert!(unlinked_import.is_empty(), "the bulk import writes no conversation link, got: {unlinked_import:?}");
     let created = forest.linked_apps("Import Provenance Create").await;
-    assert_eq!(imported.len(), 1, "the import call links exactly one row: {imported:?}");
     assert_eq!(created.len(), 1, "the create call links exactly one row: {created:?}");
+    let imported = grown_rows(&pre, &forest, "Prov Import Co").await;
+    assert_eq!(imported.len(), 1, "the import call creates exactly one row: {imported:?}");
 
     for app_id in imported.iter().chain(created.iter()) {
         forest.push_cleanup_app(app_id.clone());
