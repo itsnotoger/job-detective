@@ -300,6 +300,117 @@ fn fetch_wall_detection_catches_rate_limit_page_served_as_200() {
 }
 
 #[test]
+fn fetch_wall_detection_ambiguous_marker_requires_corroboration() {
+    let bare = "<html><body><p>the service saw too many requests during peak load</p></body></html>";
+    assert!(
+        crate::handlers::apps::import::wall_markers_in(bare).is_empty(),
+        "a bare phrase mention in legitimate content is not a wall"
+    );
+    let status_corroborated = "<html><body><h1>429 - Too Many Requests</h1><p>slow down</p></body></html>";
+    assert!(
+        crate::handlers::apps::import::wall_markers_in(status_corroborated).contains(&"too many requests"),
+        "the status-token-corroborated rate-limit page is flagged"
+    );
+    let prose_corroborated = "<html><body><h1>Too Many Requests</h1><p>please slow down</p></body></html>";
+    assert!(
+        crate::handlers::apps::import::wall_markers_in(prose_corroborated).contains(&"too many requests"),
+        "the prose-corroborated rate-limit page is flagged"
+    );
+    let strong_alone = "<html><body><script src=\"/cdn-cgi/challenge-platform/x\"></script>grecaptcha</body></html>";
+    assert!(
+        crate::handlers::apps::import::wall_markers_in(strong_alone).contains(&"grecaptcha"),
+        "structural markers still fire on their own"
+    );
+}
+
+#[test]
+fn fetch_url_denial_blocks_non_public_targets() {
+    let denial = crate::handlers::apps::import::fetch_url_denial;
+    for blocked in [
+        "http://127.0.0.1:3004/applications",
+        "http://localhost:3004/applications",
+        "http://localhost./applications",
+        "http://10.0.0.5/jobs",
+        "http://172.16.0.1/jobs",
+        "http://172.31.255.255/jobs",
+        "http://192.168.1.1/jobs",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://0.0.0.0/jobs",
+        "http://[::1]/jobs",
+        "http://[::]/jobs",
+        "http://[fc00::1]/jobs",
+        "http://[fe80::1]/jobs",
+        "http://[::ffff:127.0.0.1]/jobs",
+        "ftp://example.com/jobs",
+        "file:///etc/passwd",
+        "example.com/jobs",
+    ] {
+        assert!(denial(blocked, false).is_some(), "{blocked} must be denied");
+    }
+    for allowed in ["https://example.com/jobs", "http://93.184.216.34/jobs", "http://[2606:4700::64]/jobs"] {
+        assert!(denial(allowed, false).is_none(), "{allowed} must be allowed");
+    }
+    assert!(denial("http://127.0.0.1:3004/jobs", true).is_none(), "the seam lifts the host restriction");
+    assert!(denial("ftp://example.com/jobs", true).is_some(), "the seam never lifts the scheme restriction");
+}
+
+#[tokio::test]
+async fn fetch_body_cap_rejects_oversized_response() {
+    use std::io::Write as _;
+
+    let serve = |total: usize| -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind an ephemeral local port");
+        let port = listener.local_addr().expect("read the bound port").port();
+        std::thread::spawn(move || {
+            let Ok((mut stream, _peer)) = listener.accept() else { return };
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+            let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(10)));
+            let mut head: Vec<u8> = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !head.ends_with(b"\r\n\r\n") && head.len() < 64 * 1024 {
+                match std::io::Read::read(&mut stream, &mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => head.extend_from_slice(&buf[..n]),
+                }
+            }
+            let header = format!("HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nConnection: close\r\n\r\n");
+            let _ = stream.write_all(header.as_bytes());
+            let chunk = vec![b'x'; 64 * 1024];
+            let mut written = 0usize;
+            while written < total {
+                let take = (total - written).min(chunk.len());
+                if stream.write_all(&chunk[..take]).is_err() {
+                    break;
+                }
+                written += take;
+            }
+            let _ = stream.flush();
+        });
+        port
+    };
+
+    let huge_port = serve(crate::handlers::apps::import::FETCH_BODY_CAP * 2);
+    let huge_url = format!("http://127.0.0.1:{huge_port}/huge");
+    let client = reqwest::Client::new();
+    let response = client.get(&huge_url).send().await.expect("the canned server answers");
+    let err = crate::handlers::apps::import::read_body_bounded(response, &huge_url).await.unwrap_err();
+    let msg = err.to_string();
+    assert!(
+        msg.contains(&format!("{}-byte cap", crate::handlers::apps::import::FETCH_BODY_CAP)),
+        "the cap error states the cap: {msg}"
+    );
+    assert!(msg.contains("buffered "), "the cap error states the size read before aborting: {msg}");
+
+    let small_port = serve(64);
+    let small_url = format!("http://127.0.0.1:{small_port}/small");
+    let response = client.get(&small_url).send().await.expect("the canned server answers");
+    let body = crate::handlers::apps::import::read_body_bounded(response, &small_url)
+        .await
+        .expect("under the cap passes through");
+    assert_eq!(body.len(), 64, "the under-cap body arrives intact");
+}
+
+#[test]
 fn fetch_wall_declaration_is_first_json_key_only() {
     let declaration = r#"{"wall_detected":true,"note":"the page was a rate-limit interstitial"}"#;
     assert!(

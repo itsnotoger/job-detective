@@ -376,19 +376,167 @@ fn rejected(problems: Vec<String>) -> AppError {
     ))
 }
 
-const WALL_MARKERS: [&str; 7] = [
-    "grecaptcha",
-    "chk_captcha",
-    "cf_chl_",
-    "challenge-platform",
-    "challenges.cloudflare.com",
-    "cf-turnstile",
-    "too many requests",
-];
+const WALL_MARKERS: [&str; 6] =
+    ["grecaptcha", "chk_captcha", "cf_chl_", "challenge-platform", "challenges.cloudflare.com", "cf-turnstile"];
+// "too many requests" also occurs in legitimate job-posting prose, so it
+// counts as a wall signal only when corroborated by WALL_CORROBORATORS.
+const AMBIGUOUS_WALL_MARKER: &str = "too many requests";
+const WALL_CORROBORATORS: [&str; 5] = ["429", "retry-after", "slow down", "try again later", "captcha"];
 
 pub fn wall_markers_in(body: &str) -> Vec<&'static str> {
     let lower = body.to_lowercase();
-    WALL_MARKERS.iter().copied().filter(|marker| lower.contains(marker)).collect()
+    let mut markers: Vec<&'static str> = WALL_MARKERS.iter().copied().filter(|marker| lower.contains(marker)).collect();
+    let ambiguous = lower.contains(AMBIGUOUS_WALL_MARKER);
+    let corroborated = WALL_CORROBORATORS.iter().any(|corroborator| lower.contains(corroborator));
+    if ambiguous && corroborated {
+        markers.push(AMBIGUOUS_WALL_MARKER);
+    }
+    markers
+}
+
+pub const FETCH_BODY_CAP: usize = 2 * 1024 * 1024;
+
+pub fn fetch_private_allowed() -> bool {
+    match std::env::var("FETCH_ALLOW_PRIVATE") {
+        Ok(value) => {
+            let value = value.trim();
+            !(value.is_empty() || value == "0" || value.eq_ignore_ascii_case("false"))
+        }
+        Err(_) => false,
+    }
+}
+
+fn non_public_ip_reason(ip: std::net::IpAddr) -> Option<&'static str> {
+    match ip {
+        std::net::IpAddr::V4(ip) => {
+            let octets = ip.octets();
+            if ip.is_loopback() {
+                return Some("loopback 127.0.0.0/8");
+            }
+            if octets[0] == 0 {
+                return Some("this-network 0.0.0.0/8");
+            }
+            if octets[0] == 10 {
+                return Some("private 10.0.0.0/8");
+            }
+            if octets[0] == 172 && (octets[1] & 0xF0) == 16 {
+                return Some("private 172.16.0.0/12");
+            }
+            if octets[0] == 192 && octets[1] == 168 {
+                return Some("private 192.168.0.0/16");
+            }
+            if octets[0] == 169 && octets[1] == 254 {
+                return Some("link-local 169.254.0.0/16 (cloud metadata)");
+            }
+            if octets[0] == 100 && (octets[1] & 0xC0) == 64 {
+                return Some("CGNAT 100.64.0.0/10");
+            }
+            if octets[0] == 198 && (octets[1] & 0xFE) == 18 {
+                return Some("benchmarking 198.18.0.0/15");
+            }
+            if (224..=239).contains(&octets[0]) {
+                return Some("multicast 224.0.0.0/4");
+            }
+            if octets[0] >= 240 {
+                return Some("reserved 240.0.0.0/4 (includes broadcast)");
+            }
+            None
+        }
+        std::net::IpAddr::V6(ip) => {
+            if let Some(mapped) = ip.to_ipv4_mapped() {
+                return non_public_ip_reason(std::net::IpAddr::V4(mapped));
+            }
+            if ip.is_loopback() {
+                return Some("loopback ::1");
+            }
+            if ip.is_unspecified() {
+                return Some("unspecified ::");
+            }
+            let segments = ip.segments();
+            if (segments[0] & 0xFE00) == 0xFC00 {
+                return Some("unique-local fc00::/7");
+            }
+            if (segments[0] & 0xFFC0) == 0xFE80 {
+                return Some("link-local fe80::/10");
+            }
+            if (segments[0] & 0xFF00) == 0xFF00 {
+                return Some("multicast ff00::/8");
+            }
+            None
+        }
+    }
+}
+
+pub fn fetch_url_denial(url: &str, allow_private: bool) -> Option<String> {
+    let parsed = match url::Url::parse(url) {
+        Ok(parsed) => parsed,
+        Err(e) => return Some(format!("not a valid absolute URL: {e}")),
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Some(format!("scheme `{}` is not http/https", parsed.scheme()));
+    }
+    if allow_private {
+        return None;
+    }
+    match parsed.host() {
+        Some(url::Host::Ipv4(ip)) => non_public_ip_reason(std::net::IpAddr::V4(ip))
+            .map(|reason| format!("host `{ip}` is a non-public address: {reason}")),
+        Some(url::Host::Ipv6(ip)) => non_public_ip_reason(std::net::IpAddr::V6(ip))
+            .map(|reason| format!("host `[{ip}]` is a non-public address: {reason}")),
+        Some(url::Host::Domain(domain)) => {
+            let domain = domain.trim_end_matches('.');
+            if domain == "localhost" || domain.ends_with(".localhost") {
+                Some(format!("host `{domain}` is a loopback hostname"))
+            } else {
+                None
+            }
+        }
+        None => Some("URL has no host".to_string()),
+    }
+}
+
+// Domain hosts can resolve to private addresses; reject non-public answers.
+// DNS rebinding between this lookup and reqwest's own resolution is a known
+// accepted gap.
+async fn dns_denial(url: &str) -> AppResult<Option<String>> {
+    let parsed =
+        url::Url::parse(url).map_err(|e| AppError::InternalError(anyhow::anyhow!("fetch: re-parse {url}: {e}")))?;
+    let Some(url::Host::Domain(domain)) = parsed.host() else {
+        return Ok(None);
+    };
+    let domain = domain.to_string();
+    let closure_domain = domain.clone();
+    let resolved = tokio::task::spawn_blocking(move || -> Result<Vec<std::net::IpAddr>, String> {
+        std::net::ToSocketAddrs::to_socket_addrs(&(closure_domain.as_str(), 0u16))
+            .map(|addrs| addrs.map(|addr| addr.ip()).collect())
+            .map_err(|e| format!("DNS resolution failed for host `{closure_domain}`: {e}"))
+    })
+    .await
+    .map_err(|e| AppError::InternalError(anyhow::anyhow!("fetch: DNS lookup task failed: {e}")))?;
+    let addrs = resolved.map_err(AppError::BadGateway)?;
+    Ok(addrs.iter().find_map(|ip| {
+        non_public_ip_reason(*ip).map(|reason| format!("host `{domain}` resolved to non-public address {ip}: {reason}"))
+    }))
+}
+
+pub async fn read_body_bounded(mut response: reqwest::Response, url: &str) -> AppResult<String> {
+    let mut buf: Vec<u8> = Vec::new();
+    loop {
+        let chunk = response
+            .chunk()
+            .await
+            .map_err(|e| AppError::BadGateway(format!("fetch: GET {url} body read failed: {e}")))?;
+        let Some(chunk) = chunk else { break };
+        buf.extend_from_slice(&chunk);
+        if buf.len() > FETCH_BODY_CAP {
+            return Err(AppError::BadGateway(format!(
+                "fetch: GET {url} response body exceeded the {FETCH_BODY_CAP}-byte cap (buffered {} bytes before aborting)",
+                buf.len()
+            )));
+        }
+    }
+    String::from_utf8(buf)
+        .map_err(|e| AppError::BadGateway(format!("fetch: GET {url} response body is not valid UTF-8: {e}")))
 }
 
 pub async fn fetch(input: &serde_json::Value, state: &AppState, model_id: &str) -> AppResult<String> {
@@ -400,6 +548,15 @@ pub async fn fetch(input: &serde_json::Value, state: &AppState, model_id: &str) 
         .get("purpose")
         .and_then(|v| v.as_str())
         .ok_or_else(|| AppError::ValidationError("fetch requires a string `purpose`".to_string()))?;
+    let allow_private = fetch_private_allowed();
+    if let Some(reason) = fetch_url_denial(url, allow_private) {
+        return Err(AppError::ValidationError(format!("fetch: URL {url:?} rejected: {reason}")));
+    }
+    if !allow_private {
+        if let Some(reason) = dns_denial(url).await? {
+            return Err(AppError::ValidationError(format!("fetch: URL {url:?} rejected: {reason}")));
+        }
+    }
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(30))
         .build()
@@ -407,10 +564,7 @@ pub async fn fetch(input: &serde_json::Value, state: &AppState, model_id: &str) 
     let response =
         client.get(url).send().await.map_err(|e| AppError::BadGateway(format!("fetch: GET {url} failed: {e}")))?;
     let status = response.status().as_u16();
-    let body = response
-        .text()
-        .await
-        .map_err(|e| AppError::BadGateway(format!("fetch: GET {url} answered HTTP {status}, body read failed: {e}")))?;
+    let body = read_body_bounded(response, url).await?;
 
     let markers = wall_markers_in(&body);
     if !markers.is_empty() {

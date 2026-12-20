@@ -135,6 +135,7 @@ kill_backend
 snapshot_user_data "before"
 
 export PROVIDER_TYPE=mock
+export FETCH_ALLOW_PRIVATE=1
 export RUST_LOG="$RUST_LOG"
 if [ "$VISIBILITY" = true ]; then
     out_target=$(fd_target 1)
