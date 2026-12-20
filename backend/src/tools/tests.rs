@@ -326,6 +326,33 @@ fn fetch_wall_declaration_is_first_json_key_only() {
 }
 
 #[test]
+fn fetch_wall_declaration_requires_true_value() {
+    let false_value = r#"{"wall_detected":false,"note":"the page was a rate-limit interstitial"}"#;
+    assert!(
+        !crate::handlers::apps::import::declares_extractor_wall(false_value),
+        "a false first-key value is not a wall declaration: {false_value}"
+    );
+
+    let spaced_false = r#"{"wall_detected" : false}"#;
+    assert!(
+        !crate::handlers::apps::import::declares_extractor_wall(spaced_false),
+        "whitespace around a false value does not turn it into a declaration: {spaced_false}"
+    );
+
+    let string_value = r#"{"wall_detected":"true"}"#;
+    assert!(
+        !crate::handlers::apps::import::declares_extractor_wall(string_value),
+        "a string value is not the JSON literal true: {string_value}"
+    );
+
+    let spaced_true = r#"{"wall_detected": true,"note":"the page was a rate-limit interstitial"}"#;
+    assert!(
+        crate::handlers::apps::import::declares_extractor_wall(spaced_true),
+        "whitespace around the true value does not hide the declaration: {spaced_true}"
+    );
+}
+
+#[test]
 fn fetch_extractor_wall_detected_maps_to_raw_tool_error() {
     let output = r#"{"wall_detected":true,"note":"the page was a rate-limit interstitial"}"#;
     let err = crate::handlers::apps::import::extractor_wall_error(output);

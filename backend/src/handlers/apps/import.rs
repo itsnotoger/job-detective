@@ -478,10 +478,17 @@ pub fn strip_outer_code_fence(text: &str) -> String {
 }
 
 pub fn declares_extractor_wall(text: &str) -> bool {
-    match text.find("\"wall_detected\"") {
-        None => false,
-        Some(idx) => text[..idx].trim_end().ends_with('{'),
+    let Some(idx) = text.find("\"wall_detected\"") else {
+        return false;
+    };
+    if !text[..idx].trim_end().ends_with('{') {
+        return false;
     }
+    let after_key = text[idx + "\"wall_detected\"".len()..].trim_start();
+    let Some(value) = after_key.strip_prefix(':') else {
+        return false;
+    };
+    value.trim_start().starts_with("true")
 }
 
 pub fn extractor_wall_error(output: &str) -> AppError {
