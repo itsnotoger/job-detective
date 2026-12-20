@@ -97,3 +97,22 @@ async fn test_kind_check_rejects_unknown_kind() {
 
     drop(tx);
 }
+
+#[tokio::test]
+async fn test_negative_count_check_rejects_negative_applicants() {
+    let pool = get_db_pool().await;
+    let mut tx = pool.begin().await.expect("begin tx");
+
+    let bad_insert = sqlx::query!(
+        r#"INSERT INTO applications (id, company_name, job_title, action_state, revision, applicants)
+           VALUES (?, 'count pin', 'count role', 'to_apply', 1, -1)"#,
+        uuid::Uuid::new_v4().to_string(),
+    )
+    .execute(&mut *tx)
+    .await;
+
+    let err = bad_insert.expect_err("insert with a negative applicants count must fail");
+    assert!(err.to_string().contains("CHECK constraint failed"), "expected a CHECK failure, got: {err}");
+
+    drop(tx);
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO applications (id, company_name, job_title, action_state, revision, applicants)\n           VALUES (?, 'count pin', 'count role', 'to_apply', 1, -1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "c24602b922a65b2e0bb0d976104d6fde208ce7b9e9291e427259661fc537ee67"
+}
