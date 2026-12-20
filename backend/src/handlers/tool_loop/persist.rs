@@ -204,7 +204,7 @@ pub(super) async fn execute_tools_round(
     Ok(result_blocks)
 }
 
-pub(super) async fn build_llm_input(
+pub(crate) async fn build_llm_input(
     state: &Arc<AppState>,
     leaf_id: &str,
     resolved_specs: &[ToolSpec],

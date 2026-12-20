@@ -11,7 +11,7 @@ use std::sync::Arc;
 mod advance;
 mod persist;
 pub use self::advance::{continue_advance, ContinueOutcome, ContinueResume};
-pub(crate) use self::persist::fetch_relay_row;
+pub(crate) use self::persist::{build_llm_input, fetch_relay_row};
 use self::persist::{execute_tools_round, inject_truncation_notice, insert_node, persist_head, persist_internal};
 
 const MAX_AUTO_CONTINUE_TURNS: usize = 3;
