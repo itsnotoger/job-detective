@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COUNT(*) FROM content_blocks cb JOIN conversation_messages cm ON cb.message_id = cm.id\n         WHERE cm.conversation_id = ? AND cb.payload LIKE '%tool call limit reached%'",
+  "describe": {
+    "columns": [
+      {
+        "name": "COUNT(*)",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "7bb70a1e2afd4da70ed0c090347092b6f6e06f258fd71e0f33df8c2bc664e005"
+}

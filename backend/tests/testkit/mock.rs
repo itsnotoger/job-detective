@@ -46,6 +46,10 @@ pub fn native_tool_mixed() -> String {
     "[MOCK_NATIVE_TOOL_MIXED]".to_string()
 }
 
+pub fn tool_loop(k: usize, eval_answer: &str) -> String {
+    format!("[MOCK_TOOL_LOOP:{k}:{eval_answer}]")
+}
+
 pub fn hallucinated_tool() -> String {
     "[MOCK_HALLUCINATED_TOOL]".to_string()
 }

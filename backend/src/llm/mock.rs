@@ -11,6 +11,13 @@ mod apps;
 
 const MOCK_NATIVE_DEFAULT_QUERY: &str = "SELECT 1 AS one FROM applications LIMIT 0";
 
+// The round budget the TOOL_LOOP stem's eval question quotes. Mirrors the
+// function-local MAX_ROUNDS in tool_loop.rs / advance.rs, which is not
+// importable; the question text itself is imported from its source of truth
+// (crate::handlers::tangent::round_limit_eval_question) so only this limit
+// is duplicated.
+const MOCK_TOOL_LOOP_MAX_ROUNDS: usize = 10;
+
 /// The canonical set of `[MOCK_*]` stems the mock recognizes — every stem
 /// `mock.rs` and `mock/apps.rs` act on, plus `FORCE_STALENESS`, which
 /// `src/staleness.rs::parse_force_staleness` reads (gated on the Mock provider)
@@ -34,6 +41,7 @@ const RECOGNIZED_MOCK_STEMS: &[&str] = &[
     "SHAPE",
     "NATIVE_TOOL",
     "NATIVE_TOOL_MIXED",
+    "TOOL_LOOP",
     "HALLUCINATED_TOOL",
     "CONTINUATION",
     "ASK_CALIBRATION",
@@ -319,6 +327,25 @@ pub(crate) async fn mock_call(
         }
         blocks.push(ContentBlock::Text { text: format!("poc final: {echoed}") });
         return Ok(LlmAssistantTurn::with_derived_stop_reason(blocks));
+    }
+
+    if let Some((k, eval_answer)) = parse_tool_loop_stem(&first_user) {
+        let last_user_text =
+            messages.iter().rev().find(|m| matches!(m.role, MessageRole::User)).map(|m| m.text()).unwrap_or_default();
+        if last_user_text == crate::handlers::tangent::round_limit_eval_question(MOCK_TOOL_LOOP_MAX_ROUNDS) {
+            return Ok(LlmAssistantTurn::with_derived_stop_reason(vec![ContentBlock::Text { text: eval_answer }]));
+        }
+        let done = tool_result_contents(messages).len();
+        if !tools.is_empty() && done < k {
+            return Ok(LlmAssistantTurn::with_derived_stop_reason(vec![ContentBlock::ToolUse {
+                id: format!("mock_tu_{}", done + 1),
+                name: tools[0].name.clone(),
+                input: json!({ "query": MOCK_NATIVE_DEFAULT_QUERY }),
+            }]));
+        }
+        return Ok(LlmAssistantTurn::with_derived_stop_reason(vec![ContentBlock::Text {
+            text: format!("tool loop final: {done} tool results on the wire"),
+        }]));
     }
 
     if !tools.is_empty() && first_user.contains("[MOCK_HALLUCINATED_TOOL]") {
@@ -771,6 +798,14 @@ pub(crate) async fn mock_call(
 
 fn mock_reasoning_block() -> ContentBlock {
     ContentBlock::Reasoning { text: "mock reasoning trace".to_string(), signature: None }
+}
+
+fn parse_tool_loop_stem(first_user: &str) -> Option<(usize, String)> {
+    let after = first_user.split("[MOCK_TOOL_LOOP:").nth(1)?;
+    let inner = after.split(']').next().unwrap_or_default();
+    let (k_str, eval_answer) = inner.split_once(':')?;
+    let k: usize = k_str.trim().parse().ok()?;
+    Some((k, eval_answer.trim().to_string()))
 }
 
 fn tool_result_contents(messages: &[Message]) -> Vec<String> {
