@@ -2,7 +2,7 @@
 
 /**
  * The multi input bar: the ONE answer UI for a run paused on continuation
- * tool call(s) (any tool whose schema declares "continues"). Signaling:
+ * tool call(s) (any tool whose schema declares "await_user_input"). Signaling:
  * showMultiInputBar(terminalId, askInfos) when the visible leaf is so
  * paused, hideMultiInputBar() when it is not (any re-render or conversation
  * switch). Loaded after render_cards.js + conversation_continue.js, before

@@ -103,7 +103,8 @@ pub async fn continue_advance(
     cache_ttl: CacheTtl,
     conversation_id: &str,
 ) -> AppResult<ContinueOutcome> {
-    let cont_names: HashSet<String> = resolved_specs.iter().filter(|s| s.continues).map(|s| s.name.clone()).collect();
+    let cont_names: HashSet<String> =
+        resolved_specs.iter().filter(|s| s.await_user_input).map(|s| s.name.clone()).collect();
 
     let recording_names: HashSet<String> =
         resolved_specs.iter().filter(|s| s.records_calibration).map(|s| s.name.clone()).collect();

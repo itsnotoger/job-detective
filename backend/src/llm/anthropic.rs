@@ -276,7 +276,7 @@ mod tests {
                 name: format!("tool{i}"),
                 description: format!("desc{i}"),
                 input_schema: json!({ "type": "object" }),
-                continues: false,
+                await_user_input: false,
                 records_calibration: false,
             })
             .collect()

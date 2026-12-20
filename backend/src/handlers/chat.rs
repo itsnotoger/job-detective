@@ -61,7 +61,7 @@ fn describe_generation_gate_leaf(
         "tool_use" => {
             let specs = all_specs(registry);
             let cont_names: HashSet<&str> =
-                specs.iter().filter(|s| s.continues).map(|s| s.name.as_str()).collect();
+                specs.iter().filter(|s| s.await_user_input).map(|s| s.name.as_str()).collect();
             let uses: Vec<(String, String)> = blocks
                 .iter()
                 .filter_map(|b| match b {

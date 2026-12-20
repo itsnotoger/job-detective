@@ -120,7 +120,7 @@ function fireEnter(input) {
 	);
 }
 
-// ask_calibration (continues: true) must be registered here: the first test's
+// ask_calibration (await_user_input: true) must be registered here: the first test's
 // precondition needs the multi input bar, shown only for isContinuationTool-matched
 // tools.
 /**
@@ -166,7 +166,7 @@ globalThis.fetch = (input, init) => {
 											name: "ask_calibration",
 											description: "ask",
 											input_schema: {},
-											continues: true,
+											await_user_input: true,
 											records_calibration: true,
 										},
 									],

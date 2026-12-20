@@ -9,5 +9,5 @@
     },
     "required": ["question"]
   },
-  "continues": true
+  "await_user_input": true
 }

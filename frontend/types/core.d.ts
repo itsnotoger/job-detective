@@ -7,7 +7,7 @@ interface JDTool {
 	name: string;
 	description: string;
 	input_schema: Record<string, unknown>;
-	continues: boolean;
+	await_user_input: boolean;
 	records_calibration: boolean;
 }
 

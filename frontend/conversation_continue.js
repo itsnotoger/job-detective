@@ -39,7 +39,7 @@ function pendingToolUses(leaf) {
 function isContinuationTool(name) {
 	for (const bag of JD.state.toolBags) {
 		for (const tool of bag.tools) {
-			if (tool.name === name) return tool.continues;
+			if (tool.name === name) return tool.await_user_input;
 		}
 	}
 	return false;

@@ -26,7 +26,8 @@ pub async fn continue_run(
         Some(names) if !names.is_empty() => specs_for(&state.tools, names)?,
         _ => Vec::new(),
     };
-    let cont_names: HashSet<String> = resolved_specs.iter().filter(|s| s.continues).map(|s| s.name.clone()).collect();
+    let cont_names: HashSet<String> =
+        resolved_specs.iter().filter(|s| s.await_user_input).map(|s| s.name.clone()).collect();
 
     let resume = if let Some(run_id) = &payload.run_id {
         form_a(&state, &conversation_id, run_id, &payload, &cont_names).await?

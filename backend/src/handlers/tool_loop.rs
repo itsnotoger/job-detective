@@ -62,7 +62,8 @@ pub async fn run_tool_loop(
     let model_id = input.model_id.as_str();
     let mut in_messages = input.messages;
     let resolved_specs = input.tools;
-    let cont_names: HashSet<String> = resolved_specs.iter().filter(|s| s.continues).map(|s| s.name.clone()).collect();
+    let cont_names: HashSet<String> =
+        resolved_specs.iter().filter(|s| s.await_user_input).map(|s| s.name.clone()).collect();
     let generate_reasoning = input.generate_reasoning;
     let cache_ttl = input.cache_ttl;
     let branch_points = input.branch_points;

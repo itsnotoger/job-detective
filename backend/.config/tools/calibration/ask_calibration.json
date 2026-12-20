@@ -20,6 +20,6 @@
     },
     "required": ["question", "choices"]
   },
-  "continues": true,
+  "await_user_input": true,
   "records_calibration": true
 }

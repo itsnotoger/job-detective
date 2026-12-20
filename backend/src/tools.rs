@@ -18,7 +18,7 @@ pub struct ToolSpec {
     pub name: String,
     pub description: String,
     pub input_schema: serde_json::Value,
-    pub continues: bool,
+    pub await_user_input: bool,
     pub records_calibration: bool,
 }
 
@@ -99,7 +99,7 @@ pub fn load_tools(config_dir: &std::path::Path) -> Vec<ToolBagSpec> {
             if !input_schema.is_object() {
                 panic!("tool file {} `input_schema` must be a JSON object", tool_file.display());
             }
-            let continues = parsed.get("continues").and_then(|v| v.as_bool()).unwrap_or(false);
+            let await_user_input = parsed.get("await_user_input").and_then(|v| v.as_bool()).unwrap_or(false);
             let records_calibration = parsed.get("records_calibration").and_then(|v| v.as_bool()).unwrap_or(false);
             if !seen_names.insert(name.clone()) {
                 panic!(
@@ -110,7 +110,7 @@ pub fn load_tools(config_dir: &std::path::Path) -> Vec<ToolBagSpec> {
                 name,
                 description: description.to_string(),
                 input_schema: input_schema.clone(),
-                continues,
+                await_user_input,
                 records_calibration,
             });
         }
