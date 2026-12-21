@@ -2,6 +2,10 @@
   "permissions": {
     "allow": [
       "Edit(./backend/target/tmp/*)",
+      "Bash(bash .claude/ *)",
+      "Bash(bash ./.claude/ *)",
+      "Bash(.claude/ *)",
+      "Bash(./.claude/ *)",
       "Bash(exit *)",
       "PowerShell(Select-Object *)",
       "PowerShell(Select-String *)",
@@ -37,12 +41,6 @@
       "PowerShell(cargo run *)",
       "PowerShell(cargo test *)",
       "Bash(./backend/validate.sh *)",
-      "Bash(.claude/agents/session_extract.sh *)",
-      "Bash(.claude/agents/CommentQuizzer/session_toolcalls.sh *)",
-      "Bash(.claude/agents/CommentQuizzer/strip-comments.sh *)",
-      "Bash(.claude/agents/CommentQuizzer/file-metrics.sh *)",
-      "Bash(.claude/agents/CommentQuizzer/diff-comments.sh *)",
-      "Bash(.claude/agents/find_caller_agent.sh *)",
       "Bash(./backend/tests/run_integration_tests.sh *)",
       "Bash(./backend/sqlx-prepare.sh *)",
       "Bash(./data/test-setup.sh *)",
