@@ -264,6 +264,7 @@ pub async fn execute_tool(
         }
         "import_application" => import::import_application_row(&mut *db, input, conversation_id).await,
         "defer_import_rows" => import::defer_import_rows(&mut *db, conversation_id, input).await,
+        "pop_import_rows" => import::pop_import_rows(&mut *db, conversation_id, input).await,
         "fetch" => import::fetch(input, state, model_id).await,
         "update_progress" => {
             let update: ProgressUpdate = serde_json::from_value(input.clone())

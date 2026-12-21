@@ -190,94 +190,90 @@ async fn defer_stores_rows_and_pop_consumes_them() {
         &state,
         "test-model",
         "defer_import_rows",
-        &serde_json::json!({"action": "defer"}),
+        &serde_json::json!({"bogus": 1}),
         &[],
         "conv-test",
     )
     .await
     .unwrap_err();
     assert!(matches!(err, AppError::ValidationError(_)), "{err}");
+    assert!(err.to_string().contains("input rejected (3 problem(s))"), "{err}");
+    assert!(err.to_string().contains("unknown input key(s): bogus"), "{err}");
+    assert!(
+        err.to_string().contains("accepted top-level keys: reason, payload"),
+        "the push input grammar is pinned: {err}"
+    );
     assert!(err.to_string().contains("`reason` is required"), "{err}");
+    assert!(err.to_string().contains("`payload` is required for defer"), "{err}");
 
     let held_row = serde_json::json!({
         "identity_class": { "company_name": "Delta Inc", "job_title": "Delta Role" },
         "journey": { "action_state": "to_apply" }
     });
-    let defer_input = |reason: &str| serde_json::json!({"action": "defer", "reason": reason, "payload": {"row": held_row, "source_row": "sheet row 2", "uncertainties": ["outcome"]}});
+    let push_input = |reason: &str| serde_json::json!({"reason": reason, "payload": {"row": held_row, "source_row": "sheet row 2", "uncertainties": ["outcome"]}});
     let first = execute_tool(
         &mut tx,
         &state,
         "test-model",
         "defer_import_rows",
-        &defer_input("missing outcome"),
+        &push_input("missing outcome"),
         &[],
         "conv-test",
     )
     .await
-    .expect("first defer succeeds");
-    let first: serde_json::Value = serde_json::from_str(&first).expect("defer result JSON");
-    assert_eq!(first["action"], "defer");
-    assert_eq!(first["held"], 1);
+    .expect("first push succeeds");
+    let first: serde_json::Value = serde_json::from_str(&first).expect("push result JSON");
+    assert_eq!(first, serde_json::json!({"held": 1}), "the push result is the bare held count");
     let second = execute_tool(
         &mut tx,
         &state,
         "test-model",
         "defer_import_rows",
-        &defer_input("date ambiguous"),
+        &push_input("date ambiguous"),
         &[],
         "conv-test",
     )
     .await
-    .expect("second defer succeeds");
-    let second: serde_json::Value = serde_json::from_str(&second).expect("defer result JSON");
-    assert_eq!(second["held"], 2);
+    .expect("second push succeeds");
+    let second: serde_json::Value = serde_json::from_str(&second).expect("push result JSON");
+    assert_eq!(second, serde_json::json!({"held": 2}));
 
-    let popped = execute_tool(
-        &mut tx,
-        &state,
-        "test-model",
-        "defer_import_rows",
-        &serde_json::json!({"action": "pop"}),
-        &[],
-        "conv-test",
-    )
-    .await
-    .expect("pop succeeds");
+    let popped =
+        execute_tool(&mut tx, &state, "test-model", "pop_import_rows", &serde_json::json!({}), &[], "conv-test")
+            .await
+            .expect("pop succeeds");
     let popped: serde_json::Value = serde_json::from_str(&popped).expect("pop result JSON");
-    assert_eq!(popped["action"], "pop");
-    assert_eq!(popped["popped"], 2);
-    let ids: Vec<&str> =
-        popped["rows"].as_array().expect("rows array").iter().map(|row| row["id"].as_str().expect("held id")).collect();
-    assert!(ids.contains(&first["id"].as_str().expect("first id")), "{ids:?}");
-    assert!(ids.contains(&second["id"].as_str().expect("second id")), "{ids:?}");
+    let rows = popped["rows"].as_array().expect("rows array");
+    assert_eq!(rows.len(), 2, "the pop drains both held rows: {popped}");
+    let mut reasons: Vec<&str> = Vec::new();
+    for row in rows {
+        assert!(row.get("id").is_none(), "pop rows carry no id - the model pops the queue, not a row: {row}");
+        assert!(row["created_at"].as_str().is_some(), "pop rows carry created_at: {row}");
+        reasons.push(row["reason"].as_str().expect("pop rows carry their reason"));
+    }
+    reasons.sort();
+    assert_eq!(reasons, ["date ambiguous", "missing outcome"], "the pop returns exactly the held rows");
 
-    let again = execute_tool(
-        &mut tx,
-        &state,
-        "test-model",
-        "defer_import_rows",
-        &serde_json::json!({"action": "pop"}),
-        &[],
-        "conv-test",
-    )
-    .await
-    .expect("second pop succeeds");
+    let again =
+        execute_tool(&mut tx, &state, "test-model", "pop_import_rows", &serde_json::json!({}), &[], "conv-test")
+            .await
+            .expect("second pop succeeds");
     let again: serde_json::Value = serde_json::from_str(&again).expect("pop result JSON");
-    assert_eq!(again["popped"], 0);
+    assert_eq!(again, serde_json::json!({"rows": []}), "the drained queue pops empty");
 
     let err = execute_tool(
         &mut tx,
         &state,
         "test-model",
-        "defer_import_rows",
-        &serde_json::json!({"action": "pop", "reason": "stray"}),
+        "pop_import_rows",
+        &serde_json::json!({"reason": "stray"}),
         &[],
         "conv-test",
     )
     .await
     .unwrap_err();
     assert!(matches!(err, AppError::ValidationError(_)), "{err}");
-    assert!(err.to_string().contains("defer-only"), "{err}");
+    assert!(err.to_string().contains("pop_import_rows takes no input"), "{err}");
     drop(tx);
 }
 
@@ -533,7 +529,7 @@ fn only_the_onboarding_bag_is_default_off() {
     names.sort();
     assert_eq!(
         names,
-        ["defer_import_rows", "discuss_import", "fetch", "import_application"],
+        ["defer_import_rows", "discuss_import", "fetch", "import_application", "pop_import_rows"],
         "the Onboarding bag holds exactly the 0171 import toolset"
     );
     for bag in registry.iter().filter(|bag| bag.name != "Onboarding") {

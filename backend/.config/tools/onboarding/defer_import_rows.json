@@ -1,12 +1,11 @@
 {
-  "description": "Manages the conversation-scoped deferring store for uncertain import rows. action 'defer' parks one uncertain row: it is held in import_deferred_rows for this conversation only - rows never popped die with the conversation, so the protocol directs you to POP remaining holds BEFORE the close-audit phase (the guaranteed last chance). Held rows count towards pressure/blast-radius. action 'pop' resurfaces the held rows at your discretion ('once I have you here'). DEFER requires `reason` (a database NOT NULL column): state honestly and specifically why the row is uncertain - the reason is the user-facing trace, never obfuscated. DEFER also requires `payload`, an opaque JSON object whose shape is pinned here: { \"row\": { the import wire fields, VERBATIM pre-coalescing - do not clean or normalize; coalescing happens when the row is eventually written }, \"source_row\": \"string identifying where the row came from (e.g. the CSV row number or the URL it was scraped from)\", \"uncertainties\": [ \"string classifications of what is uncertain about this row (e.g. 'ambiguous date', 'enum gap', 'missing NOT NULL field')\" ] }. One row per call.",
+  "description": "Park one uncertain import row - this tool exists for exactly that, so use it freely in import chats; one call per row. `reason` is required: state honestly and specifically why the row is uncertain (it is shown to the user, never obfuscated). `payload` shape: { \"row\": { the import wire fields, VERBATIM pre-coalescing - do not clean or normalize }, \"source_row\": \"string identifying where the row came from (e.g. the CSV row number or the source URL)\", \"uncertainties\": [ \"string classifications of what is uncertain (e.g. 'ambiguous date', 'enum gap')\" ] }. The result is {\"held\": N}: how many rows this import holds so far.",
   "input_schema": {
     "type": "object",
     "properties": {
-      "action": { "type": "string", "enum": ["defer", "pop"], "description": "'defer' parks one uncertain row (requires `reason` and `payload`); 'pop' resurfaces the held rows for this conversation." },
-      "reason": { "type": "string", "description": "Required when action is 'defer'. Why the row is uncertain; stored in the NOT NULL reason column and shown to the user." },
-      "payload": { "type": "object", "description": "Required when action is 'defer'. Shape pinned in the tool description: {row (verbatim pre-coalescing import wire fields), source_row (string), uncertainties (array of classifications)}." }
+      "reason": { "type": "string", "description": "Required. Why the row is uncertain; stored in the NOT NULL reason column and shown to the user." },
+      "payload": { "type": "object", "description": "Required. Shape pinned in the tool description: {row (verbatim pre-coalescing import wire fields), source_row (string), uncertainties (array of classifications)}." }
     },
-    "required": ["action"]
+    "required": ["reason", "payload"]
   }
 }

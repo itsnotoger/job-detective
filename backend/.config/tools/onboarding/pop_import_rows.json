@@ -1,0 +1,8 @@
+{
+  "description": "Drain the rows this import holds: returns everything deferred so far, oldest first, and clears the queue. Takes no input - call it with {} whenever you are ready to review and settle the held rows; this is the natural way to work an import back to a clean queue.",
+  "input_schema": {
+    "type": "object",
+    "properties": {},
+    "required": []
+  }
+}

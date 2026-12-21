@@ -158,7 +158,7 @@ pub async fn defer_import_rows(
     input: &serde_json::Value,
 ) -> AppResult<String> {
     let mut tx = db.begin().await.map_err(AppError::DatabaseError)?;
-    let result = dispatch_defer(&mut tx, conversation_id, input).await;
+    let result = defer_rows(&mut tx, conversation_id, input).await;
     match result {
         Ok(out) => {
             tx.commit().await.map_err(AppError::DatabaseError)?;
@@ -168,31 +168,29 @@ pub async fn defer_import_rows(
     }
 }
 
-async fn dispatch_defer(
+pub async fn pop_import_rows(
+    db: &mut SqliteConnection,
+    conversation_id: &str,
+    input: &serde_json::Value,
+) -> AppResult<String> {
+    let mut tx = db.begin().await.map_err(AppError::DatabaseError)?;
+    let result = pop_rows(&mut tx, conversation_id, input).await;
+    match result {
+        Ok(out) => {
+            tx.commit().await.map_err(AppError::DatabaseError)?;
+            Ok(out)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+async fn defer_rows(
     tx: &mut SqliteTransaction<'_>,
     conversation_id: &str,
     input: &serde_json::Value,
 ) -> AppResult<String> {
-    const ACCEPTED_KEYS: [&str; 3] = ["action", "reason", "payload"];
+    const ACCEPTED_KEYS: [&str; 2] = ["reason", "payload"];
     let mut problems: Vec<String> = Vec::new();
-
-    let action = match input.get("action") {
-        None => {
-            problems.push("`action` is required and must be \"defer\" or \"pop\"".to_string());
-            None
-        }
-        Some(serde_json::Value::String(s)) => match s.as_str() {
-            "defer" | "pop" => Some(s.clone()),
-            other => {
-                problems.push(format!("`action` must be \"defer\" or \"pop\", got \"{other}\""));
-                None
-            }
-        },
-        Some(other) => {
-            problems.push(format!("`action` must be a string, got {}", type_name_of(other)));
-            None
-        }
-    };
 
     if let serde_json::Value::Object(map) = input {
         let unknown: Vec<&str> = map.keys().map(String::as_str).filter(|k| !ACCEPTED_KEYS.contains(k)).collect();
@@ -207,28 +205,13 @@ async fn dispatch_defer(
         problems.push(format!("defer_import_rows input must be a JSON object, got {}", type_name_of(input)));
     }
 
-    let Some(action) = action else {
-        return Err(rejected(problems));
-    };
-    if action == "pop" {
-        for key in ["reason", "payload"] {
-            if input.get(key).is_some_and(|v| !v.is_null()) {
-                problems.push(format!("`{key}` is defer-only; pop consumes held rows and takes no `{key}`"));
-            }
-        }
-        if !problems.is_empty() {
-            return Err(rejected(problems));
-        }
-        return pop_deferred_rows(tx, conversation_id).await;
-    }
-
     let reason = match input.get("reason") {
         None => {
-            problems.push("`reason` is required for defer and must state why the row is uncertain".to_string());
+            problems.push("`reason` is required and must state why the row is uncertain".to_string());
             None
         }
         Some(serde_json::Value::String(s)) if s.trim().is_empty() => {
-            problems.push("`reason` is required for defer and must not be blank".to_string());
+            problems.push("`reason` is required and must not be blank".to_string());
             None
         }
         Some(serde_json::Value::String(s)) => Some(s.clone()),
@@ -241,7 +224,7 @@ async fn dispatch_defer(
     // payload shape: {row: <wire object>, source_row: string, uncertainties: [string]}
     problems.extend(validate_defer_payload(input.get("payload")));
     if !problems.is_empty() {
-        return Err(rejected(problems));
+        return Err(rejected("defer_import_rows", problems));
     }
 
     let reason = reason.expect("reason validated above");
@@ -270,9 +253,6 @@ async fn dispatch_defer(
             .map_err(AppError::DatabaseError)?;
 
     serde_json::to_string(&serde_json::json!({
-        "action": "defer",
-        "id": id,
-        "reason": reason,
         "held": held,
     }))
     .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize defer result: {e}")))
@@ -326,7 +306,27 @@ fn validate_defer_payload(payload: Option<&serde_json::Value>) -> Vec<String> {
     problems
 }
 
-async fn pop_deferred_rows(tx: &mut SqliteTransaction<'_>, conversation_id: &str) -> AppResult<String> {
+async fn pop_rows(
+    tx: &mut SqliteTransaction<'_>,
+    conversation_id: &str,
+    input: &serde_json::Value,
+) -> AppResult<String> {
+    let mut problems: Vec<String> = Vec::new();
+    match input {
+        serde_json::Value::Object(map) => {
+            if !map.is_empty() {
+                let keys: Vec<&str> = map.keys().map(String::as_str).collect();
+                problems.push(format!("pop_import_rows takes no input - unexpected key(s): {}", keys.join(", ")));
+            }
+        }
+        other => {
+            problems.push(format!("pop_import_rows input must be a JSON object, got {}", type_name_of(other)));
+        }
+    }
+    if !problems.is_empty() {
+        return Err(rejected("pop_import_rows", problems));
+    }
+
     #[derive(sqlx::FromRow)]
     struct HeldRow {
         id: String,
@@ -357,15 +357,12 @@ async fn pop_deferred_rows(tx: &mut SqliteTransaction<'_>, conversation_id: &str
             AppError::InternalError(anyhow::anyhow!("held row {} carries unparseable payload: {e}", row.id))
         })?;
         rows.push(serde_json::json!({
-            "id": row.id,
             "created_at": row.created_at,
             "reason": row.reason,
             "payload": payload,
         }));
     }
     serde_json::to_string(&serde_json::json!({
-        "action": "pop",
-        "popped": rows.len(),
         "rows": rows,
     }))
     .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize pop result: {e}")))
@@ -382,9 +379,9 @@ fn type_name_of(value: &serde_json::Value) -> &'static str {
     }
 }
 
-fn rejected(problems: Vec<String>) -> AppError {
+fn rejected(tool: &str, problems: Vec<String>) -> AppError {
     AppError::ValidationError(format!(
-        "defer_import_rows: input rejected ({} problem(s)):\n{}",
+        "{tool}: input rejected ({} problem(s)):\n{}",
         problems.len(),
         problems.join("\n")
     ))
