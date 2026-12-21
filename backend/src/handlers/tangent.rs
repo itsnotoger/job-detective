@@ -108,6 +108,10 @@ pub(crate) async fn round_limit_eval_continue(
         resolved_specs,
         cache_ttl,
         &round_limit_eval_question(&state.round_limit_eval_prompt, limit),
+        // Anthropic requires thinking budget < max_tokens, so max_tokens=1 here
+        // forces generate_reasoning=false; the app-wide startup guard cannot see
+        // this per-request override. Enabling eval reasoning requires max_tokens
+        // above the app-wide thinking budget.
         1,
         false,
     )
