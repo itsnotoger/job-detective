@@ -118,7 +118,10 @@ pub(crate) async fn round_limit_eval_continue(
     .await
     {
         Ok(answer) => round_limit_eval_says_continue(&answer),
-        Err(_) => false,
+        Err(e) => {
+            tracing::warn!("round-limit eval failed for leaf {leaf_id}: {e} - fail-closed to do-not-continue");
+            false
+        }
     }
 }
 

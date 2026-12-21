@@ -204,6 +204,46 @@ async fn pop_count_limits_the_drain() {
 }
 
 #[tokio::test]
+async fn pop_drains_same_second_defers_in_insertion_order() {
+    let forest = Forest::fresh().await;
+    let pool = get_db_pool().await;
+
+    let marker = tool_calls_payload(&[
+        ("defer_import_rows", defer_input("first hold", "raw wire row 1")),
+        ("defer_import_rows", defer_input("second hold", "raw wire row 2")),
+        ("defer_import_rows", defer_input("third hold", "raw wire row 3")),
+        ("pop_import_rows", json!({"count": 3})),
+    ]);
+    let forest = forest
+        .grow(
+            TreeSpec::new("Pop Insertion Order")
+                .root_user(marker)
+                .root_assy("mock tool_calls result: echoed")
+                .root_tools(["defer_import_rows", "pop_import_rows"]),
+        )
+        .await;
+
+    let conv_id = forest.first_conv_id();
+    let conv = conv_value(&forest).await;
+    let results = tool_result_blocks(&conv);
+    let pop_content = results.last().expect("the scripted pop produced a tool_result")["content"]
+        .as_str()
+        .expect("the pop result content is a string");
+    let pop: Value = serde_json::from_str(pop_content).expect("the pop result is JSON");
+    let rows = pop["rows"].as_array().expect("the pop result carries the rows array");
+    assert_eq!(rows.len(), 3, "the pop drains all three held rows: {pop}");
+
+    let reasons: Vec<&str> = rows.iter().filter_map(|r| r["reason"].as_str()).collect();
+    assert_eq!(
+        reasons,
+        ["first hold", "second hold", "third hold"],
+        "same-second defers pop in insertion order: {pop}"
+    );
+
+    assert_eq!(count_deferred(&pool, &conv_id).await, 0, "the pop deleted all three held rows");
+}
+
+#[tokio::test]
 async fn defer_rows_are_conversation_scoped() {
     let forest = Forest::fresh().await;
     let pool = get_db_pool().await;

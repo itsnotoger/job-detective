@@ -350,7 +350,7 @@ async fn pop_rows(
     let conn: &mut SqliteConnection = &mut *tx;
     let held = sqlx::query_as!(
         HeldRow,
-        "SELECT id, CAST(created_at AS TEXT) AS created_at, reason, payload FROM import_deferred_rows WHERE conversation_id = ? ORDER BY created_at, id LIMIT ?",
+        "SELECT id, CAST(created_at AS TEXT) AS created_at, reason, payload FROM import_deferred_rows WHERE conversation_id = ? ORDER BY created_at, rowid LIMIT ?",
         conversation_id,
         count
     )
