@@ -460,15 +460,22 @@ fn fetch_wall_declaration_requires_true_value() {
 }
 
 #[test]
-fn fetch_extractor_wall_detected_maps_to_raw_tool_error() {
-    let output = r#"{"wall_detected":true,"note":"the page was a rate-limit interstitial"}"#;
-    let err = crate::handlers::apps::import::extractor_wall_error(output);
-    let msg = err.to_string();
-    assert!(
-        msg.contains("extractor-reported wall (output: "),
-        "the error states the wall and labels the evidence: {msg}"
-    );
-    assert!(msg.contains(output), "the error carries the extractor output excerpt: {msg}");
+fn fetch_wall_error_surface_is_uniform_and_concise() {
+    use crate::handlers::apps::import::{extractor_reported_status, wall_error};
+
+    assert_eq!(wall_error(None).to_string(), "Bad gateway: fetch: wall hit");
+    assert_eq!(wall_error(Some(429)).to_string(), "Bad gateway: fetch: wall hit (HTTP 429)");
+
+    let noisy = r#"{"wall_detected":true,"note":"the page was a rate-limit interstitial"}"#;
+    assert_eq!(wall_error(extractor_reported_status(noisy)).to_string(), "Bad gateway: fetch: wall hit");
+
+    assert_eq!(extractor_reported_status(noisy), None, "no status in the output");
+    assert_eq!(extractor_reported_status(r#"{"wall_detected":true,"status":429}"#), Some(429));
+    assert_eq!(extractor_reported_status(r#"{"wall_detected":true,"status_code":503}"#), Some(503));
+    assert_eq!(extractor_reported_status("Too Many Requests"), Some(429), "the phrase maps to its common equivalent");
+    assert_eq!(extractor_reported_status("the page says too many requests right now"), Some(429));
+    assert_eq!(extractor_reported_status("a 2024 timestamp is not a status"), None, "4-digit runs are skipped");
+    assert_eq!(extractor_reported_status("order 7 of 7"), None, "runs outside 100-599 are skipped");
 }
 
 #[test]

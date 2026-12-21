@@ -2,9 +2,13 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::time::Duration;
 
+use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
 
-use crate::testkit::{asserts, get_db_pool, mock, Forest, ForestGrow, TreeSpec};
+use crate::testkit::{
+    asserts, check_backend, get_backend_url, get_db_pool, mock, next_line, post_json_status, seed_conversation, Forest,
+    ForestGrow, TreeSpec,
+};
 
 async fn conv_value(forest: &Forest) -> Value {
     conv_value_by_id(forest, &forest.first_conv_id()).await
@@ -316,20 +320,22 @@ async fn fetch_error_shapes_are_hermetic() {
         "missing purpose: {errors:?}"
     );
     assert!(
-        errors
-            .iter()
-            .any(|e| e.contains("Bad gateway: fetch: CAPTCHA or anti-bot wall (markers: grecaptcha, chk_captcha)")),
-        "the wall error states the wall and the matched markers, and nothing else: {errors:?}"
+        errors.contains(&"Bad gateway: fetch: wall hit"),
+        "the 2xx soft wall is the bare wall hit - no markers, no body, no url: {errors:?}"
     );
     assert!(
-        !errors.iter().any(|e| e.contains(&wall_url)),
-        "the wall error omits the url (the model asked for it): {errors:?}"
+        errors.contains(&"Bad gateway: fetch: wall hit (HTTP 500)"),
+        "the non-2xx wall carries just the status: {errors:?}"
     );
     assert!(
-        errors.iter().any(|e| e.contains("Bad gateway: fetch: HTTP 500 (body: boom)")),
-        "the non-2xx error carries the status and the body, and nothing else: {errors:?}"
+        !errors.iter().any(|e| e.contains("grecaptcha") || e.contains("chk_captcha")),
+        "the matched markers never surface: {errors:?}"
     );
-    assert!(!errors.iter().any(|e| e.contains(&err500_url)), "the non-2xx error omits the url: {errors:?}");
+    assert!(!errors.iter().any(|e| e.contains("boom")), "the error body never surfaces: {errors:?}");
+    assert!(
+        !errors.iter().any(|e| e.contains(&wall_url) || e.contains(&err500_url)),
+        "the wall errors omit the url (the model asked for it): {errors:?}"
+    );
     assert!(
         errors.iter().any(|e| e.contains(&format!("Bad gateway: fetch: GET {refused_url} failed:"))),
         "the connection-refused error carries the URL: {errors:?}"
@@ -366,37 +372,48 @@ async fn fetch_rate_limit_wall_served_as_200_maps_to_tool_error() {
     let conv = conv_value(&forest).await;
     let results = tool_result_blocks(&conv);
     assert_eq!(results.len(), 1, "one tool_result per scripted fetch: {}", results.len());
-    assert_loud_error(&conv, "fetch: CAPTCHA or anti-bot wall (markers: too many requests)");
+    assert_loud_error(&conv, "Bad gateway: fetch: wall hit");
 }
 
 #[tokio::test]
 async fn fetch_extractor_wall_detected_maps_to_tool_error() {
-    // Layer 2: when the extraction model itself declares "wall_detected": true,
-    // the backend maps it to a raw tool error carrying the extractor output as
-    // evidence. The [MOCK_FETCH_EXTRACT] seam scripts the extractor's output.
     let payload = r#"{"wall_detected":true,"note":"the page was a rate-limit interstitial"}"#;
-    let body = mock::fetch_extract(payload);
-    let port = canned_response_server("HTTP/1.1 200 OK", &body);
-    let url = format!("http://127.0.0.1:{port}/job");
+    let status_payload = r#"{"wall_detected":true,"status":429}"#;
 
-    let calls: Vec<Value> = vec![json!({ "tool": "fetch", "input": { "url": url, "purpose": "job listing" } })];
-    let marker = mock::tool_calls(&json!({ "calls": calls }).to_string());
-
-    let forest = Forest::fresh()
-        .await
+    let forest = Forest::fresh().await;
+    let forest = forest
         .grow(
             TreeSpec::new("Fetch Extractor Wall Flag")
-                .root_user(marker)
+                .root_user(scripted_extractor_marker(payload))
+                .root_assy("mock tool_calls result: echoed")
+                .root_tools(["fetch"]),
+        )
+        .await
+        .grow(
+            TreeSpec::new("Fetch Extractor Wall Status")
+                .root_user(scripted_extractor_marker(status_payload))
                 .root_assy("mock tool_calls result: echoed")
                 .root_tools(["fetch"]),
         )
         .await;
 
-    let conv = conv_value(&forest).await;
+    let conv = conv_value_by_label(&forest, "Fetch Extractor Wall Flag").await;
     let results = tool_result_blocks(&conv);
     assert_eq!(results.len(), 1, "one tool_result per scripted fetch: {}", results.len());
-    assert_loud_error(&conv, "fetch: extractor-reported wall (output: ");
-    assert_loud_error(&conv, payload);
+    assert_loud_error(&conv, "Bad gateway: fetch: wall hit");
+    assert!(
+        !tool_result_blocks(&conv).iter().any(|b| b["content"].as_str().is_some_and(|c| c.contains(payload))),
+        "the extractor output never echoes into the error surface"
+    );
+
+    let conv = conv_value_by_label(&forest, "Fetch Extractor Wall Status").await;
+    assert_loud_error(&conv, "Bad gateway: fetch: wall hit (HTTP 429)");
+}
+
+fn scripted_extractor_marker(extractor_output: &str) -> String {
+    let port = canned_response_server("HTTP/1.1 200 OK", &mock::fetch_extract(extractor_output));
+    let url = format!("http://127.0.0.1:{port}/job");
+    tool_calls_payload(&[("fetch", json!({ "url": url, "purpose": "job listing" }))])
 }
 
 #[tokio::test]
@@ -504,4 +521,104 @@ async fn fetch_fenced_extraction_arrives_unfenced() {
         content.starts_with(&format!("mock fetch extract: {payload} | system: ")),
         "the inner text survives the strip, byte-for-byte: {content}"
     );
+}
+
+fn hanging_response_server() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind an ephemeral local port");
+    let port = listener.local_addr().expect("read the bound port").port();
+    std::thread::spawn(move || {
+        let Ok((mut stream, _peer)) = listener.accept() else { return };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+        let mut buf = [0u8; 8192];
+        loop {
+            match stream.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => continue,
+            }
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn stop_interrupts_inflight_fetch() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+    check_backend(&client, &base_url).await;
+    let pool = get_db_pool().await;
+    let (conv_id, _guard) = seed_conversation(&pool, "import_tools").await;
+
+    let hanging_port = hanging_response_server();
+    let url = format!("http://127.0.0.1:{hanging_port}/job");
+    let marker = tool_calls_payload(&[
+        ("fetch", json!({ "url": url, "purpose": "job listing" })),
+        ("fetch", json!({ "url": url, "purpose": "job listing" })),
+    ]);
+
+    let body = json!({
+        "conversation_id": conv_id,
+        "message": marker,
+        "model_id": "mock-chat-v1",
+        "tools": ["fetch"],
+        "generate_reasoning": true,
+    });
+    let mut resp = client
+        .post(format!("{base_url}/"))
+        .header("content-type", "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+        .expect("the chat POST reaches the backend");
+    assert!(resp.status().is_success(), "the chat POST is accepted: {}", resp.status());
+
+    let mut buf: Vec<u8> = Vec::new();
+    let u_line = next_line(&mut resp, &mut buf).await.expect("the U line is relayed");
+    assert_eq!(u_line["type"], "message", "line 1 is the relayed U node: {u_line}");
+    assert_eq!(u_line["message"]["role"], "user", "line 1 is the U node: {u_line}");
+
+    let started_line = next_line(&mut resp, &mut buf).await.expect("the started line is relayed");
+    assert_eq!(started_line["type"], "status", "line 2 is the started status: {started_line}");
+    assert_eq!(started_line["stage"], "started", "line 2 is the started status: {started_line}");
+
+    let c_line = next_line(&mut resp, &mut buf).await.expect("the C line is relayed");
+    assert_eq!(c_line["message"]["role"], "tool_use", "the C node is relayed before the tools run: {c_line}");
+
+    let (status, text) =
+        post_json_status(&client, &format!("{base_url}/conversations/{conv_id}/stop"), &json!({})).await;
+    asserts::status(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).expect("the stop response is JSON"),
+        json!({ "status": "stopped", "conversation_id": conv_id }),
+        "the stop response confirms the stop: {text}"
+    );
+
+    let mut r_line: Option<Value> = None;
+    let mut stopped_seen = false;
+    while let Some(line) = next_line(&mut resp, &mut buf).await {
+        match line["type"].as_str() {
+            Some("message") if line["message"]["role"] == json!("tool_result") => {
+                assert!(r_line.is_none(), "exactly one R line is relayed: {line}");
+                r_line = Some(line);
+            }
+            Some("stopped") => {
+                assert!(!stopped_seen, "exactly one stopped line terminates the stream: {line}");
+                stopped_seen = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(stopped_seen, "the stream ends with the terminal stopped line");
+
+    let r = r_line.expect("the R line carries the stopped tool error");
+    let blocks = r["message"]["content"].as_array().expect("the R node carries its content blocks");
+    assert_eq!(blocks.len(), 1, "the interrupted fetch resolves to a single tool error: {blocks:?}");
+    for block in blocks {
+        assert_eq!(block["type"], "tool_result", "the stopped fetch resolves to a tool_result: {block}");
+        assert_eq!(block["is_error"], true, "the stopped fetch is flagged as an error: {block}");
+        assert_eq!(block["content"], "user stopped the generation", "the uniform stopped surface: {block}");
+    }
+
+    let (status, gen) = crate::testkit::get_parsed(&client, &format!("{base_url}/generations")).await;
+    asserts::status(status, StatusCode::OK);
+    assert_eq!(gen, json!({ "generations": [] }), "the generation is no longer active after the stop: {gen}");
 }

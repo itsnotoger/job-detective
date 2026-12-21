@@ -258,6 +258,7 @@ pub async fn run_tool_loop(
             let mut tx = state.db.begin().await?;
             let result_blocks = execute_tools_round(
                 state,
+                relay,
                 model_id,
                 &mut tx,
                 &uses_noncont,

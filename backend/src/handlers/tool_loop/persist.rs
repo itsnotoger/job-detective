@@ -170,8 +170,12 @@ pub(super) async fn persist_internal(
     Ok(row)
 }
 
+const USER_STOPPED: &str = "user stopped the generation";
+
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn execute_tools_round(
     state: &Arc<AppState>,
+    relay: &GenRelay,
     model_id: &str,
     tx: &mut SqliteConnection,
     uses: &[(String, String, serde_json::Value)],
@@ -181,7 +185,9 @@ pub(super) async fn execute_tools_round(
 ) -> AppResult<Vec<ContentBlock>> {
     let mut result_blocks: Vec<ContentBlock> = Vec::new();
     for (id, name, input) in uses {
-        let (content, is_error) = if !resolved_specs.iter().any(|s| s.name == *name) {
+        let (content, is_error) = if relay.is_stopped() {
+            (USER_STOPPED.to_string(), true)
+        } else if !resolved_specs.iter().any(|s| s.name == *name) {
             (
                 format!(
                     "tool '{name}' was requested but is not in the offered set (offered: {})",
@@ -190,9 +196,22 @@ pub(super) async fn execute_tools_round(
                 true,
             )
         } else {
-            match execute_tool(&mut *tx, state, model_id, name, input, in_messages, conversation_id).await {
-                Ok(out) => (out, false),
-                Err(e) => (e.to_string(), true),
+            // fetch alone is cancellation-safe in-flight: its dispatch (tools.rs)
+            // touches no DB, so dropping its future is safe. DB tools must
+            // complete - aborting one between statements leaves the caller's tx
+            // holding partial writes it will commit.
+            let outcome = if name == "fetch" {
+                tokio::select! {
+                    res = execute_tool(&mut *tx, state, model_id, name, input, in_messages, conversation_id) => Some(res),
+                    _ = relay.token().cancelled() => None,
+                }
+            } else {
+                Some(execute_tool(&mut *tx, state, model_id, name, input, in_messages, conversation_id).await)
+            };
+            match outcome {
+                None => (USER_STOPPED.to_string(), true),
+                Some(Ok(out)) => (out, false),
+                Some(Err(e)) => (e.to_string(), true),
             }
         };
         result_blocks.push(ContentBlock::ToolResult {

@@ -6,21 +6,13 @@ edition = "2021"
 [dependencies]
 axum = "0.7.0"
 tokio = { version = "1", features = ["full"] }
-# Plan 0099 inc 1: adapt the run's mpsc relay into the response body stream
-# (`axum::body::Body::from_stream` requires a `futures_core::Stream`).
 futures-util = "0.3"
 sqlx = { version = "0.9", features = ["runtime-tokio", "sqlite", "macros", "chrono", "uuid", "json"] }
 serde = { version = "1.0", features = ["derive"] }
-# preserve_order (plan 0171 B10): maps iterate in insertion order, so defer
-# payloads and coalesce reports keep the model's own key order instead of
-# serde_json's default alphabetical (BTreeMap) order.
 serde_json = { version = "1.0", features = ["preserve_order"] }
 dotenvy = "0.15"
 tower-http = { version = "0.5", features = ["trace", "cors"] }
 tracing = "0.1"
-# Plan 0111 Inc 4: CancellationToken for generation stop (the token the LLM
-# call is `select`ed against and the unit-boundary checks poll). The `sync`
-# module is unconditional in tokio-util 0.7 (no feature gate).
 tokio-util = "0.7"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1.0", features = ["v4", "serde"] }

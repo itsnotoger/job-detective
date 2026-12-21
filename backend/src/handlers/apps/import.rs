@@ -577,12 +577,10 @@ pub async fn fetch(input: &serde_json::Value, state: &AppState, model_id: &str) 
     let status = response.status().as_u16();
     let body = read_body_bounded(response, url).await?;
 
-    let markers = wall_markers_in(&body);
-    if !markers.is_empty() {
-        return Err(AppError::BadGateway(format!("fetch: CAPTCHA or anti-bot wall (markers: {})", markers.join(", "))));
-    }
-    if !(200..300).contains(&status) {
-        return Err(AppError::BadGateway(format!("fetch: HTTP {status} (body: {})", body_excerpt(&body))));
+    let walled = !wall_markers_in(&body).is_empty();
+    let non_2xx = !(200..300).contains(&status);
+    if walled || non_2xx {
+        return Err(wall_error(non_2xx.then_some(status)));
     }
 
     let values = std::collections::HashMap::from([("purpose".to_string(), purpose.to_string())]);
@@ -621,7 +619,7 @@ pub async fn fetch(input: &serde_json::Value, state: &AppState, model_id: &str) 
     .await?;
     let text = strip_outer_code_fence(&turn.text());
     if declares_extractor_wall(&text) {
-        return Err(extractor_wall_error(&text));
+        return Err(wall_error(extractor_reported_status(&text)));
     }
     Ok(text)
 }
@@ -656,15 +654,36 @@ pub fn declares_extractor_wall(text: &str) -> bool {
     value.trim_start().starts_with("true")
 }
 
-pub fn extractor_wall_error(output: &str) -> AppError {
-    AppError::BadGateway(format!("fetch: extractor-reported wall (output: {})", body_excerpt(output)))
+/// Deliberately minimal and uniform: embedding extractor output here would invite
+/// the import model to dwell on the wall instead of deferring the row and moving on
+/// (exception to the raw-errors policy).
+pub fn wall_error(status: Option<u16>) -> AppError {
+    match status {
+        Some(status) => AppError::BadGateway(format!("fetch: wall hit (HTTP {status})")),
+        None => AppError::BadGateway("fetch: wall hit".to_string()),
+    }
 }
 
-fn body_excerpt(body: &str) -> String {
-    let excerpt: String = body.chars().take(500).collect();
-    if body.chars().count() > 500 {
-        format!("{excerpt}…")
-    } else {
-        excerpt
+pub fn extractor_reported_status(output: &str) -> Option<u16> {
+    let bytes = output.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !bytes[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i - start == 3 && (b'1'..=b'5').contains(&bytes[start]) {
+            if let Some(status) = std::str::from_utf8(&bytes[start..i]).ok().and_then(|s| s.parse::<u16>().ok()) {
+                return Some(status);
+            }
+        }
     }
+    if output.to_lowercase().contains(AMBIGUOUS_WALL_MARKER) {
+        return Some(429);
+    }
+    None
 }

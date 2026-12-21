@@ -256,6 +256,7 @@ pub async fn continue_advance(
         let mut tx = state.db.begin().await?;
         let new_results = execute_tools_round(
             state,
+            relay,
             &model_id,
             &mut tx,
             &pending_noncont,
@@ -444,6 +445,7 @@ pub async fn continue_advance(
         let mut tx = state.db.begin().await?;
         let new_results = execute_tools_round(
             state,
+            relay,
             &model_id,
             &mut tx,
             &uses_noncont,
