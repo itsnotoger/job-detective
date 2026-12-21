@@ -6,7 +6,7 @@ use crate::db::AppState;
 use crate::error::AppError;
 use crate::handlers::apps::{
     apply_job_details_edit, apply_progress_update, create_application_row, escape_like, fetch_application, import,
-    link_conversation_application, query_applications,
+    link_conversation_application, query_applications, reject_duplicate_identity,
 };
 use crate::llm::Message;
 use crate::models::{ApplicationQuery, ApplicationQueryRow, JobDetailsEdit, OrderBy, ProgressUpdate};
@@ -253,6 +253,7 @@ pub async fn execute_tool(
                     missing.join(", ")
                 )));
             }
+            reject_duplicate_identity(&mut *db, name, Some(&fields.company_name), Some(&fields.job_title)).await?;
             let app_id = create_application_row(&mut *db, &fields).await?;
             link_conversation_application(&mut *db, conversation_id, &app_id).await?;
             let app = fetch_application(&mut *db, &app_id).await?;

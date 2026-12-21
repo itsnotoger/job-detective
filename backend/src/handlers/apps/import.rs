@@ -27,10 +27,18 @@ pub async fn import_application_row(
     let fields: ImportApplicationInput = serde_json::from_value(coalesced.row)
         .map_err(|e| AppError::ValidationError(format!("import_application: invalid input: {e}")))?;
 
+    let identity = fields.identity_class.as_ref();
+    super::reject_duplicate_identity(
+        &mut *db,
+        "import_application",
+        identity.and_then(|g| g.company_name.as_deref()),
+        identity.and_then(|g| g.job_title.as_deref()),
+    )
+    .await?;
+
     let app_id = uuid::Uuid::new_v4().to_string();
     let now_stamp = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
     let today_stamp = today();
-    let identity = fields.identity_class.as_ref();
     let posting = fields.posting.as_ref();
     let prep = fields.prep.as_ref();
     let journey = fields.journey.as_ref();
@@ -38,9 +46,15 @@ pub async fn import_application_row(
     let ending_vibe = fields.ending_vibe.as_ref();
     let assessment = fields.assessment.as_ref();
     let stamps = fields.stamps.as_ref();
-    let created_at = stamps.and_then(|g| g.created_at.as_deref()).unwrap_or(&now_stamp);
+    let created_at = stamps
+        .and_then(|g| g.created_at.as_deref())
+        .or(journey.and_then(|g| g.date_applied.as_deref()))
+        .unwrap_or(&now_stamp);
     let date_last_activity = stamps.and_then(|g| g.date_last_activity.as_deref()).unwrap_or(&today_stamp);
-    let activity_log = format!("[{today_stamp}] imported");
+    let activity_log = match fields.note.as_deref() {
+        Some(note) => format!("[{today_stamp}] imported\n[{today_stamp}] {note}"),
+        None => format!("[{today_stamp}] imported"),
+    };
 
     sqlx::query!(
         r#"

@@ -54,6 +54,17 @@ async fn app_row(forest: &Forest, app_id: &str) -> Value {
     row
 }
 
+async fn list_app_row(forest: &Forest, app_id: &str) -> Value {
+    let (status, list) = get_parsed(&forest.client, &format!("{}/applications", forest.base_url)).await;
+    asserts::status(status, StatusCode::OK);
+    list.as_array()
+        .expect("the applications list is an array")
+        .iter()
+        .find(|item| item["id"].as_str() == Some(app_id))
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
 fn tool_result_blocks(conv: &Value) -> Vec<Value> {
     let messages = conv["messages"].as_array().expect("the conversation carries its messages");
     messages
@@ -556,6 +567,221 @@ async fn test_import_application_closed_state_requires_outcome_db_check_wall() {
     let row = app_row(&forest, &pass_created[0]).await;
     asserts::field(&row, "/action_state", &json!("closed"));
     asserts::field(&row, "/outcome", &json!("rejected"));
+}
+
+#[tokio::test]
+async fn test_import_dedup_rejects_second_identical_identity() {
+    let forest = Forest::fresh().await;
+    let pre = application_ids(&forest).await;
+    let forest = forest
+        .grow(
+            TreeSpec::new("Dedup Import First")
+                .root_user(mock::app_import(&valid_import_input("Dedup Co")))
+                .root_assy("mock app import: run ended")
+                .root_tools(["import_application"]),
+        )
+        .await;
+    let forest = forest
+        .grow(
+            TreeSpec::new("Dedup Import Second")
+                .root_user(mock::app_import(&valid_import_input("Dedup Co")))
+                .root_assy("mock app import: run ended")
+                .root_tools(["import_application"]),
+        )
+        .await;
+
+    let created = grown_rows(&pre, &forest, "Dedup Co").await;
+    assert_eq!(created.len(), 1, "the duplicate-identity import is rejected; exactly one row exists: {created:?}");
+    let mut forest = forest;
+    forest.push_cleanup_app(created[0].clone());
+
+    let (status, dup_conv) = get_parsed(
+        &forest.client,
+        &format!("{}/conversations/{}", forest.base_url, forest.name_to_id["Dedup Import Second"]),
+    )
+    .await;
+    asserts::status(status, StatusCode::OK);
+    assert_loud_error(&dup_conv, "already exists");
+}
+
+#[tokio::test]
+async fn test_import_dedup_is_case_sensitive_exact_match() {
+    let forest = Forest::fresh().await;
+    let pre = application_ids(&forest).await;
+    let forest = forest
+        .grow(
+            TreeSpec::new("Dedup Case Upper")
+                .root_user(mock::app_import(&valid_import_input("Case Dedup Co")))
+                .root_assy("mock app import: run ended")
+                .root_tools(["import_application"]),
+        )
+        .await;
+    let forest = forest
+        .grow(
+            TreeSpec::new("Dedup Case Lower")
+                .root_user(mock::app_import(&valid_import_input("case dedup co")))
+                .root_assy("mock app import: run ended")
+                .root_tools(["import_application"]),
+        )
+        .await;
+
+    let upper = grown_rows(&pre, &forest, "Case Dedup Co").await;
+    let lower = grown_rows(&pre, &forest, "case dedup co").await;
+    assert_eq!(upper.len(), 1, "the differently-cased identity creates its own row: {upper:?}");
+    assert_eq!(lower.len(), 1, "the differently-cased identity creates its own row: {lower:?}");
+    let mut forest = forest;
+    forest.push_cleanup_app(upper[0].clone());
+    forest.push_cleanup_app(lower[0].clone());
+}
+
+#[tokio::test]
+async fn test_import_created_at_clamps_to_applied_and_falls_back_to_it() {
+    let forest = Forest::fresh().await;
+    let pre = application_ids(&forest).await;
+    let forest = forest
+        .grow(
+            TreeSpec::new("Clamp Coalesce")
+                .root_user(mock::app_import(
+                    &json!({
+                        "identity_class": {
+                            "company_name": "Clamp Co",
+                            "job_title": "Clamp Role",
+                        },
+                        "journey": {
+                            "action_state": "to_apply",
+                            "date_applied": "2024-03-10",
+                        },
+                        "stamps": {
+                            "created_at": "2024-03-20",
+                        },
+                    })
+                    .to_string(),
+                ))
+                .root_assy("mock app import: run ended")
+                .root_tools(["import_application"]),
+        )
+        .await;
+    let forest = forest
+        .grow(
+            TreeSpec::new("Fallback Coalesce")
+                .root_user(mock::app_import(
+                    &json!({
+                        "identity_class": {
+                            "company_name": "Fallback Co",
+                            "job_title": "Fallback Role",
+                        },
+                        "journey": {
+                            "action_state": "to_apply",
+                            "date_applied": "2024-03-10",
+                        },
+                    })
+                    .to_string(),
+                ))
+                .root_assy("mock app import: run ended")
+                .root_tools(["import_application"]),
+        )
+        .await;
+
+    let clamped = grown_rows(&pre, &forest, "Clamp Co").await;
+    assert_eq!(clamped.len(), 1, "the clamped import creates exactly one row: {clamped:?}");
+    let fallback = grown_rows(&pre, &forest, "Fallback Co").await;
+    assert_eq!(fallback.len(), 1, "the fallback import creates exactly one row: {fallback:?}");
+    let mut forest = forest;
+    forest.push_cleanup_app(clamped[0].clone());
+    forest.push_cleanup_app(fallback[0].clone());
+
+    let clamp_row = list_app_row(&forest, &clamped[0]).await;
+    assert!(
+        clamp_row["created_at"].as_str().expect("created_at").starts_with("2024-03-10"),
+        "created_at is clamped to date_applied: {}",
+        clamp_row["created_at"]
+    );
+    let fallback_row = list_app_row(&forest, &fallback[0]).await;
+    assert!(
+        fallback_row["created_at"].as_str().expect("created_at").starts_with("2024-03-10"),
+        "an omitted created_at falls back to date_applied: {}",
+        fallback_row["created_at"]
+    );
+
+    let clamp_conv = conv_value(&forest).await;
+    let clamp_results = tool_result_blocks(&clamp_conv);
+    assert_eq!(clamp_results.len(), 1, "exactly one tool_result: {clamp_results:?}");
+    let content = clamp_results[0]["content"].as_str().expect("the tool result content");
+    assert!(
+        content.contains("[coalesced] created_at: '2024-03-20' -> '2024-03-10' (date-clamped)"),
+        "the clamp reports through the coalescer: {content:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_import_created_at_without_applied_falls_back_to_now() {
+    let forest = Forest::fresh().await;
+    let pre = application_ids(&forest).await;
+    let forest = forest
+        .grow(
+            TreeSpec::new("Stamp Now Coalesce")
+                .root_user(mock::app_import(
+                    &json!({
+                        "identity_class": {
+                            "company_name": "Stamp Now Co",
+                            "job_title": "Stamp Now Role",
+                        },
+                        "journey": {
+                            "action_state": "to_apply",
+                        },
+                    })
+                    .to_string(),
+                ))
+                .root_assy("mock app import: run ended")
+                .root_tools(["import_application"]),
+        )
+        .await;
+
+    let created = grown_rows(&pre, &forest, "Stamp Now Co").await;
+    assert_eq!(created.len(), 1, "the stamp-now import creates exactly one row: {created:?}");
+    let mut forest = forest;
+    forest.push_cleanup_app(created[0].clone());
+
+    let row = list_app_row(&forest, &created[0]).await;
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    assert!(
+        row["created_at"].as_str().expect("created_at").starts_with(&today),
+        "with no date_applied, created_at falls back to now: {}",
+        row["created_at"]
+    );
+}
+
+#[tokio::test]
+async fn test_import_note_lands_dated_below_the_import_seed() {
+    let forest = Forest::fresh().await;
+    let pre = application_ids(&forest).await;
+    let wire = json!({
+        "identity_class": {
+            "company_name": "Note Co",
+            "job_title": "Note Role",
+        },
+        "journey": {
+            "action_state": "to_apply",
+        },
+        "note": "referred by a colleague",
+    });
+    let forest = forest
+        .grow(
+            TreeSpec::new("Note Import")
+                .root_user(mock::app_import(&wire.to_string()))
+                .root_assy("mock app import: run ended")
+                .root_tools(["import_application"]),
+        )
+        .await;
+
+    let created = grown_rows(&pre, &forest, "Note Co").await;
+    assert_eq!(created.len(), 1, "the noted import creates exactly one row: {created:?}");
+    let mut forest = forest;
+    forest.push_cleanup_app(created[0].clone());
+
+    let row = app_row(&forest, &created[0]).await;
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    asserts::field(&row, "/activity_log", &json!(format!("[{today}] imported\n[{today}] referred by a colleague")));
 }
 
 #[tokio::test]

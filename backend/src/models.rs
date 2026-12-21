@@ -146,6 +146,8 @@ pub struct ImportApplicationInput {
     pub assessment: Option<ImportAssessment>,
     #[serde(default)]
     pub stamps: Option<ImportStamps>,
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 #[derive(Deserialize)]

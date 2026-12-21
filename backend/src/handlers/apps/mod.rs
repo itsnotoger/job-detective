@@ -26,6 +26,35 @@ pub async fn create_application(
     Ok(Json(serde_json::json!({ "id": app_id })))
 }
 
+// Dedup is enforced on the LLM tool paths only; the manual HTTP POST form is deliberately not deduped: that is the user's own keyboard, and duplicate rows there are a deliberate act.
+pub async fn reject_duplicate_identity<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
+    db: E,
+    tool: &str,
+    company_name: Option<&str>,
+    job_title: Option<&str>,
+) -> AppResult<()> {
+    let (Some(company), Some(title)) = (company_name, job_title) else {
+        return Ok(());
+    };
+    if company.is_empty() || title.is_empty() {
+        return Ok(());
+    }
+    let existing: Option<String> = sqlx::query_scalar!(
+        "SELECT id FROM applications WHERE company_name = ? AND job_title = ? LIMIT 1",
+        company,
+        title
+    )
+    .fetch_optional(db)
+    .await
+    .map_err(crate::error::AppError::DatabaseError)?;
+    if let Some(id) = existing {
+        return Err(crate::error::AppError::ValidationError(format!(
+            "{tool}: an application with company_name {company:?} and job_title {title:?} already exists (id {id}) - identity must differ from every tracked application, or update the existing one"
+        )));
+    }
+    Ok(())
+}
+
 pub async fn create_application_row<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
     db: E,
     fields: &ApplicationInput,

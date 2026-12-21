@@ -306,16 +306,19 @@ async fn fork_links_derived_from_the_cloned_path() {
     let base_url = get_backend_url();
     check_backend(&client, &base_url).await;
 
+    let seeded_app = seed_app(&client, &base_url, AppSeed::new("Fork Sibling Co").job_title("Fork Sibling Role")).await;
+    let root_user_text = format!("{} {}", mock::app_create(), mock::app_take(&seeded_app));
+
     let mut forest = Forest::fresh()
         .await
         .grow(
             TreeSpec::new("Fork Links Derived From The Cloned Path")
-                .root_user(mock::app_create())
-                .root_assy(format!("mock llm response for user message: {}", mock::app_create()))
+                .root_user(root_user_text.clone())
+                .root_assy(format!("mock llm response for user message: {root_user_text}"))
                 .branch(BranchOp { target: "$root_assistant", assy: "", tools: vec!["create_application".to_string()] })
                 // A branch leaves the view on the NEW run, so switch back to the root run before the second branch can target $root_assistant.
                 .switch_sibling("$root_assistant_branch_0_tool_use_1", 1)
-                .branch(BranchOp { target: "$root_assistant", assy: "", tools: vec!["create_application".to_string()] })
+                .branch(BranchOp { target: "$root_assistant", assy: "", tools: vec!["get_application".to_string()] })
                 .switch_sibling("$root_assistant_branch_1_tool_use_1", 2)
                 .fork("$root_assistant_branch_0", "Forked"),
         )
@@ -335,10 +338,10 @@ async fn fork_links_derived_from_the_cloned_path() {
     let left_app = write_marker_app_id_in_message(by_id[left_result_id.as_str()])
         .expect("the left run's tool_result carries the created app's write marker");
     let right_app = write_marker_app_id_in_message(by_id[right_result_id.as_str()])
-        .expect("the right run's tool_result carries the created app's write marker");
+        .expect("the right run's tool_result carries the taken-over app's write marker");
     assert_ne!(
         left_app, right_app,
-        "sibling runs never see each other's tool results, so each creates a distinct app; both gave: {left_app}"
+        "sibling runs link distinct apps (left creates one, right takes over the seeded {seeded_app}); both gave: {left_app}"
     );
 
     let mut actual_parent = forest.linked_apps("Fork Links Derived From The Cloned Path").await;

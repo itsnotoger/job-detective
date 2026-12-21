@@ -24,6 +24,16 @@ async fn app_row(forest: &Forest, app_id: &str) -> Value {
     row
 }
 
+async fn application_ids(forest: &Forest) -> std::collections::BTreeSet<String> {
+    let (status, list) = get_parsed(&forest.client, &format!("{}/applications", forest.base_url)).await;
+    asserts::status(status, StatusCode::OK);
+    list.as_array()
+        .expect("the applications list is an array")
+        .iter()
+        .filter_map(|item| item["id"].as_str().map(str::to_string))
+        .collect()
+}
+
 fn tool_result_blocks(conv: &Value) -> Vec<Value> {
     let messages = conv["messages"].as_array().expect("the conversation carries its messages");
     messages
@@ -73,6 +83,46 @@ async fn create_dossier_flow_stamps_the_birth_row() {
     asserts::field(&row, "/date_last_activity", &json!(today_str()));
     assert_eq!(row["stage_screen"], Value::Null, "stages start NULL ('not yet reached')");
     assert_eq!(row["outcome"], Value::Null, "a live birth row carries no outcome");
+}
+
+#[tokio::test]
+async fn create_dossier_dedup_rejects_second_identical_identity() {
+    let forest = Forest::fresh().await;
+    let pre = application_ids(&forest).await;
+    let forest = forest
+        .grow(
+            TreeSpec::new("Dedup Create First")
+                .root_user(mock::app_create())
+                .root_assy("mock app create: run ended")
+                .root_tools(["create_application"]),
+        )
+        .await;
+    let first = forest.linked_apps("Dedup Create First").await;
+    assert_eq!(first.len(), 1, "the first create links exactly one row: {first:?}");
+    let forest = forest
+        .grow(
+            TreeSpec::new("Dedup Create Second")
+                .root_user(mock::app_create())
+                .root_assy("mock app create: run ended")
+                .root_tools(["create_application"]),
+        )
+        .await;
+
+    let (status, dup_conv) = get_parsed(
+        &forest.client,
+        &format!("{}/conversations/{}", forest.base_url, forest.name_to_id["Dedup Create Second"]),
+    )
+    .await;
+    asserts::status(status, StatusCode::OK);
+    assert_loud_error(&dup_conv, "already exists");
+    let dup_linked = forest.linked_apps("Dedup Create Second").await;
+    assert!(dup_linked.is_empty(), "the rejected create links no row, got: {dup_linked:?}");
+
+    let mut forest = forest;
+    forest.push_cleanup_app(first[0].clone());
+    let post = application_ids(&forest).await;
+    let fresh: Vec<String> = post.into_iter().filter(|id| !pre.contains(id)).collect();
+    assert_eq!(fresh.len(), 1, "exactly one row exists after the rejected duplicate: {fresh:?}");
 }
 
 #[tokio::test]

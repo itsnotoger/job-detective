@@ -3,7 +3,8 @@
 //! transformed (enum case/trim folding, year-first dates, pure-digit numeric
 //! strings), each transformation reports, and values that cannot be honestly
 //! interpreted are hard-rejected exhaustively in one pass. Free text stays
-//! raw; value ranges are the DB CHECK constraints' wall - never clamped.
+//! raw; value ranges are the DB CHECK constraints' wall - never clamped,
+//! except the one cross-field created_at <= date_applied clamp.
 
 use serde_json::{Map, Value};
 
@@ -84,6 +85,7 @@ pub enum ReasonClass {
     EnumCatchAll,
     DateNormalized,
     NumericCoerced,
+    DateClamped,
 }
 
 impl ReasonClass {
@@ -93,6 +95,7 @@ impl ReasonClass {
             Self::EnumCatchAll => "enum-catch-all",
             Self::DateNormalized => "date-normalized",
             Self::NumericCoerced => "numeric-coerced",
+            Self::DateClamped => "date-clamped",
         }
     }
 }
@@ -118,8 +121,6 @@ pub struct CoalescedRow {
     /// removed, so an empty `rejections` makes `row` ready to deserialize
     /// into `models::ImportApplicationInput` as-is.
     pub row: Value,
-    /// One event per coalesced value; order is not guaranteed - serde_json's
-    /// default Map iterates in sorted key order.
     pub events: Vec<CoalesceEvent>,
     /// Exhaustive hard errors, aimed at the LLM model rather than the end
     /// user, so it can correct its whole row in one pass.
@@ -271,7 +272,23 @@ pub fn coalesce_import_input(input: &Value) -> CoalescedRow {
         }
     };
 
+    let note = match map.get("note") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if s.trim().is_empty() => {
+            rejections.push("note must not be blank: omit it instead of sending an empty string".to_string());
+            None
+        }
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(other) => {
+            rejections.push(format!("note expects a string, got {}", json_type_name(other)));
+            None
+        }
+    };
+
     for (group_name, group_value) in map {
+        if group_name == "note" {
+            continue;
+        }
         if !is_known_group(group_name) {
             rejections.push(format!(
                 "unknown group '{group_name}': the import wire shape is eight group objects - identity_class, posting, prep, journey, stages, ending_vibe, assessment, stamps; id, revision and activity_log are machine-managed and never accepted"
@@ -331,7 +348,26 @@ pub fn coalesce_import_input(input: &Value) -> CoalescedRow {
         }
     }
 
+    clamp_created_at_to_applied(&mut row, &mut events);
+    if let Some(note) = note {
+        row.insert("note".to_string(), Value::String(note));
+    }
+
     CoalescedRow { row: Value::Object(row), events, rejections }
+}
+
+fn clamp_created_at_to_applied(row: &mut Map<String, Value>, events: &mut Vec<CoalesceEvent>) {
+    let field_of =
+        |group: &str, leaf: &str| row.get(group).and_then(|g| g.get(leaf)).and_then(|v| v.as_str()).map(str::to_string);
+    let (Some(applied), Some(created)) = (field_of("journey", "date_applied"), field_of("stamps", "created_at")) else {
+        return;
+    };
+    if created > applied {
+        events.push(event("created_at", &created, &applied, ReasonClass::DateClamped));
+        if let Some(group) = row.get_mut("stamps").and_then(|g| g.as_object_mut()) {
+            group.insert("created_at".to_string(), Value::String(applied));
+        }
+    }
 }
 
 fn transform_enum(field: &str, raw: &str) -> Result<(Value, Option<CoalesceEvent>), String> {
@@ -578,7 +614,7 @@ mod tests {
         let out = coalesce(json!({
             "posting": { "date_posted": "2021-2-1" },
             "journey": { "date_applied": "2021/03/05", "date_first_response": "2021-05-06 10:30:00" },
-            "stamps": { "date_last_activity": "2021-5-6T05:00", "created_at": "2021-05-06", "date_last_nudge": "  2021-05-06  " }
+            "stamps": { "date_last_activity": "2021-5-6T05:00", "created_at": "2021-03-05", "date_last_nudge": "  2021-05-06  " }
         }));
         assert!(out.rejections.is_empty(), "{:?}", out.rejections);
         assert_eq!(out.row["posting"]["date_posted"], json!("2021-02-01"));
@@ -586,7 +622,7 @@ mod tests {
         assert_eq!(out.row["journey"]["date_first_response"], json!("2021-05-06"));
         assert_eq!(out.row["stamps"]["date_last_activity"], json!("2021-05-06"));
         // Already-canonical values produce no event.
-        assert_eq!(out.row["stamps"]["created_at"], json!("2021-05-06"));
+        assert_eq!(out.row["stamps"]["created_at"], json!("2021-03-05"));
         assert_eq!(out.row["stamps"]["date_last_nudge"], json!("2021-05-06"));
         let mut normalized: Vec<&str> = out.events.iter().map(|e| e.field.as_str()).collect();
         normalized.sort();
@@ -622,6 +658,60 @@ mod tests {
                 .collect();
             assert_eq!(hits.len(), 1, "expected exactly one rejection for {field} ({fragment}): {:?}", out.rejections);
         }
+    }
+
+    #[test]
+    fn created_at_is_clamped_to_date_applied_and_reported() {
+        let out = coalesce(json!({
+            "journey": { "date_applied": "2024-03-10" },
+            "stamps": { "created_at": "2024-03-20" }
+        }));
+        assert!(out.rejections.is_empty(), "{:?}", out.rejections);
+        assert_eq!(out.row["stamps"]["created_at"], json!("2024-03-10"));
+        assert_eq!(out.events.len(), 1);
+        assert_eq!(out.events[0].class, ReasonClass::DateClamped);
+        assert_eq!(out.events[0].r1_line(), "[coalesced] created_at: '2024-03-20' -> '2024-03-10' (date-clamped)");
+
+        let out = coalesce(json!({
+            "journey": { "date_applied": "2024-03-10" },
+            "stamps": { "created_at": "2024-03-10" }
+        }));
+        assert!(out.events.is_empty());
+
+        let out = coalesce(json!({
+            "journey": { "date_applied": "2024-03-10" },
+            "stamps": { "created_at": "2024-03-20 08:00:00" }
+        }));
+        assert!(out.rejections.is_empty(), "{:?}", out.rejections);
+        assert_eq!(out.events.len(), 2, "{:?}", out.events);
+        assert_eq!(out.events[0].class, ReasonClass::DateNormalized);
+        assert_eq!(out.events[1].class, ReasonClass::DateClamped);
+        assert_eq!(out.row["stamps"]["created_at"], json!("2024-03-10"));
+
+        // The import write path owns the created_at fallback.
+        let out = coalesce(json!({ "stamps": { "created_at": "2024-03-20" } }));
+        assert!(out.events.is_empty());
+        assert_eq!(out.row["stamps"]["created_at"], json!("2024-03-20"));
+    }
+
+    #[test]
+    fn note_passes_through_raw_while_blank_or_typed_values_reject() {
+        let out = coalesce(json!({ "note": "  found via referral  " }));
+        assert!(out.rejections.is_empty(), "{:?}", out.rejections);
+        assert_eq!(out.row["note"], json!("  found via referral  "));
+        assert!(out.events.is_empty());
+
+        let out = coalesce(json!({ "note": "   " }));
+        assert_eq!(out.rejections.len(), 1, "{:?}", out.rejections);
+        assert!(out.rejections[0].contains("note must not be blank"), "{}", out.rejections[0]);
+
+        let out = coalesce(json!({ "note": 5 }));
+        assert_eq!(out.rejections.len(), 1, "{:?}", out.rejections);
+        assert!(out.rejections[0].contains("note expects a string, got a number"), "{}", out.rejections[0]);
+
+        let out = coalesce(json!({ "note": null, "identity_class": { "company_name": "Note Co" } }));
+        assert!(out.rejections.is_empty(), "{:?}", out.rejections);
+        assert!(out.row.get("note").is_none(), "{:?}", out.row);
     }
 
     #[test]
