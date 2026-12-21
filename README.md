@@ -6,11 +6,18 @@
 > The deck is stacked against you.
 > Employers keep their cards close to their chest, and you can consider yourself lucky if you receive a reason for a rejection.
 > Was it your résumé, your skills, or how you presented yourself? Making the employer happy is expected, but who looks out for you?
+> 
+> Job descriptions read like a confusing mix between an advertisement and a contract. 
+> How do you even know what to look for?
+> When is a fit good enough to apply?
 
 This app was built to fill that gap. You shouldn't have to go through this process blind and alone.
 
 If you ever chatted with an AI, you know how this works.
-This app provides tools, guidance and user interface tailored for job hunting, in a familiar web interface.
+This app provides tools, guidance and user interface tailored for job hunting, in a familiar web chat interface.
+
+This is not an autonomous system that applies or looks for jobs for you, it is chat and go.
+You remain in control of what goes in, and what comes out.
 It is built privacy-first, you own the data. When you self-host, no data leaves your system.
 
 ## 🛠 Beta Overview
