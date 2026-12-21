@@ -56,7 +56,9 @@ let deleteAllBody = {
 	status: "deleted",
 	applications_deleted: 0,
 	links_removed: 0,
+	held_rows_deleted: 0,
 };
+let heldRowsCount = 0;
 
 globalThis.confirm = (/** @type {string | undefined} */ message) => {
 	confirmMessages.push(String(message));
@@ -90,6 +92,8 @@ globalThis.fetch = (
 	} else if (path === "/applications" && method === "DELETE") {
 		status = deleteAllStatus;
 		body = deleteAllBody;
+	} else if (path === "/query" && method === "POST") {
+		body = { data: [{ held_rows: heldRowsCount }], truncated: false };
 	} else if (path === "/models") {
 		body = { models: [{ id: "m1", name: "Test Model" }] };
 	} else if (path === "/tools") {
@@ -186,8 +190,9 @@ Deno.test("delete-all button: disabled while the list is empty; click issues no 
 	}
 });
 
-Deno.test("delete-all button: cancel on confirm issues zero requests", () => {
+Deno.test("delete-all button: cancel on confirm issues zero delete requests", async () => {
 	confirmAnswer = false;
+	heldRowsCount = 7;
 	seedList(3);
 	JD.state.currentConversationApplicationIds = ["app-0"];
 	const btn = deleteAllButton();
@@ -198,9 +203,10 @@ Deno.test("delete-all button: cancel on confirm issues zero requests", () => {
 	}
 	const before = sentRequests.length;
 	btn.click();
-	if (sentRequests.length !== before) {
+	await new Promise((r) => setTimeout(r, 25));
+	if (sentRequests.filter((r) => r.method === "DELETE").length !== 0) {
 		throw new Error(
-			`FAIL: cancelling the confirm must issue zero requests, sentRequests grew ${before} -> ${sentRequests.length}`,
+			`FAIL: cancelling the confirm must issue zero DELETE requests, sentRequests grew ${before} -> ${sentRequests.length}`,
 		);
 	}
 	if (confirmMessages.length !== 1) {
@@ -211,6 +217,11 @@ Deno.test("delete-all button: cancel on confirm issues zero requests", () => {
 	if (!confirmMessages[0].includes("3 application(s)")) {
 		throw new Error(
 			`FAIL: the confirm text must state the count, got ${JSON.stringify(confirmMessages[0])}`,
+		);
+	}
+	if (!confirmMessages[0].includes("7 held import row(s)")) {
+		throw new Error(
+			`FAIL: the confirm text must state the held-row count, got ${JSON.stringify(confirmMessages[0])}`,
 		);
 	}
 	if (JD.state.currentConversationApplicationIds.length !== 1) {
@@ -227,7 +238,9 @@ Deno.test("delete-all button: confirm issues one DELETE, clears linkage, refetch
 		status: "deleted",
 		applications_deleted: 2,
 		links_removed: 5,
+		held_rows_deleted: 7,
 	};
+	heldRowsCount = 7;
 	seedList(2);
 	JD.state.currentConversationApplicationIds = ["app-0", "app-1"];
 	const before = sentRequests.length;
@@ -250,7 +263,8 @@ Deno.test("delete-all button: confirm issues one DELETE, clears linkage, refetch
 	const notice = JD.state.applications.notice;
 	if (
 		!notice.includes("Deleted 2 application(s)") ||
-		!notice.includes("5 link(s)")
+		!notice.includes("5 link(s)") ||
+		!notice.includes("7 held import row(s)")
 	) {
 		throw new Error(
 			`FAIL: the success notice must echo the backend counts, got ${JSON.stringify(notice)}`,
@@ -279,10 +293,19 @@ Deno.test("delete-all button: a failed DELETE surfaces the raw error and does no
 	confirmAnswer = true;
 	deleteAllStatus = 500;
 	deleteAllBody = { error: "raw backend detail: db is on fire" };
+	heldRowsCount = 0;
 	seedList(1);
 	const before = sentRequests.length;
+	const confirmsBefore = confirmMessages.length;
 	deleteAllButton().click();
 	await new Promise((r) => setTimeout(r, 25));
+
+	// Zero must not hide the bullet: the confirm always discloses that import_deferred_rows is wiped whole.
+	if (!confirmMessages[confirmsBefore].includes("0 held import row(s)")) {
+		throw new Error(
+			`FAIL: the confirm must state the 0-held case too, got ${JSON.stringify(confirmMessages[confirmsBefore])}`,
+		);
+	}
 
 	const attemptedDeletes = sentRequests
 		.slice(before)
@@ -315,6 +338,8 @@ Deno.test("delete-all button: a failed DELETE surfaces the raw error and does no
 		status: "deleted",
 		applications_deleted: 0,
 		links_removed: 0,
+		held_rows_deleted: 0,
 	};
+	heldRowsCount = 0;
 	seedList(0);
 });

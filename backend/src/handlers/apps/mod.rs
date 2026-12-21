@@ -574,7 +574,17 @@ pub async fn delete_all_applications(State(state): State<Arc<AppState>>) -> AppR
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
 
+    let held_row_count = sqlx::query_scalar!("SELECT COUNT(*) FROM import_deferred_rows")
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+
     let result = sqlx::query!("DELETE FROM applications")
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+
+    sqlx::query!("DELETE FROM import_deferred_rows")
         .execute(&mut *tx)
         .await
         .map_err(crate::error::AppError::DatabaseError)?;
@@ -585,6 +595,7 @@ pub async fn delete_all_applications(State(state): State<Arc<AppState>>) -> AppR
         "status": "deleted",
         "applications_deleted": result.rows_affected(),
         "links_removed": link_count,
+        "held_rows_deleted": held_row_count,
     })))
 }
 

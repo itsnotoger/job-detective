@@ -176,6 +176,13 @@ interface JDApplicationDeleteResponse {
 	links_removed: number;
 }
 
+interface JDApplicationDeleteAllResponse {
+	status: "deleted";
+	applications_deleted: number;
+	links_removed: number;
+	held_rows_deleted: number;
+}
+
 interface JDJobConversationItem {
 	id: string;
 	title: string;
