@@ -180,6 +180,15 @@ async fn main() {
         );
             });
 
+    let round_limit_eval_prompt = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".config/tangents/round-limit-eval.txt"),
+    )
+    .unwrap_or_else(|_| {
+        panic!(
+            "round-limit-eval.txt not found; ensure the provisioner has run or create backend/.config/tangents/round-limit-eval.txt"
+        );
+    });
+
     let tools = crate::tools::load_tools(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".config"));
 
     let missing = crate::llm::template::missing_required(&system_prompt, &["user_background"]);
@@ -198,6 +207,11 @@ async fn main() {
     if !missing.is_empty() {
         panic!("fetch-prompt.txt is missing required template variable(s): {}", missing.join(", "));
     }
+    let missing = crate::llm::template::missing_required(&round_limit_eval_prompt, &["limit"]);
+    if !missing.is_empty() {
+        panic!("round-limit-eval.txt is missing required template variable(s): {}", missing.join(", "));
+    }
+    crate::handlers::tangent::set_round_limit_eval_template(round_limit_eval_prompt.clone());
 
     let state = std::sync::Arc::new(AppState {
         db: pool,
@@ -217,6 +231,7 @@ async fn main() {
         derive_prompt,
         inclusion_prompt,
         fetch_prompt,
+        round_limit_eval_prompt,
         generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
         tools,
     });

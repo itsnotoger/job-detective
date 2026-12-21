@@ -2,6 +2,7 @@ use serde_json::json;
 
 use crate::content::ContentBlock;
 use crate::error::AppError;
+use crate::handlers::tangent::{round_limit_eval_question, round_limit_eval_template};
 use crate::tools::ToolSpec;
 
 use super::anthropic::{anthropic_body, parse_anthropic_response};
@@ -13,9 +14,9 @@ const MOCK_NATIVE_DEFAULT_QUERY: &str = "SELECT 1 AS one FROM applications LIMIT
 
 // The round budget the TOOL_LOOP stem's eval question quotes. Mirrors the
 // function-local MAX_ROUNDS in tool_loop.rs / advance.rs, which is not
-// importable; the question text itself is imported from its source of truth
-// (crate::handlers::tangent::round_limit_eval_question) so only this limit
-// is duplicated.
+// importable; the question text itself is resolved from the same template the
+// backend loaded at startup (.config/tangents/round-limit-eval.txt, via
+// crate::handlers::tangent) so only this limit is duplicated.
 const MOCK_TOOL_LOOP_MAX_ROUNDS: usize = 10;
 
 /// The canonical set of `[MOCK_*]` stems the mock recognizes — every stem
@@ -332,7 +333,7 @@ pub(crate) async fn mock_call(
     if let Some((k, eval_answer)) = parse_tool_loop_stem(&first_user) {
         let last_user_text =
             messages.iter().rev().find(|m| matches!(m.role, MessageRole::User)).map(|m| m.text()).unwrap_or_default();
-        if last_user_text == crate::handlers::tangent::round_limit_eval_question(MOCK_TOOL_LOOP_MAX_ROUNDS) {
+        if last_user_text == round_limit_eval_question(round_limit_eval_template(), MOCK_TOOL_LOOP_MAX_ROUNDS) {
             return Ok(LlmAssistantTurn::with_derived_stop_reason(vec![ContentBlock::Text { text: eval_answer }]));
         }
         let done = tool_result_contents(messages).len();

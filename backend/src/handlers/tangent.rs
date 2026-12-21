@@ -11,7 +11,7 @@ use crate::generation::GenRelay;
 use crate::handlers::tool_loop::build_llm_input;
 use crate::llm::{call_llm, CacheTtl, LlmCallParams, Message, MessageRole};
 use crate::tools::ToolSpec;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// The request carries the conversation's exact resolved system prompt, the
 /// resolved tool set in payload order, and the full history up to the leaf -
@@ -65,18 +65,31 @@ pub async fn conversation_tangent(
     Ok(turn.text())
 }
 
-pub(crate) fn round_limit_eval_question(limit: usize) -> String {
-    format!(
-        "{limit} tool call limit reached. check for looping. you determine if the conversation here makes sense to continue. answer only true or false, one word only, no explanation"
-    )
+pub(crate) fn round_limit_eval_question(template: &str, limit: usize) -> String {
+    let values = std::collections::HashMap::from([("limit".to_string(), limit.to_string())]);
+    crate::llm::template::resolve(template, &values)
+        .unwrap_or_else(|e| panic!("round-limit-eval.txt template failed to resolve: {e}"))
+}
+
+static ROUND_LIMIT_EVAL_TEMPLATE: OnceLock<String> = OnceLock::new();
+
+pub(crate) fn set_round_limit_eval_template(template: String) {
+    ROUND_LIMIT_EVAL_TEMPLATE
+        .set(template)
+        .unwrap_or_else(|_| panic!("round-limit eval template set more than once; main.rs loads it once at startup"));
+}
+
+pub(crate) fn round_limit_eval_template() -> &'static str {
+    ROUND_LIMIT_EVAL_TEMPLATE
+        .get()
+        .map(String::as_str)
+        .unwrap_or_else(|| panic!("round-limit eval template not initialized; main.rs must load .config/tangents/round-limit-eval.txt at startup"))
 }
 
 pub(crate) fn round_limit_eval_says_continue(answer: &str) -> bool {
     answer.trim().to_lowercase() == "true"
 }
 
-// Fail-closed by design: any eval failure yields false; the caller's own
-// round-limit error is what the user sees.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn round_limit_eval_continue(
     state: &Arc<AppState>,
@@ -94,7 +107,7 @@ pub(crate) async fn round_limit_eval_continue(
         model,
         resolved_specs,
         cache_ttl,
-        &round_limit_eval_question(limit),
+        &round_limit_eval_question(&state.round_limit_eval_prompt, limit),
         1,
         false,
     )
@@ -173,6 +186,7 @@ mod tests {
             derive_prompt: String::new(),
             inclusion_prompt: String::new(),
             fetch_prompt: String::new(),
+            round_limit_eval_prompt: String::new(),
             generations: Arc::new(crate::generation::GenerationRegistry::new()),
             tools: Vec::new(),
         })
@@ -402,6 +416,7 @@ mod tests {
             derive_prompt: String::new(),
             inclusion_prompt: String::new(),
             fetch_prompt: String::new(),
+            round_limit_eval_prompt: String::new(),
             generations: Arc::new(crate::generation::GenerationRegistry::new()),
             tools: Vec::new(),
         });

@@ -1,0 +1,1 @@
+The {{limit}} tool-call limit was reached without a final answer. Review the conversation above: is the assistant making genuine progress toward the user's goal, or is it stuck - looping, repeating the same or similar tool calls, or going in circles? Answer with exactly one word: true to continue, false to stop.

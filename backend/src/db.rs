@@ -102,6 +102,7 @@ pub struct AppState {
     pub derive_prompt: String,
     pub inclusion_prompt: String,
     pub fetch_prompt: String,
+    pub round_limit_eval_prompt: String,
     pub generations: std::sync::Arc<crate::generation::GenerationRegistry>,
     pub tools: Vec<crate::tools::ToolBagSpec>,
 }

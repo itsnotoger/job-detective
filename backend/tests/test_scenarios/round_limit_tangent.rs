@@ -16,7 +16,7 @@ fn started_count(lines: &[serde_json::Value]) -> usize {
 async fn phantom_eval_rows(pool: &sqlx::SqlitePool, conv_id: &str) -> i64 {
     sqlx::query_scalar!(
         "SELECT COUNT(*) FROM content_blocks cb JOIN conversation_messages cm ON cb.message_id = cm.id
-         WHERE cm.conversation_id = ? AND cb.payload LIKE '%tool call limit reached%'",
+         WHERE cm.conversation_id = ? AND cb.payload LIKE '%tool-call limit was reached%'",
         conv_id
     )
     .fetch_one(pool)

@@ -159,6 +159,7 @@ mod tests {
             derive_prompt: String::new(),
             inclusion_prompt: String::new(),
             fetch_prompt: String::new(),
+            round_limit_eval_prompt: String::new(),
             generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
             tools: Vec::new(),
         });
@@ -214,6 +215,7 @@ mod tests {
             derive_prompt: String::new(),
             inclusion_prompt: String::new(),
             fetch_prompt: String::new(),
+            round_limit_eval_prompt: String::new(),
             generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
             tools: Vec::new(),
         });
@@ -292,6 +294,7 @@ mod tests {
             derive_prompt: String::new(),
             inclusion_prompt: String::new(),
             fetch_prompt: String::new(),
+            round_limit_eval_prompt: String::new(),
             generations: std::sync::Arc::new(crate::generation::GenerationRegistry::new()),
             tools: Vec::new(),
         });
