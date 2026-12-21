@@ -174,7 +174,7 @@ pub async fn list_applications(State(state): State<Arc<AppState>>) -> AppResult<
                   rejection_reason_enum, rejection_wording, vibe_user_to_company_score,
                   vibe_company_to_user_score, interview_key_takeaway, offer_details, activity_log,
                   verdict_score, company_score, boilerplate, integrity, energy_draw
-           FROM applications ORDER BY created_at DESC"#
+           FROM applications ORDER BY created_at ASC"#
     )
     .fetch_all(&state.db)
     .await
@@ -562,6 +562,28 @@ pub async fn delete_application(
     Ok(Json(serde_json::json!({
         "status": "deleted",
         "application_id": app_id,
+        "links_removed": link_count,
+    })))
+}
+
+pub async fn delete_all_applications(State(state): State<Arc<AppState>>) -> AppResult<Json<serde_json::Value>> {
+    let mut tx = state.db.begin().await.map_err(crate::error::AppError::DatabaseError)?;
+
+    let link_count = sqlx::query_scalar!("SELECT COUNT(*) FROM conversation_applications")
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+
+    let result = sqlx::query!("DELETE FROM applications")
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::error::AppError::DatabaseError)?;
+
+    tx.commit().await.map_err(crate::error::AppError::DatabaseError)?;
+
+    Ok(Json(serde_json::json!({
+        "status": "deleted",
+        "applications_deleted": result.rows_affected(),
         "links_removed": link_count,
     })))
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, company_name, company_size, applicants, industry, job_title,\n                  normalized_role, seniority, work_arrangement, location, commute_minutes,\n                  employment_type, compensation_listed, job_description_text, job_posting_url,\n                  date_posted, date_applied, date_first_response, date_last_activity, created_at,\n                  discovery_source, application_method, referral_contact, resume_version,\n                  cover_letter_type, work_sample_sent, prep_time_minutes, action_state, next_action,\n                  nudge_count, date_last_nudge, stage_screen, stage_interview_1, stage_interview_2,\n                  stage_interview_3, stage_trial, trial_effort_minutes, revision, outcome,\n                  rejection_reason_enum, rejection_wording, vibe_user_to_company_score,\n                  vibe_company_to_user_score, interview_key_takeaway, offer_details, activity_log,\n                  verdict_score, company_score, boilerplate, integrity, energy_draw\n           FROM applications ORDER BY created_at DESC",
+  "query": "SELECT id, company_name, company_size, applicants, industry, job_title,\n                  normalized_role, seniority, work_arrangement, location, commute_minutes,\n                  employment_type, compensation_listed, job_description_text, job_posting_url,\n                  date_posted, date_applied, date_first_response, date_last_activity, created_at,\n                  discovery_source, application_method, referral_contact, resume_version,\n                  cover_letter_type, work_sample_sent, prep_time_minutes, action_state, next_action,\n                  nudge_count, date_last_nudge, stage_screen, stage_interview_1, stage_interview_2,\n                  stage_interview_3, stage_trial, trial_effort_minutes, revision, outcome,\n                  rejection_reason_enum, rejection_wording, vibe_user_to_company_score,\n                  vibe_company_to_user_score, interview_key_takeaway, offer_details, activity_log,\n                  verdict_score, company_score, boilerplate, integrity, energy_draw\n           FROM applications ORDER BY created_at ASC",
   "describe": {
     "columns": [
       {
@@ -622,5 +622,5 @@
       true
     ]
   },
-  "hash": "b466ff7cb474b186a5b2f1deda911280135403c8967eee238edab6196ddccf97"
+  "hash": "82fe1909fd0f33af634fbd4bd4c6ce2301660f5ad80bae4f288fb2db90c8e846"
 }

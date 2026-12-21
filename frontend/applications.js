@@ -956,6 +956,53 @@ async function deleteApplicationById(id, label) {
 	await fetchApplications();
 }
 
+async function handleAppsDeleteAll() {
+	const slot = JD.state.applications;
+	const count = slot.items.length;
+	if (slot.listStatus === "pending" || count === 0) return;
+	const ok = confirm(
+		`Delete all ${count} application(s)?\n\nThis will remove:\n  - all ${count} application(s)\n  - every conversation link to them (the conversations themselves survive)\n\nThis cannot be undone.`,
+	);
+	if (!ok) return;
+
+	let deleteNotice;
+	try {
+		const response = await jdFetch(api("/applications"), {
+			method: "DELETE",
+		});
+		if (!response.ok) {
+			const errMsg = await extractErrorMessage(response);
+			slot.listStatus = "error";
+			slot.listError = `DELETE /applications failed (HTTP ${response.status}): ${errMsg}`;
+			renderApplicationsView();
+			return;
+		}
+		const data =
+			/** @type {{ applications_deleted: number, links_removed: number }} */ (
+				await response.json()
+			);
+		deleteNotice = `Deleted ${data.applications_deleted} application(s); the backend removed ${data.links_removed} link(s).`;
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		slot.listStatus = "error";
+		slot.listError = `DELETE /applications failed: ${msg}`;
+		renderApplicationsView();
+		return;
+	}
+
+	if (JD.state.currentConversationApplicationIds.length > 0) {
+		JD.state.currentConversationApplicationIds = [];
+		await window.updateConversationJobDisplay(
+			JD.state.currentConversationApplicationIds,
+		);
+	}
+	slot.expandedId = null;
+	slot.notice = deleteNotice;
+	renderApplicationsView();
+	window.fetchConversations();
+	await fetchApplications();
+}
+
 /**
  * @param {HTMLElement} listEl
  */
@@ -1039,6 +1086,14 @@ function renderApplicationsView() {
 		document.getElementById("apps-delete-btn")
 	);
 	if (deleteBtn) deleteBtn.hidden = !inDetail || slot.editing;
+	const deleteAllBtn = /** @type {HTMLButtonElement | null} */ (
+		document.getElementById("apps-delete-all-btn")
+	);
+	if (deleteAllBtn) {
+		deleteAllBtn.hidden = slot.createFormOpen || inDetail;
+		deleteAllBtn.disabled =
+			slot.listStatus === "pending" || slot.items.length === 0;
+	}
 	const detailActionsRow = /** @type {HTMLElement | null} */ (
 		document.getElementById("apps-detail-actions")
 	);
@@ -1153,6 +1208,11 @@ const appsDeleteBtn = /** @type {HTMLElement | null} */ (
 	document.getElementById("apps-delete-btn")
 );
 if (appsDeleteBtn) appsDeleteBtn.onclick = handleAppsDelete;
+
+const appsDeleteAllBtn = /** @type {HTMLElement | null} */ (
+	document.getElementById("apps-delete-all-btn")
+);
+if (appsDeleteAllBtn) appsDeleteAllBtn.onclick = handleAppsDeleteAll;
 
 const appsCreateCancelBtn = /** @type {HTMLElement | null} */ (
 	document.getElementById("apps-create-cancel-btn")

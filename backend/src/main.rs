@@ -24,8 +24,8 @@ mod tree;
 use crate::db::{AppState, ProviderType};
 use crate::handlers::{
     apps::{
-        create_application, delete_application, delete_message, delete_run, execute_query, get_application,
-        list_applications, update_application, update_message,
+        create_application, delete_all_applications, delete_application, delete_message, delete_run, execute_query,
+        get_application, list_applications, update_application, update_message,
     },
     branching::branch_message,
     calibration::{
@@ -243,6 +243,7 @@ async fn main() {
         .route("/", post(handle_chat))
         .route("/applications", post(create_application))
         .route("/applications", get(list_applications))
+        .route("/applications", delete(delete_all_applications))
         .route("/applications/:id", get(get_application))
         .route("/applications/:id", put(update_application))
         .route("/applications/:id", delete(delete_application))
