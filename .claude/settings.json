@@ -2,10 +2,12 @@
   "permissions": {
     "allow": [
       "Edit(./backend/target/tmp/*)",
-      "Bash(bash .claude/ *)",
-      "Bash(bash ./.claude/ *)",
-      "Bash(.claude/ *)",
-      "Bash(./.claude/ *)",
+      "Bash(bash .claude/*.sh *)",
+      "Bash(bash ./.claude/*.sh *)",
+      "Bash(./.claude/*.sh *)",
+      "Bash(.claude/*.sh *)",
+      "Bash(.claude/agents/*.sh *)",
+      "Bash(.claude/agents/CommentQuizzer/*.sh *)",
       "Bash(exit *)",
       "PowerShell(Select-Object *)",
       "PowerShell(Select-String *)",
