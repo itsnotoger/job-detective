@@ -311,21 +311,34 @@ async fn pop_rows(
     conversation_id: &str,
     input: &serde_json::Value,
 ) -> AppResult<String> {
+    const ACCEPTED_KEYS: [&str; 1] = ["count"];
     let mut problems: Vec<String> = Vec::new();
-    match input {
-        serde_json::Value::Object(map) => {
-            if !map.is_empty() {
-                let keys: Vec<&str> = map.keys().map(String::as_str).collect();
-                problems.push(format!("pop_import_rows takes no input - unexpected key(s): {}", keys.join(", ")));
-            }
+    let mut count: Option<i64> = None;
+
+    if let serde_json::Value::Object(map) = input {
+        let unknown: Vec<&str> = map.keys().map(String::as_str).filter(|k| !ACCEPTED_KEYS.contains(k)).collect();
+        if !unknown.is_empty() {
+            problems.push(format!(
+                "unknown input key(s): {} - accepted top-level keys: {}",
+                unknown.join(", "),
+                ACCEPTED_KEYS.join(", ")
+            ));
         }
-        other => {
-            problems.push(format!("pop_import_rows input must be a JSON object, got {}", type_name_of(other)));
+        match map.get("count") {
+            None => problems.push("`count` is required and must be a positive integer".to_string()),
+            Some(value) => match value.as_i64() {
+                Some(n) if n > 0 => count = Some(n),
+                Some(n) => problems.push(format!("`count` must be a positive integer, got {n}")),
+                None => problems.push(format!("`count` must be a positive integer, got {value}")),
+            },
         }
+    } else {
+        problems.push(format!("pop_import_rows input must be a JSON object, got {}", type_name_of(input)));
     }
     if !problems.is_empty() {
         return Err(rejected("pop_import_rows", problems));
     }
+    let count = count.expect("count validated above");
 
     #[derive(sqlx::FromRow)]
     struct HeldRow {
@@ -337,8 +350,9 @@ async fn pop_rows(
     let conn: &mut SqliteConnection = &mut *tx;
     let held = sqlx::query_as!(
         HeldRow,
-        "SELECT id, CAST(created_at AS TEXT) AS created_at, reason, payload FROM import_deferred_rows WHERE conversation_id = ? ORDER BY created_at, id",
-        conversation_id
+        "SELECT id, CAST(created_at AS TEXT) AS created_at, reason, payload FROM import_deferred_rows WHERE conversation_id = ? ORDER BY created_at, id LIMIT ?",
+        conversation_id,
+        count
     )
     .fetch_all(&mut *conn)
     .await

@@ -66,7 +66,7 @@ fn all_bags_flatten_to_the_registry_exactly_once() {
 async fn execute_tool_validation_guards_reject_malformed_inputs() {
     let state = test_state().await;
     let mut tx = tool_tx(&state).await;
-    let cases: [(&str, serde_json::Value, &str); 20] = [
+    let cases: [(&str, serde_json::Value, &str); 24] = [
         ("get_application", serde_json::json!({}), "get_application requires a string `id`"),
         ("get_application", serde_json::json!({"id": 42}), "get_application requires a string `id`"),
         ("update_progress", serde_json::json!({}), "missing field `application_id`"),
@@ -107,6 +107,10 @@ async fn execute_tool_validation_guards_reject_malformed_inputs() {
             "non-negative integer",
         ),
         ("get_question", serde_json::json!({}), "get_question requires a string `id`"),
+        ("pop_import_rows", serde_json::json!({}), "`count` is required and must be a positive integer"),
+        ("pop_import_rows", serde_json::json!({"count": "5"}), "`count` must be a positive integer, got \"5\""),
+        ("pop_import_rows", serde_json::json!({"count": 0}), "`count` must be a positive integer, got 0"),
+        ("pop_import_rows", serde_json::json!({"count": -3}), "`count` must be a positive integer, got -3"),
     ];
     for (tool, input, expected) in cases {
         let err = execute_tool(&mut tx, &state, "test-model", tool, &input, &[], "conv-test").await.unwrap_err();
@@ -238,28 +242,60 @@ async fn defer_stores_rows_and_pop_consumes_them() {
     let second: serde_json::Value = serde_json::from_str(&second).expect("push result JSON");
     assert_eq!(second, serde_json::json!({"held": 2}));
 
-    let popped =
-        execute_tool(&mut tx, &state, "test-model", "pop_import_rows", &serde_json::json!({}), &[], "conv-test")
-            .await
-            .expect("pop succeeds");
-    let popped: serde_json::Value = serde_json::from_str(&popped).expect("pop result JSON");
-    let rows = popped["rows"].as_array().expect("rows array");
-    assert_eq!(rows.len(), 2, "the pop drains both held rows: {popped}");
-    let mut reasons: Vec<&str> = Vec::new();
-    for row in rows {
-        assert!(row.get("id").is_none(), "pop rows carry no id - the model pops the queue, not a row: {row}");
-        assert!(row["created_at"].as_str().is_some(), "pop rows carry created_at: {row}");
-        reasons.push(row["reason"].as_str().expect("pop rows carry their reason"));
-    }
-    reasons.sort();
-    assert_eq!(reasons, ["date ambiguous", "missing outcome"], "the pop returns exactly the held rows");
+    let first_pop = execute_tool(
+        &mut tx,
+        &state,
+        "test-model",
+        "pop_import_rows",
+        &serde_json::json!({"count": 1}),
+        &[],
+        "conv-test",
+    )
+    .await
+    .expect("pop with count 1 succeeds");
+    let first_pop: serde_json::Value = serde_json::from_str(&first_pop).expect("pop result JSON");
+    let rows = first_pop["rows"].as_array().expect("rows array");
+    assert_eq!(rows.len(), 1, "the pop removes at most `count` rows: {first_pop}");
+    let first_reason = rows[0]["reason"].as_str().expect("pop rows carry their reason");
+    assert!(
+        ["date ambiguous", "missing outcome"].contains(&first_reason),
+        "the popped row is one of the two held rows: {first_pop}"
+    );
+    assert!(rows[0].get("id").is_none(), "pop rows carry no id - the model pops the queue, not a row: {:?}", rows[0]);
+    assert!(rows[0]["created_at"].as_str().is_some(), "pop rows carry created_at: {:?}", rows[0]);
 
-    let again =
-        execute_tool(&mut tx, &state, "test-model", "pop_import_rows", &serde_json::json!({}), &[], "conv-test")
-            .await
-            .expect("second pop succeeds");
-    let again: serde_json::Value = serde_json::from_str(&again).expect("pop result JSON");
-    assert_eq!(again, serde_json::json!({"rows": []}), "the drained queue pops empty");
+    let second_pop = execute_tool(
+        &mut tx,
+        &state,
+        "test-model",
+        "pop_import_rows",
+        &serde_json::json!({"count": 5}),
+        &[],
+        "conv-test",
+    )
+    .await
+    .expect("pop with a count larger than the queue succeeds");
+    let second_pop: serde_json::Value = serde_json::from_str(&second_pop).expect("pop result JSON");
+    let rows = second_pop["rows"].as_array().expect("rows array");
+    assert_eq!(rows.len(), 1, "a count larger than the queue drains exactly the remainder: {second_pop}");
+    let mut reasons =
+        vec![first_reason.to_string(), rows[0]["reason"].as_str().expect("pop rows carry their reason").to_string()];
+    reasons.sort();
+    assert_eq!(reasons, ["date ambiguous", "missing outcome"], "the two pops together return exactly the held rows");
+
+    let empty_pop = execute_tool(
+        &mut tx,
+        &state,
+        "test-model",
+        "pop_import_rows",
+        &serde_json::json!({"count": 1}),
+        &[],
+        "conv-test",
+    )
+    .await
+    .expect("pop against an empty queue succeeds");
+    let empty_pop: serde_json::Value = serde_json::from_str(&empty_pop).expect("pop result JSON");
+    assert_eq!(empty_pop, serde_json::json!({"rows": []}), "the drained queue pops empty");
 
     let err = execute_tool(
         &mut tx,
@@ -273,7 +309,9 @@ async fn defer_stores_rows_and_pop_consumes_them() {
     .await
     .unwrap_err();
     assert!(matches!(err, AppError::ValidationError(_)), "{err}");
-    assert!(err.to_string().contains("pop_import_rows takes no input"), "{err}");
+    assert!(err.to_string().contains("pop_import_rows: input rejected (2 problem(s))"), "{err}");
+    assert!(err.to_string().contains("unknown input key(s): reason - accepted top-level keys: count"), "{err}");
+    assert!(err.to_string().contains("`count` is required and must be a positive integer"), "{err}");
     drop(tx);
 }
 

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, CAST(created_at AS TEXT) AS created_at, reason, payload FROM import_deferred_rows WHERE conversation_id = ? ORDER BY created_at, id",
+  "query": "SELECT id, CAST(created_at AS TEXT) AS created_at, reason, payload FROM import_deferred_rows WHERE conversation_id = ? ORDER BY created_at, id LIMIT ?",
   "describe": {
     "columns": [
       {
@@ -44,7 +44,7 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 2
     },
     "nullable": [
       false,
@@ -53,5 +53,5 @@
       false
     ]
   },
-  "hash": "1ca3f25dca46e3d8a345adf0f947bebc21b6ae351902b338732a7102967c3667"
+  "hash": "0c1bf4d69b10363ca517a730f41a1d40088517b9b368573c4193609819bc8f2b"
 }

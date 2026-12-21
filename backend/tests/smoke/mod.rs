@@ -503,8 +503,8 @@ async fn get_tools_200() {
             "name": "pop_import_rows",
             "await_user_input": false,
             "records_calibration": false,
-            "description": "Drain the rows this import holds: returns everything deferred so far, oldest first, and clears the queue. Takes no input - call it with {} whenever you are ready to review and settle the held rows; this is the natural way to work an import back to a clean queue.",
-            "input_schema": {"properties":{},"required":[],"type":"object"},
+            "description": "Drain the rows this import holds: removes and returns up to `count` of the deferred rows, oldest first. Call it with a positive-integer `count` whenever you are ready to review and settle the held rows; any rows beyond `count` stay queued for the next pop, and popping an empty queue returns an empty rows array - this is the natural way to work an import back to a clean queue.",
+            "input_schema": {"properties":{"count":{"description":"Required. How many held rows to pop: a positive integer; removes and returns at most this many rows (oldest first), the remainder stays queued for the next pop.","type":"integer"}},"required":["count"],"type":"object"},
         }),
     );
 

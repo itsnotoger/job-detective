@@ -94,7 +94,7 @@ async fn defer_pop_round_trip_within_one_run() {
     let marker = tool_calls_payload(&[
         ("defer_import_rows", defer_input("first hold", "raw wire row 1")),
         ("defer_import_rows", defer_input("second hold", "raw wire row 2")),
-        ("pop_import_rows", json!({})),
+        ("pop_import_rows", json!({"count": 2})),
     ]);
     let forest = forest
         .grow(
@@ -149,12 +149,67 @@ async fn defer_pop_round_trip_within_one_run() {
 }
 
 #[tokio::test]
+async fn pop_count_limits_the_drain() {
+    let forest = Forest::fresh().await;
+    let pool = get_db_pool().await;
+
+    let marker = tool_calls_payload(&[
+        ("defer_import_rows", defer_input("first hold", "raw wire row 1")),
+        ("defer_import_rows", defer_input("second hold", "raw wire row 2")),
+        ("defer_import_rows", defer_input("third hold", "raw wire row 3")),
+        ("pop_import_rows", json!({"count": 2})),
+        ("pop_import_rows", json!({"count": 5})),
+        ("pop_import_rows", json!({"count": 1})),
+    ]);
+    let forest = forest
+        .grow(
+            TreeSpec::new("Pop Count Semantics")
+                .root_user(marker)
+                .root_assy("mock tool_calls result: echoed")
+                .root_tools(["defer_import_rows", "pop_import_rows"]),
+        )
+        .await;
+
+    let conv_id = forest.first_conv_id();
+    let conv = conv_value(&forest).await;
+    let results = tool_result_blocks(&conv);
+    assert_eq!(results.len(), 6, "one tool_result per scripted call");
+    let parsed: Vec<Value> = results
+        .iter()
+        .map(|b| b["content"].as_str().expect("tool_result content"))
+        .map(|content| serde_json::from_str(content).expect("every defer-family result is JSON"))
+        .collect();
+    assert_eq!(parsed[0], json!({"held": 1}), "the first push result is the bare held count");
+    assert_eq!(parsed[1], json!({"held": 2}), "the second push result stacks on the first");
+    assert_eq!(parsed[2], json!({"held": 3}), "the third push result stacks again");
+
+    let rows1 = parsed[3]["rows"].as_array().expect("the first pop result carries the rows array");
+    assert_eq!(rows1.len(), 2, "the pop removes at most `count` rows: {}", parsed[3]);
+    let rows2 = parsed[4]["rows"].as_array().expect("the second pop result carries the rows array");
+    assert_eq!(rows2.len(), 1, "a count larger than the queue drains exactly the remainder: {}", parsed[4]);
+    assert_eq!(parsed[5], json!({"rows": []}), "the drained queue pops empty");
+
+    let mut reasons: Vec<&str> = rows1.iter().chain(rows2.iter()).filter_map(|r| r["reason"].as_str()).collect();
+    reasons.sort();
+    assert_eq!(
+        reasons,
+        ["first hold", "second hold", "third hold"],
+        "the two pops together return exactly the three held rows"
+    );
+    for row in rows1.iter().chain(rows2.iter()) {
+        assert!(row.get("id").is_none(), "pop rows carry no id - the model pops the queue, not a row: {row}");
+    }
+
+    assert_eq!(count_deferred(&pool, &conv_id).await, 0, "the queue drains completely - no orphan held rows");
+}
+
+#[tokio::test]
 async fn defer_rows_are_conversation_scoped() {
     let forest = Forest::fresh().await;
     let pool = get_db_pool().await;
 
     let defer_marker = tool_calls_payload(&[("defer_import_rows", defer_input("scoped hold", "raw wire row"))]);
-    let pop_marker = tool_calls_payload(&[("pop_import_rows", json!({}))]);
+    let pop_marker = tool_calls_payload(&[("pop_import_rows", json!({"count": 1}))]);
 
     let forest = forest
         .grow(
@@ -245,8 +300,9 @@ async fn defer_rejections_are_exhaustive_and_loud() {
         .await;
 
     let pop_conv = conv_value_by_label(&forest, "Defer Rej Pop Keys").await;
-    assert_loud_error(&pop_conv, "pop_import_rows: input rejected (1 problem(s))");
-    assert_loud_error(&pop_conv, "pop_import_rows takes no input - unexpected key(s): reason, payload");
+    assert_loud_error(&pop_conv, "pop_import_rows: input rejected (2 problem(s))");
+    assert_loud_error(&pop_conv, "unknown input key(s): reason, payload - accepted top-level keys: count");
+    assert_loud_error(&pop_conv, "`count` is required and must be a positive integer");
 
     let unknown_conv = conv_value_by_label(&forest, "Defer Rej Unknown Key").await;
     assert_loud_error(&unknown_conv, "defer_import_rows: input rejected (2 problem(s))");
