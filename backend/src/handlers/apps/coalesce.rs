@@ -272,21 +272,22 @@ pub fn coalesce_import_input(input: &Value) -> CoalescedRow {
         }
     };
 
-    let note = match map.get("note") {
+    let activity_log_entry = match map.get("activity_log_entry") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) if s.trim().is_empty() => {
-            rejections.push("note must not be blank: omit it instead of sending an empty string".to_string());
+            rejections
+                .push("activity_log_entry must not be blank: omit it instead of sending an empty string".to_string());
             None
         }
         Some(Value::String(s)) => Some(s.clone()),
         Some(other) => {
-            rejections.push(format!("note expects a string, got {}", json_type_name(other)));
+            rejections.push(format!("activity_log_entry expects a string, got {}", json_type_name(other)));
             None
         }
     };
 
     for (group_name, group_value) in map {
-        if group_name == "note" {
+        if group_name == "activity_log_entry" {
             continue;
         }
         if !is_known_group(group_name) {
@@ -349,8 +350,8 @@ pub fn coalesce_import_input(input: &Value) -> CoalescedRow {
     }
 
     clamp_created_at_to_applied(&mut row, &mut events);
-    if let Some(note) = note {
-        row.insert("note".to_string(), Value::String(note));
+    if let Some(activity_log_entry) = activity_log_entry {
+        row.insert("activity_log_entry".to_string(), Value::String(activity_log_entry));
     }
 
     CoalescedRow { row: Value::Object(row), events, rejections }
@@ -695,23 +696,27 @@ mod tests {
     }
 
     #[test]
-    fn note_passes_through_raw_while_blank_or_typed_values_reject() {
-        let out = coalesce(json!({ "note": "  found via referral  " }));
+    fn activity_log_entry_passes_through_raw_while_blank_or_typed_values_reject() {
+        let out = coalesce(json!({ "activity_log_entry": "  found via referral  " }));
         assert!(out.rejections.is_empty(), "{:?}", out.rejections);
-        assert_eq!(out.row["note"], json!("  found via referral  "));
+        assert_eq!(out.row["activity_log_entry"], json!("  found via referral  "));
         assert!(out.events.is_empty());
 
-        let out = coalesce(json!({ "note": "   " }));
+        let out = coalesce(json!({ "activity_log_entry": "   " }));
         assert_eq!(out.rejections.len(), 1, "{:?}", out.rejections);
-        assert!(out.rejections[0].contains("note must not be blank"), "{}", out.rejections[0]);
+        assert!(out.rejections[0].contains("activity_log_entry must not be blank"), "{}", out.rejections[0]);
 
-        let out = coalesce(json!({ "note": 5 }));
+        let out = coalesce(json!({ "activity_log_entry": 5 }));
         assert_eq!(out.rejections.len(), 1, "{:?}", out.rejections);
-        assert!(out.rejections[0].contains("note expects a string, got a number"), "{}", out.rejections[0]);
+        assert!(
+            out.rejections[0].contains("activity_log_entry expects a string, got a number"),
+            "{}",
+            out.rejections[0]
+        );
 
-        let out = coalesce(json!({ "note": null, "identity_class": { "company_name": "Note Co" } }));
+        let out = coalesce(json!({ "activity_log_entry": null, "identity_class": { "company_name": "Note Co" } }));
         assert!(out.rejections.is_empty(), "{:?}", out.rejections);
-        assert!(out.row.get("note").is_none(), "{:?}", out.row);
+        assert!(out.row.get("activity_log_entry").is_none(), "{:?}", out.row);
     }
 
     #[test]

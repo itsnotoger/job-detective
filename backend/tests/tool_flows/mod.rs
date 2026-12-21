@@ -131,7 +131,7 @@ async fn progress_outcome_closes_and_stamps_the_trail() {
     let app_id = forest.seed_app(AppSeed::new("Flow Close Co")).await;
     let marker = mock::app_write(
         "update_progress",
-        &json!({ "application_id": app_id, "note": "Rejection arrived", "outcome": "rejected" }),
+        &json!({ "application_id": app_id, "activity_log_entry": "Rejection arrived", "outcome": "rejected" }),
     );
     let forest = forest
         .grow(
@@ -164,7 +164,7 @@ async fn progress_reopen_preserves_the_prior_outcome() {
     let app_id = forest.seed_app(AppSeed::new("Flow Reopen Co").action_state("closed").outcome("rejected")).await;
     let marker = mock::app_write(
         "update_progress",
-        &json!({ "application_id": app_id, "note": "They actually replied", "action_state": "reopened" }),
+        &json!({ "application_id": app_id, "activity_log_entry": "They actually replied", "action_state": "reopened" }),
     );
     let forest = forest
         .grow(
@@ -192,7 +192,7 @@ async fn progress_reopen_without_outcome_is_loud() {
     let app_id = forest.seed_app(AppSeed::new("Flow NoOutcome Co")).await;
     let marker = mock::app_write(
         "update_progress",
-        &json!({ "application_id": app_id, "note": "Reopen probe", "action_state": "reopened" }),
+        &json!({ "application_id": app_id, "activity_log_entry": "Reopen probe", "action_state": "reopened" }),
     );
     let forest = forest
         .grow(
@@ -216,7 +216,7 @@ async fn progress_close_without_outcome_is_loud() {
     let app_id = forest.seed_app(AppSeed::new("Flow CloseLoud Co")).await;
     let marker = mock::app_write(
         "update_progress",
-        &json!({ "application_id": app_id, "note": "Close probe", "action_state": "closed" }),
+        &json!({ "application_id": app_id, "activity_log_entry": "Close probe", "action_state": "closed" }),
     );
     let forest = forest
         .grow(
@@ -240,7 +240,7 @@ async fn progress_live_state_forces_outcome_null() {
     let app_id = forest.seed_app(AppSeed::new("Flow Live Co").action_state("closed").outcome("rejected")).await;
     let marker = mock::app_write(
         "update_progress",
-        &json!({ "application_id": app_id, "note": "They replied after all", "action_state": "our_turn" }),
+        &json!({ "application_id": app_id, "activity_log_entry": "They replied after all", "action_state": "our_turn" }),
     );
     let forest = forest
         .grow(
@@ -322,7 +322,7 @@ async fn update_progress_unknown_field_is_loudly_rejected() {
     let app_id = forest.seed_app(AppSeed::new("Flow Unknown Co")).await;
     let marker = mock::app_write(
         "update_progress",
-        &json!({ "application_id": app_id, "note": "probe", "company_name": "Sneaky Co" }),
+        &json!({ "application_id": app_id, "activity_log_entry": "probe", "company_name": "Sneaky Co" }),
     );
     let forest = forest
         .grow(

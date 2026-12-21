@@ -56,9 +56,10 @@ pub async fn apply_progress_update<'e, E: Executor<'e, Database = sqlx::Sqlite>>
     row: &Application,
     u: &ProgressUpdate,
 ) -> AppResult<Option<String>> {
-    if u.note.trim().is_empty() {
+    if u.activity_log_entry.trim().is_empty() {
         return Err(AppError::ValidationError(
-            "update_progress requires a non-empty `note` — every call leaves a dated activity_log trail".to_string(),
+            "update_progress requires a non-empty `activity_log_entry` — every call leaves a dated activity_log trail"
+                .to_string(),
         ));
     }
     if let Some(delta) = u.trial_minutes_spent {
@@ -130,7 +131,8 @@ pub async fn apply_progress_update<'e, E: Executor<'e, Database = sqlx::Sqlite>>
         None => row.trial_effort_minutes,
     };
 
-    let final_activity_log = append_log_line(row.activity_log.as_deref(), &format!("[{today}] {}", u.note));
+    let final_activity_log =
+        append_log_line(row.activity_log.as_deref(), &format!("[{today}] {}", u.activity_log_entry));
 
     let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new("UPDATE applications SET ");
     qb.push("action_state = ").push_bind(final_action_state);
@@ -201,10 +203,10 @@ pub async fn apply_job_details_edit<'e, E: Executor<'e, Database = sqlx::Sqlite>
     row: &Application,
     e: &JobDetailsEdit,
 ) -> AppResult<usize> {
-    if let Some(note) = &e.note {
-        if note.trim().is_empty() {
+    if let Some(activity_log_entry) = &e.activity_log_entry {
+        if activity_log_entry.trim().is_empty() {
             return Err(AppError::ValidationError(
-                "edit_job_details: `note` must be non-empty when supplied — a blank line leaves no meaningful trail"
+                "edit_job_details: `activity_log_entry` must be non-empty when supplied — a blank line leaves no meaningful trail"
                     .to_string(),
             ));
         }
@@ -241,13 +243,13 @@ pub async fn apply_job_details_edit<'e, E: Executor<'e, Database = sqlx::Sqlite>
     push_clearable!("job_posting_url", e.job_posting_url);
     push_clearable!("date_posted", e.date_posted);
 
-    if let Some(note) = &e.note {
+    if let Some(activity_log_entry) = &e.activity_log_entry {
         if fields_updated > 0 {
             qb.push(", ");
         }
         let today = today();
         qb.push("activity_log = ")
-            .push_bind(append_log_line(row.activity_log.as_deref(), &format!("[{today}] {note}")));
+            .push_bind(append_log_line(row.activity_log.as_deref(), &format!("[{today}] {activity_log_entry}")));
         qb.push(", date_last_activity = ").push_bind(today);
         fields_updated += 1;
     }

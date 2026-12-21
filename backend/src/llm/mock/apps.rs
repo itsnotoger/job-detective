@@ -132,7 +132,7 @@ pub(crate) async fn apps_gate(
                     blocks.push(ContentBlock::ToolUse {
                         id: "mock_tu_1".to_string(),
                         name: "update_progress".to_string(),
-                        input: json!({ "application_id": uuid, "note": "mock progress note", "verdict_score": 8 }),
+                        input: json!({ "application_id": uuid, "activity_log_entry": "mock progress note", "verdict_score": 8 }),
                     });
                     return Ok(Some(LlmAssistantTurn::with_derived_stop_reason(blocks)));
                 }
@@ -512,7 +512,7 @@ pub(crate) async fn apps_gate(
                     blocks.push(ContentBlock::ToolUse {
                         id: "mock_tu_2".to_string(),
                         name: "update_progress".to_string(),
-                        input: json!({ "application_id": uuid, "note": "mock touch note", "verdict_score": 8 }),
+                        input: json!({ "application_id": uuid, "activity_log_entry": "mock touch note", "verdict_score": 8 }),
                     });
                 } else {
                     blocks.push(ContentBlock::Text { text: "mock app touch: run ended".to_string() });
@@ -543,7 +543,7 @@ pub(crate) async fn apps_gate(
                     blocks.push(ContentBlock::ToolUse {
                         id: "mock_tu_2".to_string(),
                         name: "update_progress".to_string(),
-                        input: json!({ "application_id": uuid, "note": "mock take note", "verdict_score": 8 }),
+                        input: json!({ "application_id": uuid, "activity_log_entry": "mock take note", "verdict_score": 8 }),
                     });
                 } else {
                     blocks.push(ContentBlock::Text { text: "mock app take: run ended".to_string() });

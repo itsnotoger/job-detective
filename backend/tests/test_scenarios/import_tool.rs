@@ -752,7 +752,7 @@ async fn test_import_created_at_without_applied_falls_back_to_now() {
 }
 
 #[tokio::test]
-async fn test_import_note_lands_dated_below_the_import_seed() {
+async fn test_import_activity_log_entry_lands_dated_below_the_import_seed() {
     let forest = Forest::fresh().await;
     let pre = application_ids(&forest).await;
     let wire = json!({
@@ -763,7 +763,7 @@ async fn test_import_note_lands_dated_below_the_import_seed() {
         "journey": {
             "action_state": "to_apply",
         },
-        "note": "referred by a colleague",
+        "activity_log_entry": "referred by a colleague",
     });
     let forest = forest
         .grow(

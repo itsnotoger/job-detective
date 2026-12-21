@@ -51,8 +51,8 @@ pub async fn import_application_row(
         .or(journey.and_then(|g| g.date_applied.as_deref()))
         .unwrap_or(&now_stamp);
     let date_last_activity = stamps.and_then(|g| g.date_last_activity.as_deref()).unwrap_or(&today_stamp);
-    let activity_log = match fields.note.as_deref() {
-        Some(note) => format!("[{today_stamp}] imported\n[{today_stamp}] {note}"),
+    let activity_log = match fields.activity_log_entry.as_deref() {
+        Some(activity_log_entry) => format!("[{today_stamp}] imported\n[{today_stamp}] {activity_log_entry}"),
         None => format!("[{today_stamp}] imported"),
     };
 

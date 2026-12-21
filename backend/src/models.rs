@@ -147,7 +147,7 @@ pub struct ImportApplicationInput {
     #[serde(default)]
     pub stamps: Option<ImportStamps>,
     #[serde(default)]
-    pub note: Option<String>,
+    pub activity_log_entry: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -298,7 +298,7 @@ pub struct StageUpdate {
 #[serde(deny_unknown_fields)]
 pub struct ProgressUpdate {
     pub application_id: String,
-    pub note: String,
+    pub activity_log_entry: String,
     pub action_state: Option<String>,
     pub next_action: Option<String>,
     pub date_applied: Option<String>,
@@ -329,7 +329,7 @@ pub struct ProgressUpdate {
 #[serde(deny_unknown_fields)]
 pub struct JobDetailsEdit {
     pub application_id: String,
-    pub note: Option<String>,
+    pub activity_log_entry: Option<String>,
     #[serde(default, deserialize_with = "wrap_some")]
     pub normalized_role: Option<Option<String>>,
     #[serde(default, deserialize_with = "wrap_some")]

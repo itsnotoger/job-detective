@@ -187,7 +187,7 @@ async fn update_guard_blocks_blind_write() {
     assert_eq!(tu2_block["name"], json!("update_progress"), "the stale model writes without re-fetching: {tu2_block}");
     assert_eq!(
         tu2_block["input"],
-        json!({ "application_id": app_id, "note": "mock progress note", "verdict_score": 8 }),
+        json!({ "application_id": app_id, "activity_log_entry": "mock progress note", "verdict_score": 8 }),
         "the blind write targets the stale application: {tu2_block}"
     );
     let tu2_id = tu2_block["id"].as_str().expect("the ToolUse block carries an id").to_string();
@@ -315,7 +315,7 @@ async fn update_guard_passes_after_refetch() {
     assert_eq!(write_tu["name"], json!("update_progress"), "the second tool call is the write: {write_tu}");
     assert_eq!(
         write_tu["input"],
-        json!({ "application_id": app_id, "note": "mock progress note", "verdict_score": 8 }),
+        json!({ "application_id": app_id, "activity_log_entry": "mock progress note", "verdict_score": 8 }),
         "the write targets the application with the intended field: {write_tu}"
     );
 

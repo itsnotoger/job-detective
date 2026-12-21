@@ -70,10 +70,10 @@ async fn execute_tool_validation_guards_reject_malformed_inputs() {
         ("get_application", serde_json::json!({}), "get_application requires a string `id`"),
         ("get_application", serde_json::json!({"id": 42}), "get_application requires a string `id`"),
         ("update_progress", serde_json::json!({}), "missing field `application_id`"),
-        ("update_progress", serde_json::json!({"application_id": "a"}), "missing field `note`"),
+        ("update_progress", serde_json::json!({"application_id": "a"}), "missing field `activity_log_entry`"),
         (
             "update_progress",
-            serde_json::json!({"application_id": "a", "note": "n", "company_name": "X"}),
+            serde_json::json!({"application_id": "a", "activity_log_entry": "n", "company_name": "X"}),
             "unknown field `company_name`",
         ),
         ("edit_job_details", serde_json::json!({}), "missing field `application_id`"),
@@ -1166,7 +1166,7 @@ async fn update_guard_blocks_a_never_observed_application() {
         &state,
         "test-model",
         "update_progress",
-        &serde_json::json!({ "application_id": "app-1", "note": "guard probe", "verdict_score": 9 }),
+        &serde_json::json!({ "application_id": "app-1", "activity_log_entry": "guard probe", "verdict_score": 9 }),
         &[],
         "conv-test",
     )
@@ -1196,7 +1196,7 @@ async fn update_guard_counts_the_create_marker_as_observation() {
         &state,
         "test-model",
         "update_progress",
-        &serde_json::json!({ "application_id": created_app.id, "note": "guard probe", "verdict_score": 4 }),
+        &serde_json::json!({ "application_id": created_app.id, "activity_log_entry": "guard probe", "verdict_score": 4 }),
         &input,
         "conv-test",
     )
@@ -1215,7 +1215,7 @@ async fn update_guard_treats_a_notice_line_as_not_observation() {
         &state,
         "test-model",
         "update_progress",
-        &serde_json::json!({ "application_id": "app-2", "note": "guard probe", "verdict_score": 6 }),
+        &serde_json::json!({ "application_id": "app-2", "activity_log_entry": "guard probe", "verdict_score": 6 }),
         &input,
         "conv-test",
     )
@@ -1240,7 +1240,7 @@ async fn update_guard_rejects_an_observed_revision_above_live() {
         &state,
         "test-model",
         "update_progress",
-        &serde_json::json!({ "application_id": "app-1", "note": "guard probe", "verdict_score": 9 }),
+        &serde_json::json!({ "application_id": "app-1", "activity_log_entry": "guard probe", "verdict_score": 9 }),
         &input,
         "conv-test",
     )
@@ -1264,7 +1264,7 @@ async fn update_guard_falls_through_for_an_unknown_id() {
         &state,
         "test-model",
         "update_progress",
-        &serde_json::json!({ "application_id": "ghost", "note": "guard probe" }),
+        &serde_json::json!({ "application_id": "ghost", "activity_log_entry": "guard probe" }),
         &[],
         "conv-test",
     )
@@ -1310,7 +1310,7 @@ async fn progress_outcome_forces_closed_and_clears_next_action() {
         1,
         serde_json::json!({
             "application_id": "app-1",
-            "note": "Rejection arrived",
+            "activity_log_entry": "Rejection arrived",
             "action_state": "our_turn",
             "outcome": "rejected",
             "rejection_reason_enum": "automated"
@@ -1346,7 +1346,7 @@ async fn progress_next_action_clear_is_loud_in_the_result() {
         "update_progress",
         &serde_json::json!({
             "application_id": "app-1",
-            "note": "Waiting on them now",
+            "activity_log_entry": "Waiting on them now",
             "action_state": "their_turn",
             "next_action": "Check back Friday"
         }),
@@ -1385,7 +1385,7 @@ async fn progress_next_action_clear_is_loud_when_only_the_row_carries_one() {
         "update_progress",
         &serde_json::json!({
             "application_id": "app-1",
-            "note": "Ghosted, moving on",
+            "activity_log_entry": "Ghosted, moving on",
             "outcome": "ghosted"
         }),
         &input,
@@ -1416,7 +1416,7 @@ async fn progress_close_without_any_next_action_is_quiet() {
         "update_progress",
         &serde_json::json!({
             "application_id": "app-1",
-            "note": "Ghosted, moving on",
+            "activity_log_entry": "Ghosted, moving on",
             "action_state": "closed",
             "outcome": "ghosted"
         }),
@@ -1452,7 +1452,7 @@ async fn progress_next_action_persistence_is_quiet() {
         "update_progress",
         &serde_json::json!({
             "application_id": "app-1",
-            "note": "Still on us",
+            "activity_log_entry": "Still on us",
             "action_state": "our_turn",
             "next_action": "Send follow-up draft"
         }),
@@ -1484,7 +1484,7 @@ async fn progress_reopen_preserves_prior_outcome() {
         "update_progress",
         "app-1",
         1,
-        serde_json::json!({ "application_id": "app-1", "note": "They actually replied", "action_state": "reopened" }),
+        serde_json::json!({ "application_id": "app-1", "activity_log_entry": "They actually replied", "action_state": "reopened" }),
     )
     .await
     .expect("reopen of a row with an outcome on record");
@@ -1505,7 +1505,7 @@ async fn progress_reopen_without_outcome_is_a_loud_error() {
         "update_progress",
         "app-1",
         1,
-        serde_json::json!({ "application_id": "app-1", "note": "Reopen probe", "action_state": "reopened" }),
+        serde_json::json!({ "application_id": "app-1", "activity_log_entry": "Reopen probe", "action_state": "reopened" }),
     )
     .await
     .unwrap_err();
@@ -1529,7 +1529,7 @@ async fn progress_close_without_outcome_is_a_loud_error() {
         "update_progress",
         "app-1",
         1,
-        serde_json::json!({ "application_id": "app-1", "note": "Close probe", "action_state": "closed" }),
+        serde_json::json!({ "application_id": "app-1", "activity_log_entry": "Close probe", "action_state": "closed" }),
     )
     .await
     .unwrap_err();
@@ -1556,7 +1556,7 @@ async fn progress_live_state_forces_outcome_null() {
         "update_progress",
         "app-1",
         1,
-        serde_json::json!({ "application_id": "app-1", "note": "They replied after all", "action_state": "our_turn" }),
+        serde_json::json!({ "application_id": "app-1", "activity_log_entry": "They replied after all", "action_state": "our_turn" }),
     )
     .await
     .expect("live-state transition");
@@ -1577,7 +1577,7 @@ async fn progress_call_without_evidence_does_not_auto_set_first_response() {
         "update_progress",
         "app-1",
         1,
-        serde_json::json!({ "application_id": "app-1", "note": "Applied today", "date_applied": "2026-12-15" }),
+        serde_json::json!({ "application_id": "app-1", "activity_log_entry": "Applied today", "date_applied": "2026-12-15" }),
     )
     .await
     .expect("valid progress call");
@@ -1601,7 +1601,7 @@ async fn progress_stage_updates_store_labels_directly_with_last_wins() {
         1,
         serde_json::json!({
             "application_id": "app-1",
-            "note": "Stages updated",
+            "activity_log_entry": "Stages updated",
             "stage_updates": [
                 { "stage": "screen", "status": "scheduled" },
                 { "stage": "interview_1", "status": "passed" },
@@ -1631,7 +1631,7 @@ async fn progress_unknown_stage_label_is_a_loud_error() {
         1,
         serde_json::json!({
             "application_id": "app-1",
-            "note": "Bad stage probe",
+            "activity_log_entry": "Bad stage probe",
             "stage_updates": [{ "stage": "phone_screen", "status": "scheduled" }]
         }),
     )
@@ -1657,7 +1657,7 @@ async fn progress_explicit_date_first_response_wins_over_the_predicate() {
         1,
         serde_json::json!({
             "application_id": "app-1",
-            "note": "Recruiter replied last week",
+            "activity_log_entry": "Recruiter replied last week",
             "stage_updates": [{ "stage": "screen", "status": "scheduled" }],
             "date_first_response": "2026-12-14"
         }),
@@ -1680,7 +1680,7 @@ async fn progress_note_appends_chronologically_across_calls() {
         "update_progress",
         "app-1",
         1,
-        serde_json::json!({ "application_id": "app-1", "note": "first" }),
+        serde_json::json!({ "application_id": "app-1", "activity_log_entry": "first" }),
     )
     .await
     .expect("first call");
@@ -1690,7 +1690,7 @@ async fn progress_note_appends_chronologically_across_calls() {
         "update_progress",
         "app-1",
         2,
-        serde_json::json!({ "application_id": "app-1", "note": "second" }),
+        serde_json::json!({ "application_id": "app-1", "activity_log_entry": "second" }),
     )
     .await
     .expect("second call");
@@ -1712,7 +1712,7 @@ async fn progress_sent_nudge_and_trial_increment_are_paired_counters() {
         1,
         serde_json::json!({
             "application_id": "app-1",
-            "note": "Nudged the recruiter",
+            "activity_log_entry": "Nudged the recruiter",
             "sent_nudge": true,
             "trial_minutes_spent": 30
         }),
@@ -1736,18 +1736,18 @@ async fn progress_pre_write_validation_rejections_leave_the_row_untouched() {
         "update_progress",
         "app-1",
         1,
-        serde_json::json!({ "application_id": "app-1", "note": "   " }),
+        serde_json::json!({ "application_id": "app-1", "activity_log_entry": "   " }),
     )
     .await
     .unwrap_err();
-    assert!(err.to_string().contains("non-empty `note`"), "{err}");
+    assert!(err.to_string().contains("non-empty `activity_log_entry`"), "{err}");
     let err = write_tool_record(
         &state,
         &mut tx,
         "update_progress",
         "app-1",
         1,
-        serde_json::json!({ "application_id": "app-1", "note": "probe", "trial_minutes_spent": -5 }),
+        serde_json::json!({ "application_id": "app-1", "activity_log_entry": "probe", "trial_minutes_spent": -5 }),
     )
     .await
     .unwrap_err();
@@ -1821,7 +1821,7 @@ async fn edit_job_details_note_appends_and_stamps_activity() {
         "edit_job_details",
         "app-1",
         1,
-        serde_json::json!({ "application_id": "app-1", "note": "corrected the location" }),
+        serde_json::json!({ "application_id": "app-1", "activity_log_entry": "corrected the location" }),
     )
     .await
     .expect("note-only edit");
