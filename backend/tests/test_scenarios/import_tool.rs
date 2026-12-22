@@ -479,6 +479,7 @@ async fn test_import_application_coalescer_hard_rejects_ambiguity() {
                             "company_name": "Reject Co",
                             "job_title": "Reject Role",
                             "seniority": "wizard",
+                            "bogus_leaf": 1,
                         },
                         "journey": {
                             "action_state": "to_apply",
@@ -496,11 +497,12 @@ async fn test_import_application_coalescer_hard_rejects_ambiguity() {
         .await;
 
     let conv = conv_value(&forest).await;
-    assert_loud_error(&conv, "import_application: input rejected (3 problem(s)):");
+    assert_loud_error(&conv, "import_application: input rejected (4 problem(s)):");
     assert_loud_error(&conv, "field 'seniority': value 'wizard' is not one of");
     assert_loud_error(&conv, "this enum has no catch-all, so the value is refused rather than guessed");
     assert_loud_error(&conv, "field 'date_posted': date '12/11/26' is an ambiguous numeric date");
     assert_loud_error(&conv, "unknown group 'bogus_field': the import wire shape is eight group objects");
+    assert_loud_error(&conv, "unknown field 'bogus_leaf' in group 'identity_class'");
 
     let linked = forest.linked_apps("Import Coalesce Reject").await;
     assert!(linked.is_empty(), "a hard-rejected import must not create a row, got: {linked:?}");
@@ -763,7 +765,9 @@ async fn test_import_activity_log_entry_lands_dated_below_the_import_seed() {
         "journey": {
             "action_state": "to_apply",
         },
-        "activity_log_entry": "referred by a colleague",
+        "stamps": {
+            "activity_log_entry": "referred by a colleague",
+        },
     });
     let forest = forest
         .grow(
@@ -831,4 +835,128 @@ async fn test_import_row_is_indistinguishable_from_create_row() {
     assert_eq!(create_row["stage_screen"], Value::Null);
     assert_eq!(import_row["outcome"], Value::Null);
     assert_eq!(create_row["outcome"], Value::Null);
+}
+
+#[tokio::test]
+async fn test_import_application_partial_payload_lands_a_real_row() {
+    let forest = Forest::fresh().await;
+    let pre = application_ids(&forest).await;
+    let forest = forest
+        .grow(
+            TreeSpec::new("Partial Ingest")
+                .root_user(mock::app_import(
+                    &json!({
+                        "identity_class": {
+                            "company_name": "Partial Co",
+                            "job_title": "Partial Role",
+                        },
+                        "journey": {
+                            "action_state": "to_apply",
+                        },
+                    })
+                    .to_string(),
+                ))
+                .root_assy("mock app import: run ended")
+                .root_tools(["import_application"]),
+        )
+        .await;
+
+    let created = grown_rows(&pre, &forest, "Partial Co").await;
+    assert_eq!(created.len(), 1, "the partial-payload ingest creates exactly one real row: {created:?}");
+    let mut forest = forest;
+    forest.push_cleanup_app(created[0].clone());
+
+    let conv = conv_value(&forest).await;
+    let results = tool_result_blocks(&conv);
+    assert_eq!(results.len(), 1, "exactly one tool_result: {results:?}");
+    let content = results[0]["content"].as_str().expect("the tool result carries its content string");
+    assert!(
+        content.starts_with(&format!("@@jd-app {} write observed:1", created[0])),
+        "the tool result returns the created id in its write-observation marker: {content}"
+    );
+
+    let row = app_row(&forest, &created[0]).await;
+    asserts::field(&row, "/company_name", &json!("Partial Co"));
+    asserts::field(&row, "/job_title", &json!("Partial Role"));
+    asserts::field(&row, "/action_state", &json!("to_apply"));
+    asserts::field(&row, "/revision", &json!(1));
+    asserts::field(&row, "/nudge_count", &json!(0));
+    assert_eq!(row["discovery_source"], Value::Null, "omitted groups stay NULL until enrichment");
+    assert_eq!(row["location"], Value::Null);
+    assert_eq!(row["verdict_score"], Value::Null);
+    assert_eq!(row["stage_screen"], Value::Null);
+}
+
+#[tokio::test]
+async fn test_import_application_created_ids_address_enrichment() {
+    let forest = Forest::fresh().await;
+    let pre = application_ids(&forest).await;
+    let forest = forest
+        .grow(
+            TreeSpec::new("Enrich Ingest")
+                .root_user(mock::app_import(
+                    &json!({
+                        "identity_class": {
+                            "company_name": "Enrich Co",
+                            "job_title": "Enrich Role",
+                        },
+                        "journey": {
+                            "action_state": "to_apply",
+                        },
+                    })
+                    .to_string(),
+                ))
+                .root_assy("mock app import: run ended")
+                .root_tools(["import_application"]),
+        )
+        .await;
+
+    let created = grown_rows(&pre, &forest, "Enrich Co").await;
+    assert_eq!(created.len(), 1, "the ingest creates exactly one row: {created:?}");
+    let app_id = created[0].clone();
+
+    let forest = forest
+        .grow(
+            TreeSpec::new("Enrich Progress")
+                .root_user(mock::app_write(
+                    "update_progress",
+                    &json!({
+                        "application_id": app_id.clone(),
+                        "activity_log_entry": "heard back from enrich co",
+                    }),
+                ))
+                .root_assy("mock app write: run ended")
+                .root_tools(["get_application", "update_progress"]),
+        )
+        .await;
+
+    let row = app_row(&forest, &app_id).await;
+    asserts::field(&row, "/revision", &json!(2));
+    let activity_log = row["activity_log"].as_str().expect("the activity_log trail");
+    assert!(
+        activity_log.contains("heard back from enrich co"),
+        "update_progress appended the entry addressed by the created id: {activity_log}"
+    );
+
+    let forest = forest
+        .grow(
+            TreeSpec::new("Enrich Details")
+                .root_user(mock::app_write(
+                    "edit_job_details",
+                    &json!({
+                        "application_id": app_id.clone(),
+                        "location": "Enrich City",
+                    }),
+                ))
+                .root_assy("mock app write: run ended")
+                .root_tools(["get_application", "edit_job_details"]),
+        )
+        .await;
+
+    let row = app_row(&forest, &app_id).await;
+    asserts::field(&row, "/revision", &json!(3));
+    asserts::field(&row, "/location", &json!("Enrich City"));
+
+    let mut forest = forest;
+    forest.push_cleanup_app(app_id);
 }

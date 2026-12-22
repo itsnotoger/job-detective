@@ -66,7 +66,7 @@ verify_schema() {
     local tables
     tables=$(sqlite3 "$db" "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;" 2>/dev/null || echo "")
 
-    for tbl in applications conversations conversation_messages import_deferred_rows; do
+    for tbl in applications conversations conversation_messages; do
         if echo "$tables" | grep -q "^${tbl}$"; then
             :
         else

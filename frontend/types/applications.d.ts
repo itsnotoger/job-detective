@@ -180,7 +180,6 @@ interface JDApplicationDeleteAllResponse {
 	status: "deleted";
 	applications_deleted: number;
 	links_removed: number;
-	held_rows_deleted: number;
 }
 
 interface JDJobConversationItem {

@@ -90,8 +90,8 @@ pub struct ApplicationInput {
     pub company_name: String,
     pub job_title: String,
     pub action_state: String,
-    // Optional only on the manual create path; the LLM create_application tool
-    // requires all 11 (presence-checked in tools.rs).
+    // Optional only on the manual create path; the create_application tool
+    // presence-checks its dossier fields in tools.rs (DOSSIER_FIELDS).
     #[serde(default)]
     pub verdict_score: Option<f64>,
     #[serde(default)]
@@ -114,7 +114,7 @@ pub struct ApplicationInput {
     pub location: Option<String>,
     #[serde(default)]
     pub job_description_text: Option<String>,
-    pub discovery_source: String,
+    pub discovery_source: Option<String>,
     pub outcome: Option<String>,
     pub industry: Option<String>,
     pub company_size: Option<String>,
@@ -146,8 +146,6 @@ pub struct ImportApplicationInput {
     pub assessment: Option<ImportAssessment>,
     #[serde(default)]
     pub stamps: Option<ImportStamps>,
-    #[serde(default)]
-    pub activity_log_entry: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -285,6 +283,8 @@ pub struct ImportStamps {
     pub nudge_count: Option<i64>,
     #[serde(default)]
     pub date_last_nudge: Option<String>,
+    #[serde(default)]
+    pub activity_log_entry: Option<String>,
 }
 
 #[derive(Deserialize)]

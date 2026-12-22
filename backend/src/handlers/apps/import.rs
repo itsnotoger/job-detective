@@ -3,8 +3,7 @@ use super::{fetch_application, tool_writes::today};
 use crate::db::AppState;
 use crate::error::{AppError, AppResult};
 use crate::models::ImportApplicationInput;
-use sqlx::sqlite::{SqliteConnection, SqliteTransaction};
-use sqlx::Connection;
+use sqlx::sqlite::SqliteConnection;
 
 pub async fn import_application_row(
     db: &mut SqliteConnection,
@@ -51,7 +50,7 @@ pub async fn import_application_row(
         .or(journey.and_then(|g| g.date_applied.as_deref()))
         .unwrap_or(&now_stamp);
     let date_last_activity = stamps.and_then(|g| g.date_last_activity.as_deref()).unwrap_or(&today_stamp);
-    let activity_log = match fields.activity_log_entry.as_deref() {
+    let activity_log = match stamps.and_then(|g| g.activity_log_entry.as_deref()) {
         Some(activity_log_entry) => format!("[{today_stamp}] imported\n[{today_stamp}] {activity_log_entry}"),
         None => format!("[{today_stamp}] imported"),
     };
@@ -150,255 +149,6 @@ pub async fn import_application_row(
             .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize application: {e}")))?,
     );
     Ok(parts.join("\n"))
-}
-
-pub async fn defer_import_rows(
-    db: &mut SqliteConnection,
-    conversation_id: &str,
-    input: &serde_json::Value,
-) -> AppResult<String> {
-    let mut tx = db.begin().await.map_err(AppError::DatabaseError)?;
-    let result = defer_rows(&mut tx, conversation_id, input).await;
-    match result {
-        Ok(out) => {
-            tx.commit().await.map_err(AppError::DatabaseError)?;
-            Ok(out)
-        }
-        Err(e) => Err(e),
-    }
-}
-
-pub async fn pop_import_rows(
-    db: &mut SqliteConnection,
-    conversation_id: &str,
-    input: &serde_json::Value,
-) -> AppResult<String> {
-    let mut tx = db.begin().await.map_err(AppError::DatabaseError)?;
-    let result = pop_rows(&mut tx, conversation_id, input).await;
-    match result {
-        Ok(out) => {
-            tx.commit().await.map_err(AppError::DatabaseError)?;
-            Ok(out)
-        }
-        Err(e) => Err(e),
-    }
-}
-
-async fn defer_rows(
-    tx: &mut SqliteTransaction<'_>,
-    conversation_id: &str,
-    input: &serde_json::Value,
-) -> AppResult<String> {
-    const ACCEPTED_KEYS: [&str; 2] = ["reason", "payload"];
-    let mut problems: Vec<String> = Vec::new();
-
-    if let serde_json::Value::Object(map) = input {
-        let unknown: Vec<&str> = map.keys().map(String::as_str).filter(|k| !ACCEPTED_KEYS.contains(k)).collect();
-        if !unknown.is_empty() {
-            problems.push(format!(
-                "unknown input key(s): {} - accepted top-level keys: {}",
-                unknown.join(", "),
-                ACCEPTED_KEYS.join(", ")
-            ));
-        }
-    } else {
-        problems.push(format!("defer_import_rows input must be a JSON object, got {}", type_name_of(input)));
-    }
-
-    let reason = match input.get("reason") {
-        None => {
-            problems.push("`reason` is required and must state why the row is uncertain".to_string());
-            None
-        }
-        Some(serde_json::Value::String(s)) if s.trim().is_empty() => {
-            problems.push("`reason` is required and must not be blank".to_string());
-            None
-        }
-        Some(serde_json::Value::String(s)) => Some(s.clone()),
-        Some(other) => {
-            problems.push(format!("`reason` must be a string, got {}", type_name_of(other)));
-            None
-        }
-    };
-
-    // payload shape: {row: <wire object>, source_row: string, uncertainties: [string]}
-    problems.extend(validate_defer_payload(input.get("payload")));
-    if !problems.is_empty() {
-        return Err(rejected("defer_import_rows", problems));
-    }
-
-    let reason = reason.expect("reason validated above");
-    let payload = input.get("payload").expect("payload validated above");
-    let id = uuid::Uuid::new_v4().to_string();
-    let created_at = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
-    // Generic bounds are not coercion sites, so bind the deref-coerced
-    // connection once and use it for every statement on this transaction.
-    let conn: &mut SqliteConnection = &mut *tx;
-    sqlx::query!(
-        "INSERT INTO import_deferred_rows (id, conversation_id, created_at, reason, payload) VALUES (?, ?, ?, ?, ?)",
-        id,
-        conversation_id,
-        created_at,
-        reason,
-        payload.to_string()
-    )
-    .execute(&mut *conn)
-    .await
-    .map_err(AppError::DatabaseError)?;
-
-    let held: i64 =
-        sqlx::query_scalar!("SELECT COUNT(*) FROM import_deferred_rows WHERE conversation_id = ?", conversation_id)
-            .fetch_one(&mut *conn)
-            .await
-            .map_err(AppError::DatabaseError)?;
-
-    serde_json::to_string(&serde_json::json!({
-        "held": held,
-    }))
-    .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize defer result: {e}")))
-}
-
-fn validate_defer_payload(payload: Option<&serde_json::Value>) -> Vec<String> {
-    const ACCEPTED_KEYS: [&str; 3] = ["row", "source_row", "uncertainties"];
-    let mut problems = Vec::new();
-    let Some(payload) = payload else {
-        problems.push("`payload` is required for defer".to_string());
-        return problems;
-    };
-    let Some(map) = payload.as_object() else {
-        problems.push(format!("`payload` must be an object, got {}", type_name_of(payload)));
-        return problems;
-    };
-    let unknown: Vec<&str> = map.keys().map(String::as_str).filter(|k| !ACCEPTED_KEYS.contains(k)).collect();
-    if !unknown.is_empty() {
-        problems.push(format!(
-            "payload has unknown key(s): {} - accepted payload keys: {}",
-            unknown.join(", "),
-            ACCEPTED_KEYS.join(", ")
-        ));
-    }
-    match map.get("row") {
-        None => {
-            problems.push("payload `row` is required and must be an object holding the raw wire fields".to_string())
-        }
-        Some(serde_json::Value::Object(_)) => {}
-        Some(other) => problems.push(format!("payload `row` must be an object, got {}", type_name_of(other))),
-    }
-    match map.get("source_row") {
-        None => problems.push("payload `source_row` is required and must be a non-blank string".to_string()),
-        Some(serde_json::Value::String(s)) if s.trim().is_empty() => {
-            problems.push("payload `source_row` is required and must not be blank".to_string())
-        }
-        Some(serde_json::Value::String(_)) => {}
-        Some(other) => problems.push(format!("payload `source_row` must be a string, got {}", type_name_of(other))),
-    }
-    match map.get("uncertainties") {
-        None => problems.push("payload `uncertainties` is required and must be an array of strings".to_string()),
-        Some(serde_json::Value::Array(items)) => {
-            for (i, item) in items.iter().enumerate() {
-                if !item.is_string() {
-                    problems.push(format!("payload `uncertainties[{i}]` must be a string, got {}", type_name_of(item)));
-                }
-            }
-        }
-        Some(other) => problems.push(format!("payload `uncertainties` must be an array, got {}", type_name_of(other))),
-    }
-    problems
-}
-
-async fn pop_rows(
-    tx: &mut SqliteTransaction<'_>,
-    conversation_id: &str,
-    input: &serde_json::Value,
-) -> AppResult<String> {
-    const ACCEPTED_KEYS: [&str; 1] = ["count"];
-    let mut problems: Vec<String> = Vec::new();
-    let mut count: Option<i64> = None;
-
-    if let serde_json::Value::Object(map) = input {
-        let unknown: Vec<&str> = map.keys().map(String::as_str).filter(|k| !ACCEPTED_KEYS.contains(k)).collect();
-        if !unknown.is_empty() {
-            problems.push(format!(
-                "unknown input key(s): {} - accepted top-level keys: {}",
-                unknown.join(", "),
-                ACCEPTED_KEYS.join(", ")
-            ));
-        }
-        match map.get("count") {
-            None => problems.push("`count` is required and must be a positive integer".to_string()),
-            Some(value) => match value.as_i64() {
-                Some(n) if n > 0 => count = Some(n),
-                Some(n) => problems.push(format!("`count` must be a positive integer, got {n}")),
-                None => problems.push(format!("`count` must be a positive integer, got {value}")),
-            },
-        }
-    } else {
-        problems.push(format!("pop_import_rows input must be a JSON object, got {}", type_name_of(input)));
-    }
-    if !problems.is_empty() {
-        return Err(rejected("pop_import_rows", problems));
-    }
-    let count = count.expect("count validated above");
-
-    #[derive(sqlx::FromRow)]
-    struct HeldRow {
-        id: String,
-        created_at: String,
-        reason: String,
-        payload: String,
-    }
-    let conn: &mut SqliteConnection = &mut *tx;
-    let held = sqlx::query_as!(
-        HeldRow,
-        "SELECT id, CAST(created_at AS TEXT) AS created_at, reason, payload FROM import_deferred_rows WHERE conversation_id = ? ORDER BY created_at, rowid LIMIT ?",
-        conversation_id,
-        count
-    )
-    .fetch_all(&mut *conn)
-    .await
-    .map_err(AppError::DatabaseError)?;
-
-    for row in &held {
-        sqlx::query!("DELETE FROM import_deferred_rows WHERE id = ?", row.id)
-            .execute(&mut *conn)
-            .await
-            .map_err(AppError::DatabaseError)?;
-    }
-
-    let mut rows = Vec::with_capacity(held.len());
-    for row in &held {
-        let payload: serde_json::Value = serde_json::from_str(&row.payload).map_err(|e| {
-            AppError::InternalError(anyhow::anyhow!("held row {} carries unparseable payload: {e}", row.id))
-        })?;
-        rows.push(serde_json::json!({
-            "created_at": row.created_at,
-            "reason": row.reason,
-            "payload": payload,
-        }));
-    }
-    serde_json::to_string(&serde_json::json!({
-        "rows": rows,
-    }))
-    .map_err(|e| AppError::InternalError(anyhow::anyhow!("serialize pop result: {e}")))
-}
-
-fn type_name_of(value: &serde_json::Value) -> &'static str {
-    match value {
-        serde_json::Value::Null => "null",
-        serde_json::Value::Bool(_) => "boolean",
-        serde_json::Value::Number(_) => "number",
-        serde_json::Value::String(_) => "string",
-        serde_json::Value::Array(_) => "array",
-        serde_json::Value::Object(_) => "object",
-    }
-}
-
-fn rejected(tool: &str, problems: Vec<String>) -> AppError {
-    AppError::ValidationError(format!(
-        "{tool}: input rejected ({} problem(s)):\n{}",
-        problems.len(),
-        problems.join("\n")
-    ))
 }
 
 const WALL_MARKERS: [&str; 6] =
@@ -668,8 +418,8 @@ pub fn declares_extractor_wall(text: &str) -> bool {
     value.trim_start().starts_with("true")
 }
 
-/// Deliberately minimal and uniform: embedding extractor output here would invite
-/// the import model to dwell on the wall instead of deferring the row and moving on
+/// Deliberately minimal and uniform: rich wall detail is retry-bait for the model
+/// driving the import; a terse error reads as terminal so the batch moves on
 /// (exception to the raw-errors policy).
 pub fn wall_error(status: Option<u16>) -> AppError {
     match status {

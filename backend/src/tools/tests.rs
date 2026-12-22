@@ -66,7 +66,7 @@ fn all_bags_flatten_to_the_registry_exactly_once() {
 async fn execute_tool_validation_guards_reject_malformed_inputs() {
     let state = test_state().await;
     let mut tx = tool_tx(&state).await;
-    let cases: [(&str, serde_json::Value, &str); 24] = [
+    let cases: [(&str, serde_json::Value, &str); 20] = [
         ("get_application", serde_json::json!({}), "get_application requires a string `id`"),
         ("get_application", serde_json::json!({"id": 42}), "get_application requires a string `id`"),
         ("update_progress", serde_json::json!({}), "missing field `application_id`"),
@@ -107,10 +107,6 @@ async fn execute_tool_validation_guards_reject_malformed_inputs() {
             "non-negative integer",
         ),
         ("get_question", serde_json::json!({}), "get_question requires a string `id`"),
-        ("pop_import_rows", serde_json::json!({}), "`count` is required and must be a positive integer"),
-        ("pop_import_rows", serde_json::json!({"count": "5"}), "`count` must be a positive integer, got \"5\""),
-        ("pop_import_rows", serde_json::json!({"count": 0}), "`count` must be a positive integer, got 0"),
-        ("pop_import_rows", serde_json::json!({"count": -3}), "`count` must be a positive integer, got -3"),
     ];
     for (tool, input, expected) in cases {
         let err = execute_tool(&mut tx, &state, "test-model", tool, &input, &[], "conv-test").await.unwrap_err();
@@ -182,136 +178,6 @@ async fn import_application_reports_coalesced_transformations() {
     assert!(out.contains("[coalesced] discovery_source: 'LinkedIn' -> 'linkedin' (enum-fold)"), "{out}");
     let app: Application = serde_json::from_str(out.lines().last().unwrap()).expect("record JSON");
     assert_eq!(app.discovery_source.as_deref(), Some("linkedin"));
-    drop(tx);
-}
-
-#[tokio::test]
-async fn defer_stores_rows_and_pop_consumes_them() {
-    let state = seeded_applications_state().await;
-    let mut tx = tool_tx(&state).await;
-    let err = execute_tool(
-        &mut tx,
-        &state,
-        "test-model",
-        "defer_import_rows",
-        &serde_json::json!({"bogus": 1}),
-        &[],
-        "conv-test",
-    )
-    .await
-    .unwrap_err();
-    assert!(matches!(err, AppError::ValidationError(_)), "{err}");
-    assert!(err.to_string().contains("input rejected (3 problem(s))"), "{err}");
-    assert!(err.to_string().contains("unknown input key(s): bogus"), "{err}");
-    assert!(
-        err.to_string().contains("accepted top-level keys: reason, payload"),
-        "the push input grammar is pinned: {err}"
-    );
-    assert!(err.to_string().contains("`reason` is required"), "{err}");
-    assert!(err.to_string().contains("`payload` is required for defer"), "{err}");
-
-    let held_row = serde_json::json!({
-        "identity_class": { "company_name": "Delta Inc", "job_title": "Delta Role" },
-        "journey": { "action_state": "to_apply" }
-    });
-    let push_input = |reason: &str| serde_json::json!({"reason": reason, "payload": {"row": held_row, "source_row": "sheet row 2", "uncertainties": ["outcome"]}});
-    let first = execute_tool(
-        &mut tx,
-        &state,
-        "test-model",
-        "defer_import_rows",
-        &push_input("missing outcome"),
-        &[],
-        "conv-test",
-    )
-    .await
-    .expect("first push succeeds");
-    let first: serde_json::Value = serde_json::from_str(&first).expect("push result JSON");
-    assert_eq!(first, serde_json::json!({"held": 1}), "the push result is the bare held count");
-    let second = execute_tool(
-        &mut tx,
-        &state,
-        "test-model",
-        "defer_import_rows",
-        &push_input("date ambiguous"),
-        &[],
-        "conv-test",
-    )
-    .await
-    .expect("second push succeeds");
-    let second: serde_json::Value = serde_json::from_str(&second).expect("push result JSON");
-    assert_eq!(second, serde_json::json!({"held": 2}));
-
-    let first_pop = execute_tool(
-        &mut tx,
-        &state,
-        "test-model",
-        "pop_import_rows",
-        &serde_json::json!({"count": 1}),
-        &[],
-        "conv-test",
-    )
-    .await
-    .expect("pop with count 1 succeeds");
-    let first_pop: serde_json::Value = serde_json::from_str(&first_pop).expect("pop result JSON");
-    let rows = first_pop["rows"].as_array().expect("rows array");
-    assert_eq!(rows.len(), 1, "the pop removes at most `count` rows: {first_pop}");
-    let first_reason = rows[0]["reason"].as_str().expect("pop rows carry their reason");
-    assert!(
-        ["date ambiguous", "missing outcome"].contains(&first_reason),
-        "the popped row is one of the two held rows: {first_pop}"
-    );
-    assert!(rows[0].get("id").is_none(), "pop rows carry no id - the model pops the queue, not a row: {:?}", rows[0]);
-    assert!(rows[0]["created_at"].as_str().is_some(), "pop rows carry created_at: {:?}", rows[0]);
-
-    let second_pop = execute_tool(
-        &mut tx,
-        &state,
-        "test-model",
-        "pop_import_rows",
-        &serde_json::json!({"count": 5}),
-        &[],
-        "conv-test",
-    )
-    .await
-    .expect("pop with a count larger than the queue succeeds");
-    let second_pop: serde_json::Value = serde_json::from_str(&second_pop).expect("pop result JSON");
-    let rows = second_pop["rows"].as_array().expect("rows array");
-    assert_eq!(rows.len(), 1, "a count larger than the queue drains exactly the remainder: {second_pop}");
-    let mut reasons =
-        vec![first_reason.to_string(), rows[0]["reason"].as_str().expect("pop rows carry their reason").to_string()];
-    reasons.sort();
-    assert_eq!(reasons, ["date ambiguous", "missing outcome"], "the two pops together return exactly the held rows");
-
-    let empty_pop = execute_tool(
-        &mut tx,
-        &state,
-        "test-model",
-        "pop_import_rows",
-        &serde_json::json!({"count": 1}),
-        &[],
-        "conv-test",
-    )
-    .await
-    .expect("pop against an empty queue succeeds");
-    let empty_pop: serde_json::Value = serde_json::from_str(&empty_pop).expect("pop result JSON");
-    assert_eq!(empty_pop, serde_json::json!({"rows": []}), "the drained queue pops empty");
-
-    let err = execute_tool(
-        &mut tx,
-        &state,
-        "test-model",
-        "pop_import_rows",
-        &serde_json::json!({"reason": "stray"}),
-        &[],
-        "conv-test",
-    )
-    .await
-    .unwrap_err();
-    assert!(matches!(err, AppError::ValidationError(_)), "{err}");
-    assert!(err.to_string().contains("pop_import_rows: input rejected (2 problem(s))"), "{err}");
-    assert!(err.to_string().contains("unknown input key(s): reason - accepted top-level keys: count"), "{err}");
-    assert!(err.to_string().contains("`count` is required and must be a positive integer"), "{err}");
     drop(tx);
 }
 
@@ -574,8 +440,8 @@ fn only_the_onboarding_bag_is_default_off() {
     names.sort();
     assert_eq!(
         names,
-        ["defer_import_rows", "discuss_import", "fetch", "import_application", "pop_import_rows"],
-        "the Onboarding bag holds exactly the 0171 import toolset"
+        ["discuss_import", "fetch", "import_application"],
+        "the Onboarding bag holds exactly the import toolset"
     );
     for bag in registry.iter().filter(|bag| bag.name != "Onboarding") {
         assert!(!bag.default_off, "bag {} ships all-on by default", bag.name);
@@ -1058,19 +924,6 @@ async fn seeded_applications_state() -> AppState {
     .execute(&db)
     .await
     .expect("failed to create the conversation_applications table");
-
-    sqlx::query(
-        "CREATE TABLE import_deferred_rows (
-                id TEXT PRIMARY KEY NOT NULL,
-                conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                reason TEXT NOT NULL,
-                payload TEXT NOT NULL
-            )",
-    )
-    .execute(&db)
-    .await
-    .expect("failed to create the import_deferred_rows table");
 
     type AppSeedRow<'a> = (&'a str, &'a str, &'a str, f64, &'a str, &'a str, i64);
     let rows: [AppSeedRow; 4] = [

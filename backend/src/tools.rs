@@ -229,9 +229,8 @@ pub async fn execute_tool(
         "create_application" => {
             let fields: crate::models::ApplicationInput = serde_json::from_value(input.clone())
                 .map_err(|e| AppError::ValidationError(format!("{name}: invalid input: {e}")))?;
-            const DOSSIER_FIELDS: [&str; 11] = [
+            const DOSSIER_FIELDS: [&str; 10] = [
                 "verdict_score",
-                "company_score",
                 "boilerplate",
                 "integrity",
                 "energy_draw",
@@ -263,8 +262,6 @@ pub async fn execute_tool(
             Ok(format!("{marker}\n{detail}"))
         }
         "import_application" => import::import_application_row(&mut *db, input, conversation_id).await,
-        "defer_import_rows" => import::defer_import_rows(&mut *db, conversation_id, input).await,
-        "pop_import_rows" => import::pop_import_rows(&mut *db, conversation_id, input).await,
         "fetch" => import::fetch(input, state, model_id).await,
         "update_progress" => {
             let update: ProgressUpdate = serde_json::from_value(input.clone())

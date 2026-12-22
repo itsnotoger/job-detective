@@ -61,7 +61,7 @@ const GROUPS: [(&str, &[&str]); 8] = [
         ],
     ),
     ("assessment", &["verdict_score", "company_score", "boilerplate", "integrity", "energy_draw"]),
-    ("stamps", &["created_at", "date_last_activity", "nudge_count", "date_last_nudge"]),
+    ("stamps", &["created_at", "date_last_activity", "nudge_count", "date_last_nudge", "activity_log_entry"]),
 ];
 
 fn is_known_group(name: &str) -> bool {
@@ -229,7 +229,8 @@ fn classify(field: &str) -> Option<FieldKind> {
         | "next_action"
         | "rejection_wording"
         | "offer_details"
-        | "interview_key_takeaway" => Some(FieldKind::FreeText),
+        | "interview_key_takeaway"
+        | "activity_log_entry" => Some(FieldKind::FreeText),
         _ => None,
     }
 }
@@ -272,24 +273,19 @@ pub fn coalesce_import_input(input: &Value) -> CoalescedRow {
         }
     };
 
-    let activity_log_entry = match map.get("activity_log_entry") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(s)) if s.trim().is_empty() => {
-            rejections
-                .push("activity_log_entry must not be blank: omit it instead of sending an empty string".to_string());
-            None
+    if let Some(entry) = map.get("stamps").and_then(|g| g.get("activity_log_entry")) {
+        match entry {
+            Value::String(s) if s.trim().is_empty() => {
+                rejections.push(
+                    "activity_log_entry must not be blank: omit it instead of sending an empty string".to_string(),
+                );
+            }
+            Value::String(_) | Value::Null => {}
+            other => rejections.push(format!("activity_log_entry expects a string, got {}", json_type_name(other))),
         }
-        Some(Value::String(s)) => Some(s.clone()),
-        Some(other) => {
-            rejections.push(format!("activity_log_entry expects a string, got {}", json_type_name(other)));
-            None
-        }
-    };
+    }
 
     for (group_name, group_value) in map {
-        if group_name == "activity_log_entry" {
-            continue;
-        }
         if !is_known_group(group_name) {
             rejections.push(format!(
                 "unknown group '{group_name}': the import wire shape is eight group objects - identity_class, posting, prep, journey, stages, ending_vibe, assessment, stamps; id, revision and activity_log are machine-managed and never accepted"
@@ -350,9 +346,6 @@ pub fn coalesce_import_input(input: &Value) -> CoalescedRow {
     }
 
     clamp_created_at_to_applied(&mut row, &mut events);
-    if let Some(activity_log_entry) = activity_log_entry {
-        row.insert("activity_log_entry".to_string(), Value::String(activity_log_entry));
-    }
 
     CoalescedRow { row: Value::Object(row), events, rejections }
 }
@@ -481,7 +474,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const WIRE_FIELDS: [&str; 48] = [
+    const WIRE_FIELDS: [&str; 49] = [
         "company_name",
         "job_title",
         "normalized_role",
@@ -530,6 +523,7 @@ mod tests {
         "date_last_activity",
         "nudge_count",
         "date_last_nudge",
+        "activity_log_entry",
     ];
 
     fn coalesce(input: serde_json::Value) -> CoalescedRow {
@@ -697,16 +691,16 @@ mod tests {
 
     #[test]
     fn activity_log_entry_passes_through_raw_while_blank_or_typed_values_reject() {
-        let out = coalesce(json!({ "activity_log_entry": "  found via referral  " }));
+        let out = coalesce(json!({ "stamps": { "activity_log_entry": "  found via referral  " } }));
         assert!(out.rejections.is_empty(), "{:?}", out.rejections);
-        assert_eq!(out.row["activity_log_entry"], json!("  found via referral  "));
+        assert_eq!(out.row["stamps"]["activity_log_entry"], json!("  found via referral  "));
         assert!(out.events.is_empty());
 
-        let out = coalesce(json!({ "activity_log_entry": "   " }));
+        let out = coalesce(json!({ "stamps": { "activity_log_entry": "   " } }));
         assert_eq!(out.rejections.len(), 1, "{:?}", out.rejections);
         assert!(out.rejections[0].contains("activity_log_entry must not be blank"), "{}", out.rejections[0]);
 
-        let out = coalesce(json!({ "activity_log_entry": 5 }));
+        let out = coalesce(json!({ "stamps": { "activity_log_entry": 5 } }));
         assert_eq!(out.rejections.len(), 1, "{:?}", out.rejections);
         assert!(
             out.rejections[0].contains("activity_log_entry expects a string, got a number"),
@@ -714,9 +708,11 @@ mod tests {
             out.rejections[0]
         );
 
-        let out = coalesce(json!({ "activity_log_entry": null, "identity_class": { "company_name": "Note Co" } }));
+        let out = coalesce(
+            json!({ "stamps": { "activity_log_entry": null }, "identity_class": { "company_name": "Note Co" } }),
+        );
         assert!(out.rejections.is_empty(), "{:?}", out.rejections);
-        assert!(out.row.get("activity_log_entry").is_none(), "{:?}", out.row);
+        assert_eq!(out.row["stamps"]["activity_log_entry"], json!(null));
     }
 
     #[test]
@@ -792,7 +788,7 @@ mod tests {
     }
 
     #[test]
-    fn classify_covers_exactly_the_48_field_wire_shape() {
+    fn classify_covers_exactly_the_49_field_wire_shape() {
         for field in WIRE_FIELDS {
             assert!(classify(field).is_some(), "{field} must be a wire field");
         }
@@ -813,7 +809,7 @@ mod tests {
         flattened.sort();
         let mut wire: Vec<&str> = WIRE_FIELDS.to_vec();
         wire.sort();
-        assert_eq!(flattened, wire, "GROUPS leaves must equal the 48 wire fields");
+        assert_eq!(flattened, wire, "GROUPS leaves must equal the 49 wire fields");
         for (group, _) in GROUPS {
             assert!(is_known_group(group), "{group} must be a known group");
             assert!(classify(group).is_none(), "{group} is a group name, not a wire field");

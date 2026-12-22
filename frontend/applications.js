@@ -961,45 +961,8 @@ async function handleAppsDeleteAll() {
 	const count = slot.items.length;
 	if (slot.listStatus === "pending" || count === 0) return;
 
-	let heldCount;
-	try {
-		const response = await jdFetch(api("/query"), {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				query: "SELECT COUNT(*) AS held_rows FROM import_deferred_rows",
-			}),
-		});
-		if (!response.ok) {
-			const errMsg = await extractErrorMessage(response);
-			slot.listStatus = "error";
-			slot.listError = `Pre-delete held-row count failed (HTTP ${response.status}): ${errMsg} — delete-all aborted.`;
-			renderApplicationsView();
-			return;
-		}
-		const data = /** @type {JDQueryResponse} */ (await response.json());
-		const first = Array.isArray(data.data) ? data.data[0] : undefined;
-		const held =
-			first && typeof first.held_rows === "number"
-				? first.held_rows
-				: undefined;
-		if (held === undefined) {
-			slot.listStatus = "error";
-			slot.listError = `Pre-delete held-row count returned an unexpected shape: ${JSON.stringify(data).slice(0, 500)} — delete-all aborted.`;
-			renderApplicationsView();
-			return;
-		}
-		heldCount = held;
-	} catch (err) {
-		const msg = err instanceof Error ? err.message : String(err);
-		slot.listStatus = "error";
-		slot.listError = `Pre-delete held-row count failed: ${msg} — delete-all aborted.`;
-		renderApplicationsView();
-		return;
-	}
-
 	const ok = confirm(
-		`Delete all ${count} application(s)?\n\nThis will remove:\n  - all ${count} application(s)\n  - every conversation link to them (the conversations themselves survive)\n  - all ${heldCount} held import row(s) (the deferred import table)\n\nThis cannot be undone.`,
+		`Delete all ${count} application(s)?\n\nThis will remove:\n  - all ${count} application(s)\n  - every conversation link to them (the conversations themselves survive)\n\nThis cannot be undone.`,
 	);
 	if (!ok) return;
 
@@ -1018,7 +981,7 @@ async function handleAppsDeleteAll() {
 		const data = /** @type {JDApplicationDeleteAllResponse} */ (
 			await response.json()
 		);
-		deleteNotice = `Deleted ${data.applications_deleted} application(s); the backend removed ${data.links_removed} link(s) and deleted ${data.held_rows_deleted} held import row(s).`;
+		deleteNotice = `Deleted ${data.applications_deleted} application(s); the backend removed ${data.links_removed} link(s).`;
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
 		slot.listStatus = "error";

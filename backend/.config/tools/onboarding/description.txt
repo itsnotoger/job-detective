@@ -1,1 +1,1 @@
-Onboard the user: import existing job applications into tracking. When fetch returns a raw error naming a CAPTCHA/anti-bot wall, DEFER that row (defer_import_rows) instead of sourcing its JD - do not retry-loop, do not attempt to solve or bypass the wall, and do not fabricate the JD.
+Onboard the user: import existing job applications into tracking.
