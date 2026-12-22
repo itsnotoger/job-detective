@@ -4,6 +4,9 @@
  * links jobs via its tools, the user soft-unlinks from the header.
  */
 
+const JOB_LINK_DISPLAY_CAP = 20;
+window.JOB_LINK_DISPLAY_CAP = JOB_LINK_DISPLAY_CAP;
+
 /**
  * @param {string} applicationId
  * @returns {string | null} the label, or null when the id is not in the cache.
@@ -87,7 +90,7 @@ async function updateConversationJobDisplay(applicationIds) {
 	}
 	await ensureApplicationsLoaded();
 	el.innerHTML = "";
-	for (const id of applicationIds) {
+	for (const id of applicationIds.slice(-JOB_LINK_DISPLAY_CAP)) {
 		const label = getApplicationLabel(id);
 		const chip = document.createElement("span");
 		chip.className = "conversation-job-chip";

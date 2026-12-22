@@ -1016,7 +1016,10 @@ function renderLinkedConvsList(listEl) {
 		listEl.appendChild(li);
 		return;
 	}
-	for (const conv of slot.linkedConvs) {
+	const rows = [...slot.linkedConvs].sort((a, b) =>
+		a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0,
+	);
+	for (const conv of rows.slice(0, JOB_LINK_DISPLAY_CAP)) {
 		const li = document.createElement("li");
 		li.className = "apps-conv-item";
 		const title =

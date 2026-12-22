@@ -45,10 +45,15 @@
 	font-weight: 600;
 	font-size: var(--jd-fs-xs);
 	vertical-align: middle;
+	max-width: 12rem;
 }
 
 .conversation-job-chip .chip-label {
 	cursor: pointer;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	min-width: 0;
 }
 
 .conversation-job-chip .chip-label:hover {
