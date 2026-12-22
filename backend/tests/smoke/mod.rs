@@ -226,7 +226,7 @@ async fn get_tools_200() {
                     "action_state": { "type": "string", "enum": ["to_apply", "our_turn", "their_turn", "closed", "reopened"], "description": "The lifecycle origin state. 'closed'/'reopened' require `outcome` in the same call." },
                     "outcome": { "type": ["string", "null"], "enum": ["offer_accepted", "offer_declined", "rejected", "withdrawn", "ghosted", null], "description": "Required when action_state is 'closed'/'reopened'; otherwise leave unset for a live application." },
                     "verdict_score": { "type": "number", "description": "Your aggregate apply-worthy verdict, 1.0-10.0 (one decimal convention). Revisable via update_progress." },
-                    "company_score": { "type": "number", "description": "Rating of the company itself (rating site or LLM estimate), 1.0-10.0. Create-only: no tool revises it later." },
+                    "company_score": { "type": ["number", "null"], "description": "Rating of the company itself (rating site or LLM estimate), 1.0-10.0. Create-only: no tool revises it later." },
                     "boilerplate": { "type": "string", "enum": ["low", "medium", "high"], "description": "Information density of the listing read (Part A): high = mostly boilerplate." },
                     "integrity": { "type": "string", "enum": ["performed", "mixed", "substantiated"], "description": "Substantiated-vs-performed values in the posting (Part B)." },
                     "energy_draw": { "type": "string", "enum": ["low", "medium", "high"], "description": "Cognitive-load draw of the role vs your background." },
@@ -236,7 +236,7 @@ async fn get_tools_200() {
                     "employment_type": { "type": "string", "enum": ["full_time", "part_time", "contract", "shift_temp"] },
                     "location": { "type": "string", "description": "City/region of the role." },
                     "job_description_text": { "type": "string", "description": "The full archived JD text — fetch or ask before creating; title-only tracking is impossible by design." },
-                    "discovery_source": { "type": "string", "enum": ["linkedin", "indeed", "company_site", "referral", "agency", "walk_in", "other"] },
+                    "discovery_source": { "type": ["string", "null"], "enum": ["linkedin", "indeed", "company_site", "referral", "agency", "walk_in", "other", null] },
                     "industry": { "type": ["string", "null"], "description": "Inferred industry of the company." },
                     "company_size": { "type": ["string", "null"], "enum": ["1-10", "11-50", "51-250", "251-1000", "1000+", "unknown", null] },
                     "applicants": { "type": ["integer", "null"], "description": "Applicant count as listed at discovery (birth snapshot)." },
@@ -435,7 +435,7 @@ async fn get_tools_200() {
     asserts::field(
         &value,
         "/bags/3/description",
-        &serde_json::json!("Onboard the user: import existing job applications into tracking. import_application writes structured data straight into the applications table - the row is real the moment it is written; what follows is incremental enrichment through application tooling toward the full application column structure. When fetch returns a raw error naming a CAPTCHA/anti-bot wall, do not retry-loop, do not attempt to solve or bypass the wall, and do not fabricate the JD."),
+        &serde_json::json!("Onboard the user: import existing job applications into tracking."),
     );
     let onboarding_tools = onboarding["tools"].as_array().expect("the Onboarding bag carries a tools array: {value}");
     assert_eq!(onboarding_tools.len(), 3, "the Onboarding bag holds exactly 3 tools: {value}");
