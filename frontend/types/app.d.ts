@@ -9,6 +9,7 @@ declare function updateToolToggles(): void;
 declare function setConnectivity(
 	status: "checking" | "ok" | "err",
 	detail: string,
+	tooltip: string,
 ): void;
 declare function setSendEnabled(enabled: boolean): void;
 /**
@@ -54,7 +55,11 @@ declare interface Window {
 	createNewConversation(): void;
 	resetConversationState(): void;
 	updateToolToggles(): void;
-	setConnectivity(status: "checking" | "ok" | "err", detail: string): void;
+	setConnectivity(
+		status: "checking" | "ok" | "err",
+		detail: string,
+		tooltip: string,
+	): void;
 	setMessageInputValue(value: string): void;
 	setSendEnabled(enabled: boolean): void;
 	switchView(

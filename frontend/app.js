@@ -77,8 +77,9 @@ function getActiveViewId() {
 /**
  * @param {"checking" | "ok" | "err"} status
  * @param {string} detail - human-readable status text.
+ * @param {string} tooltip
  */
-function setConnectivity(status, detail) {
+function setConnectivity(status, detail, tooltip) {
 	const el = /** @type {HTMLElement | null} */ (
 		document.getElementById("connectivity-status")
 	);
@@ -86,6 +87,7 @@ function setConnectivity(status, detail) {
 	if (!el || !text) return;
 	el.classList.remove("checking", "ok", "err");
 	el.classList.add(status);
+	el.title = tooltip;
 	text.textContent = detail;
 }
 window.setConnectivity = setConnectivity;
@@ -94,15 +96,13 @@ window.setConnectivity = setConnectivity;
  * @returns {Promise<JDConnectivityResult>}
  */
 async function checkConnectivity() {
-	setConnectivity("checking", "Checking…");
+	setConnectivity("checking", "Checking…", "");
 	try {
 		const response = await jdFetch(api("/"));
 		if (!response.ok) {
 			const errMsg = await extractErrorMessage(response);
-			setConnectivity(
-				"err",
-				`backend unreachable (HTTP ${response.status}: ${errMsg})`,
-			);
+			const detail = `backend unreachable (HTTP ${response.status}: ${errMsg})`;
+			setConnectivity("err", detail, detail);
 			return {
 				ok: false,
 				detail: `GET ${api("/")} — HTTP ${response.status}: ${errMsg}`,
@@ -112,17 +112,19 @@ async function checkConnectivity() {
 			await response.json()
 		);
 		if (data.status !== "ok") {
-			setConnectivity("err", `backend unhealthy: ${JSON.stringify(data)}`);
+			const detail = `backend unhealthy: ${JSON.stringify(data)}`;
+			setConnectivity("err", detail, detail);
 			return {
 				ok: false,
 				detail: `GET ${api("/")} — backend unhealthy: ${JSON.stringify(data)}`,
 			};
 		}
-		setConnectivity("ok", `Connected (${data.provider})`);
+		setConnectivity("ok", `Connected (${data.provider})`, JSON.stringify(data));
 		return { ok: true, provider: data.provider };
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
-		setConnectivity("err", `backend unreachable (${msg})`);
+		const detail = `backend unreachable (${msg})`;
+		setConnectivity("err", detail, detail);
 		return { ok: false, detail: `GET ${api("/")} — ${msg}` };
 	}
 }

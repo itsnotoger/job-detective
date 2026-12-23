@@ -69,16 +69,54 @@ function activeSetChanged(oldSet, newSet) {
 /** @type {boolean} */
 let pollChipErrShown = false;
 
+/** @type {number} */
+let pollChipWriteSeq = 0;
+
 /** @param {string} detail */
 function notePollChipFailure(detail) {
 	pollChipErrShown = true;
-	window.setConnectivity("err", detail);
+	pollChipWriteSeq++;
+	window.setConnectivity("err", detail, detail);
 }
 
-function notePollChipRecovery() {
+async function notePollChipRecovery() {
 	if (!pollChipErrShown) return;
 	pollChipErrShown = false;
-	window.setConnectivity("ok", "Backend connected");
+	const seqAtStart = pollChipWriteSeq;
+	let detail;
+	try {
+		const response = await jdFetch(window.api("/"));
+		if (!response.ok) {
+			const errMsg = await extractErrorMessage(response).catch(
+				() => `HTTP ${response.status}`,
+			);
+			detail = `HTTP ${response.status}: ${errMsg}`;
+		} else {
+			const data = await response.json();
+			if (
+				data &&
+				typeof data === "object" &&
+				/** @type {{ status?: unknown, provider?: unknown }} */ (data)
+					.status === "ok" &&
+				typeof (/** @type {{ provider?: unknown }} */ (data).provider) ===
+					"string"
+			) {
+				detail = `Connected (${/** @type {{ provider: string }} */ (data).provider})`;
+				if (pollChipWriteSeq !== seqAtStart) return;
+				window.setConnectivity("ok", detail, JSON.stringify(data));
+				return;
+			}
+			detail = `backend unhealthy: ${JSON.stringify(data)}`;
+		}
+	} catch (err) {
+		detail = err instanceof Error ? err.message : String(err);
+	}
+	if (pollChipWriteSeq !== seqAtStart) return;
+	window.setConnectivity(
+		"ok",
+		`Connected (provider unknown: ${detail})`,
+		detail,
+	);
 }
 
 async function pollOnce() {

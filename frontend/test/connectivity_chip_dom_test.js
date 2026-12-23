@@ -52,6 +52,9 @@ const questions = makeQuestions();
 
 let generationsPollFails = false;
 
+let healthProvider = "test";
+let healthFails = false;
+
 /**
  * @param {string | Request | URL} input
  * @param {RequestInit | undefined} init
@@ -72,7 +75,10 @@ globalThis.fetch = (input, init) => {
 	/** @type {unknown} */
 	let body;
 	if (path === "/") {
-		body = { status: "ok", provider: "test" };
+		if (healthFails) {
+			return Promise.reject(new TypeError("fetch failed"));
+		}
+		body = { status: "ok", provider: healthProvider };
 	} else if (path === "/models") {
 		body = { models: [{ id: "m1", name: "Test Model" }] };
 	} else if (path === "/tools") {
@@ -163,6 +169,18 @@ function assertChipText(el, expected) {
 }
 
 /**
+ * @param {HTMLElement} el
+ * @param {string} expected
+ */
+function assertChipTitle(el, expected) {
+	if (el.title !== expected) {
+		throw new Error(
+			`FAIL: chip title is ${JSON.stringify(el.title)}, expected ${JSON.stringify(expected)}`,
+		);
+	}
+}
+
+/**
  * @returns {{ chip: HTMLElement, text: HTMLElement }}
  */
 function chipEls() {
@@ -180,8 +198,13 @@ function chipEls() {
 }
 
 Deno.test("ok state: flat full string, wrap + staged-shrink layout invariants", () => {
-	window.setConnectivity("ok", "Connected (anthropic_compatible)");
+	window.setConnectivity(
+		"ok",
+		"Connected (anthropic_compatible)",
+		'{"status":"ok","provider":"anthropic_compatible"}',
+	);
 	const { chip, text } = chipEls();
+	assertChipTitle(chip, '{"status":"ok","provider":"anthropic_compatible"}');
 
 	if (!chip.classList.contains("ok"))
 		throw new Error(
@@ -270,8 +293,13 @@ Deno.test("ok state: flat full string, wrap + staged-shrink layout invariants", 
 });
 
 Deno.test("err state: the detail stays a single flat text node (no slice)", () => {
-	window.setConnectivity("err", "backend unreachable (HTTP 500: boom)");
+	window.setConnectivity(
+		"err",
+		"backend unreachable (HTTP 500: boom)",
+		"backend unreachable (HTTP 500: boom)",
+	);
 	const { chip, text } = chipEls();
+	assertChipTitle(chip, "backend unreachable (HTTP 500: boom)");
 
 	if (!chip.classList.contains("err"))
 		throw new Error(
@@ -294,8 +322,9 @@ Deno.test("err state: the detail stays a single flat text node (no slice)", () =
 });
 
 Deno.test("checking state: no suffix, the text stays a single flat line", () => {
-	window.setConnectivity("checking", "Checking…");
+	window.setConnectivity("checking", "Checking…", "");
 	const { chip, text } = chipEls();
+	assertChipTitle(chip, "");
 
 	if (!chip.classList.contains("checking"))
 		throw new Error(
@@ -312,9 +341,16 @@ Deno.test("checking state: no suffix, the text stays a single flat line", () => 
 		);
 });
 
-Deno.test("session-lifetime transition: poll failure flips the chip to err with raw detail; recovery flips it back to ok", async () => {
-	window.setConnectivity("ok", "Connected (test)");
+Deno.test("session-lifetime transition: poll failure flips the chip to err with raw detail; recovery re-polls health and labels the recovered chip with the CURRENT provider", async () => {
+	healthProvider = "test";
+	healthFails = false;
+	window.setConnectivity(
+		"ok",
+		"Connected (test)",
+		'{"status":"ok","provider":"test"}',
+	);
 	const { chip, text } = chipEls();
+	assertChipTitle(chip, '{"status":"ok","provider":"test"}');
 
 	await window.pollOnce();
 	assertChipText(text, "Connected (test)");
@@ -326,12 +362,48 @@ Deno.test("session-lifetime transition: poll failure flips the chip to err with 
 			`FAIL: a failed poll must flip the chip to err (classes: ${chip.className})`,
 		);
 	assertChipText(text, "backend unreachable (fetch failed)");
+	assertChipTitle(chip, "backend unreachable (fetch failed)");
 
+	healthProvider = "restarted";
 	generationsPollFails = false;
 	await window.pollOnce();
+	await new Promise((r) => setTimeout(r, 0));
 	if (!chip.classList.contains("ok"))
 		throw new Error(
 			`FAIL: a recovered poll must flip the chip back to ok (classes: ${chip.className})`,
 		);
-	assertChipText(text, "Backend connected");
+	assertChipText(text, "Connected (restarted)");
+	assertChipTitle(chip, '{"status":"ok","provider":"restarted"}');
+});
+
+Deno.test("recovery degradation: if the recovery health fetch fails, the chip degrades honestly (no silent stale provider)", async () => {
+	healthProvider = "test";
+	healthFails = false;
+	window.setConnectivity(
+		"ok",
+		"Connected (test)",
+		'{"status":"ok","provider":"test"}',
+	);
+	const { chip, text } = chipEls();
+
+	generationsPollFails = true;
+	await window.pollOnce();
+	if (!chip.classList.contains("err"))
+		throw new Error(
+			`FAIL: a failed poll must flip the chip to err (classes: ${chip.className})`,
+		);
+
+	generationsPollFails = false;
+	healthFails = true;
+	await window.pollOnce();
+	await new Promise((r) => setTimeout(r, 0));
+	if (!chip.classList.contains("ok"))
+		throw new Error(
+			`FAIL: a recovered poll must keep the chip ok (classes: ${chip.className})`,
+		);
+	assertChipText(text, "Connected (provider unknown: fetch failed)");
+	assertChipTitle(chip, "fetch failed");
+
+	healthFails = false;
+	healthProvider = "test";
 });
