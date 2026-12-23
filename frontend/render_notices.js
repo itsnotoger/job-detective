@@ -11,6 +11,7 @@ if (!messagesDiv) {
 	window.showTransientError = () => {};
 	window.showHint = () => {};
 	window.clearRunFailure = () => {};
+	window.clearRunFailureOnSuccess = () => {};
 	window.clearTransientSurfaces = () => {};
 	window.rerenderRunFailure = () => {};
 	window.registerTransientSurface = () => {};
@@ -420,6 +421,15 @@ function clearRunFailure(conversationId) {
 }
 
 /**
+ * @param {string} conversationId
+ */
+function clearRunFailureOnSuccess(conversationId) {
+	if (!(conversationId in JD.state.conversationErrors)) return;
+	delete JD.state.conversationErrors[conversationId];
+	window.renderConversationList();
+}
+
+/**
  * Call after syncConversation: the sync re-render wipes the DOM, so this
  * re-emit is the only way the failure bubble survives; forces record
  * viewed=true (no sidebar badge).
@@ -644,6 +654,7 @@ window.showRunFailure = showRunFailure;
 window.showTransientError = showTransientError;
 window.showHint = showHint;
 window.clearRunFailure = clearRunFailure;
+window.clearRunFailureOnSuccess = clearRunFailureOnSuccess;
 window.clearTransientSurfaces = clearTransientSurfaces;
 window.rerenderRunFailure = rerenderRunFailure;
 window.registerTransientSurface = registerTransientSurface;

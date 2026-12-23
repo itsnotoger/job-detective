@@ -60,6 +60,7 @@ declare function armHoldExpiry(convId: string): void;
  * @param conversationId
  */
 declare function clearRunFailure(conversationId: string): void;
+declare function clearRunFailureOnSuccess(conversationId: string): void;
 /**
  * @param conversationId
  */
@@ -96,6 +97,7 @@ declare interface Window {
 	clearTransientSurfaces(conversationId: string): void;
 	armHoldExpiry(convId: string): void;
 	clearRunFailure(conversationId: string): void;
+	clearRunFailureOnSuccess(conversationId: string): void;
 	rerenderRunFailure(conversationId: string): void;
 	registerTransientSurface(
 		conversationId: string | null,

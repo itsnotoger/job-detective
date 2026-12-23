@@ -283,6 +283,7 @@ async function continueRun(nodeId, preAnswers) {
 				},
 			)
 		);
+		clearRunFailureOnSuccess(data.conversation_id);
 		if (convIdInput.value === convId) {
 			JD.state.bvcv = data.branch_viewed_child_variant;
 			await window.persistViewNow(convId);

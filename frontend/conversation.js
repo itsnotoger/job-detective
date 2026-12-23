@@ -487,6 +487,7 @@ async function sendMessage(text, onDispatch) {
 			}
 		}
 
+		clearRunFailureOnSuccess(data.conversation_id);
 		await persistViewIfViewed(data.conversation_id);
 		await syncConversation(data.conversation_id);
 

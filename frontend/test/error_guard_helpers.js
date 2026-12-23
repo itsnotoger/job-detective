@@ -215,6 +215,26 @@ export function releaseHeldContinueStopped(seq) {
 	controller.close();
 }
 
+export function releaseHeldContinueComplete() {
+	const s = requireSt();
+	if (!s.heldContinue)
+		throw new Error("test: no held continue stream to release");
+	const controller = s.heldContinue;
+	s.heldContinue = null;
+	const encoder = new TextEncoder();
+	controller.enqueue(
+		encoder.encode(
+			`${JSON.stringify({
+				conversation_id: CONVA,
+				user_message_id: "u1",
+				branch_viewed_child_variant: {},
+				model_id: "m1",
+			})}\n`,
+		),
+	);
+	controller.close();
+}
+
 /**
  * @param {string} detail
  */

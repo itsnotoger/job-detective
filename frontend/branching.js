@@ -161,6 +161,7 @@ async function branchMessage(messageId) {
 			},
 		);
 
+		clearRunFailureOnSuccess(convId);
 		if (convIdInput.value === convId) {
 			await window.persistViewNow(convId);
 		}

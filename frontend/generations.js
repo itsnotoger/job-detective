@@ -284,6 +284,9 @@ async function attachStream(conversationId, watermark) {
 					line.type === "error" ||
 					line.type === undefined
 				) {
+					if (line.type === undefined) {
+						clearRunFailureOnSuccess(conversationId);
+					}
 					await onGenerationTerminal(conversationId, stream);
 					if (line.type === "error" && line.error) {
 						showRunFailure(conversationId, `Generation error:\n${line.error}`);
