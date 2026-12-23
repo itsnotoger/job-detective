@@ -50,6 +50,8 @@ function makeQuestions() {
 /** @type {Array<CalibrationQuestion>} */
 const questions = makeQuestions();
 
+let generationsPollFails = false;
+
 /**
  * @param {string | Request | URL} input
  * @param {RequestInit | undefined} init
@@ -80,6 +82,9 @@ globalThis.fetch = (input, init) => {
 	} else if (path === "/applications") {
 		body = [];
 	} else if (path === "/generations") {
+		if (generationsPollFails) {
+			return Promise.reject(new TypeError("fetch failed"));
+		}
 		body = { generations: [] };
 	} else if (path === "/user-background") {
 		body = {
@@ -143,6 +148,18 @@ function computedStyle(el) {
 			)
 		)
 	);
+}
+
+/**
+ * @param {HTMLElement} el
+ * @param {string} expected
+ */
+function assertChipText(el, expected) {
+	if (el.textContent !== expected) {
+		throw new Error(
+			`FAIL: chip text is ${JSON.stringify(el.textContent)}, expected ${JSON.stringify(expected)}`,
+		);
+	}
 }
 
 /**
@@ -293,4 +310,28 @@ Deno.test("checking state: no suffix, the text stays a single flat line", () => 
 		throw new Error(
 			`FAIL: flat text (got ${JSON.stringify(text.textContent)}, expected "Checking…")`,
 		);
+});
+
+Deno.test("session-lifetime transition: poll failure flips the chip to err with raw detail; recovery flips it back to ok", async () => {
+	window.setConnectivity("ok", "Connected (test)");
+	const { chip, text } = chipEls();
+
+	await window.pollOnce();
+	assertChipText(text, "Connected (test)");
+
+	generationsPollFails = true;
+	await window.pollOnce();
+	if (!chip.classList.contains("err"))
+		throw new Error(
+			`FAIL: a failed poll must flip the chip to err (classes: ${chip.className})`,
+		);
+	assertChipText(text, "backend unreachable (fetch failed)");
+
+	generationsPollFails = false;
+	await window.pollOnce();
+	if (!chip.classList.contains("ok"))
+		throw new Error(
+			`FAIL: a recovered poll must flip the chip back to ok (classes: ${chip.className})`,
+		);
+	assertChipText(text, "Backend connected");
 });

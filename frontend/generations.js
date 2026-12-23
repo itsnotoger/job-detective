@@ -66,12 +66,30 @@ function activeSetChanged(oldSet, newSet) {
 	return oldKeys.some((k) => !newKeySet.has(k));
 }
 
+/** @type {boolean} */
+let pollChipErrShown = false;
+
+/** @param {string} detail */
+function notePollChipFailure(detail) {
+	pollChipErrShown = true;
+	window.setConnectivity("err", detail);
+}
+
+function notePollChipRecovery() {
+	if (!pollChipErrShown) return;
+	pollChipErrShown = false;
+	window.setConnectivity("ok", "Backend connected");
+}
+
 async function pollOnce() {
 	let response;
 	try {
 		response = await jdFetch(window.api("/generations"));
 	} catch (err) {
 		recordRequestFailure("GET /generations", "network error", err, true);
+		notePollChipFailure(
+			`backend unreachable (${err instanceof Error ? err.message : String(err)})`,
+		);
 		return;
 	}
 	if (!response.ok) {
@@ -84,6 +102,9 @@ async function pollOnce() {
 			errMsg,
 			false,
 		);
+		notePollChipFailure(
+			`backend unreachable (HTTP ${response.status}: ${errMsg})`,
+		);
 		return;
 	}
 	let data;
@@ -91,9 +112,13 @@ async function pollOnce() {
 		data = await response.json();
 	} catch (err) {
 		recordRequestFailure("GET /generations", "non-JSON response", err, false);
+		notePollChipFailure(
+			`backend sent a non-JSON response (${err instanceof Error ? err.message : String(err)})`,
+		);
 		return;
 	}
 	recordRequestSuccess("GET /generations");
+	notePollChipRecovery();
 	const items =
 		data && Array.isArray(data.generations)
 			? /** @type {Array<{conversation_id: string, seq: number, anchor_node: string}>} */ (
