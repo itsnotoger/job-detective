@@ -395,7 +395,7 @@ function diffNames(actual, expected) {
 	return { missing, extra };
 }
 
-Deno.test("create form offers exactly the ApplicationInput dossier (25 fields, no retired ones)", () => {
+Deno.test("create form offers exactly the ApplicationInput dossier (no retired ones)", () => {
 	const names = controlNames("apps-create-form");
 	const { missing, extra } = diffNames(names, DOSSIER_FIELDS);
 	if (missing.length > 0 || extra.length > 0) {
@@ -435,7 +435,7 @@ Deno.test("edit form offers exactly the expected controls (ApplicationUpdate wir
 	const { missing, extra } = diffNames(names, UPDATE_FIELDS);
 	if (missing.length > 0 || extra.length > 0) {
 		throw new Error(
-			`FAIL: #apps-detail-edit-form drifted from its expected control set — missing: ${JSON.stringify(missing)}, extra: ${JSON.stringify(extra)}. The expanded PUT /applications/:id accepts all 45 tristate fields (absent = untouched, explicit null = clear, value = set) plus the append-only activity_note; the form also shows id/revision/activity_log as disabled-or-readonly context. The user must see everything the detail view shows.`,
+			`FAIL: #apps-detail-edit-form drifted from its expected control set — missing: ${JSON.stringify(missing)}, extra: ${JSON.stringify(extra)}. The expanded PUT /applications/:id accepts all tristate fields (absent = untouched, explicit null = clear, value = set) plus the append-only activity_note; the form also shows id/revision/activity_log as disabled-or-readonly context. The user must see everything the detail view shows.`,
 		);
 	}
 });
@@ -570,7 +570,7 @@ const DETAIL_COVERED_FIELDS = [
 	"energy_draw",
 ];
 
-Deno.test("detail view groups cover exactly the 51 application columns", () => {
+Deno.test("detail view groups cover exactly the application columns", () => {
 	const covered = [];
 	for (const group of window.APPS_DETAIL_GROUPS) {
 		for (const [, field] of group.fields) {
@@ -787,7 +787,7 @@ Deno.test("handleAppsSave: tristate wire + observed_revision write-guard handsha
 	slot.detailError = "";
 	slot.notice = "";
 
-	// The real entry point: fills all 45 controls from slot.detail (this is the
+	// The real entry point: fills all controls from slot.detail (this is the
 	// path that exercises the instanceof gating the harness exists to support).
 	openDetailEdit();
 
