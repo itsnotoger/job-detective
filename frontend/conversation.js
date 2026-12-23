@@ -496,6 +496,7 @@ async function sendMessage(text, onDispatch) {
 		return true;
 	} catch (err) {
 		if (err instanceof RunStoppedError) {
+			clearRunFailureOnSuccess(adoptedId);
 			if (convIdInput.value === adoptedId) {
 				await syncConversation(adoptedId);
 				await persistViewIfViewed(adoptedId);

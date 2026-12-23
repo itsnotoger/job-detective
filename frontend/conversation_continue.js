@@ -293,10 +293,10 @@ async function continueRun(nodeId, preAnswers) {
 		return true;
 	} catch (err) {
 		if (err instanceof RunStoppedError) {
+			clearRunFailureOnSuccess(convId);
 			if (convIdInput.value === convId) {
 				await syncConversation(convId);
 				await window.persistViewNow(convId);
-				rerenderRunFailure(convId);
 				showHint(
 					"Generation stopped — the run ended at a resumable leaf (Continue resumes it).",
 				);

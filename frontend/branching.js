@@ -181,6 +181,7 @@ async function branchMessage(messageId) {
 			await syncConversation(convId);
 		};
 		if (err instanceof RunStoppedError) {
+			clearRunFailureOnSuccess(convId);
 			if (convIdInput.value === convId) {
 				await reconcileView();
 				showHint(

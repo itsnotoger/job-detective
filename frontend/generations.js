@@ -347,7 +347,7 @@ async function attachStream(conversationId, watermark) {
 					line.type === "error" ||
 					line.type === undefined
 				) {
-					if (line.type === undefined) {
+					if (line.type === undefined || line.type === "stopped") {
 						clearRunFailureOnSuccess(conversationId);
 					}
 					await onGenerationTerminal(conversationId, stream);
@@ -463,6 +463,7 @@ async function stopGeneration(conversationId) {
 	// Stop is the authoritative end signal: clear the session bits the owning op's finally would clear on stream termination, so the sidebar indicator resolves immediately even if the stream lags; the op's finally re-deletes are no-ops.
 	delete JD.state.inflightGenerations[conversationId];
 	delete JD.state.activeGenerationRun[conversationId];
+	clearRunFailureOnSuccess(conversationId);
 	setSendEnabled(JD.state.models.length > 0);
 	window.renderConversationList();
 	window.refetchConversationsIfClosed(conversationId);

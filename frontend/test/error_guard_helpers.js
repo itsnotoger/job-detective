@@ -268,6 +268,21 @@ export function releaseHeldBranchComplete() {
 }
 
 /**
+ * @param {number} seq
+ */
+export function releaseHeldBranchStopped(seq) {
+	const s = requireSt();
+	if (!s.heldBranch) throw new Error("test: no held branch stream to release");
+	const controller = s.heldBranch;
+	s.heldBranch = null;
+	const encoder = new TextEncoder();
+	controller.enqueue(
+		encoder.encode(`${JSON.stringify({ type: "stopped", seq })}\n`),
+	);
+	controller.close();
+}
+
+/**
  * @param {number} ms
  * @returns {Promise<void>}
  */
