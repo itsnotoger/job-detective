@@ -356,6 +356,14 @@ const UPDATE_FIELDS = [
 	...UPDATE_DISPLAY_ONLY_FIELDS,
 ];
 
+const CANONICAL_DATE_ORDER = [
+	"date_posted",
+	"created_at",
+	"date_applied",
+	"date_first_response",
+	"date_last_activity",
+];
+
 /**
  * @param {string} formId
  * @returns {Array<string>} the named input/select/textarea controls
@@ -422,7 +430,7 @@ Deno.test("create form marks exactly the 4 manual-required fields with the req s
 	}
 });
 
-Deno.test("edit form offers exactly the 52 expected controls (46 ApplicationUpdate wire + 6 visible-context)", () => {
+Deno.test("edit form offers exactly the expected controls (ApplicationUpdate wire + append-only activity_note + display-only context)", () => {
 	const names = controlNames("apps-detail-edit-form");
 	const { missing, extra } = diffNames(names, UPDATE_FIELDS);
 	if (missing.length > 0 || extra.length > 0) {
@@ -578,6 +586,33 @@ Deno.test("detail view groups cover exactly the 51 application columns", () => {
 	if (missing.length > 0 || extra.length > 0) {
 		throw new Error(
 			`FAIL: the detail view drifted from full column coverage — missing: ${JSON.stringify(missing)}, extra: ${JSON.stringify(extra)}. The user must be able to see everything in the detail view.`,
+		);
+	}
+});
+
+Deno.test("edit form: the date controls keep the canonical date order", () => {
+	const names = controlNames("apps-detail-edit-form");
+	const seen = names.filter((name) => CANONICAL_DATE_ORDER.includes(name));
+	if (JSON.stringify(seen) !== JSON.stringify(CANONICAL_DATE_ORDER)) {
+		throw new Error(
+			`FAIL: the edit form's date controls drifted from the canonical date order (date_posted -> created_at -> date_applied -> date_first_response -> date_last_activity), got ${JSON.stringify(seen)}. The user-facing date order must stay symmetric across the detail pane and the edit form.`,
+		);
+	}
+});
+
+Deno.test("detail view: the Timeline group keeps the canonical date order", () => {
+	const timeline = window.APPS_DETAIL_GROUPS.find(
+		(group) => group.title === "Timeline",
+	);
+	if (!timeline) {
+		throw new Error(
+			"FAIL: APPS_DETAIL_GROUPS carries no Timeline group - the canonical date order lives there",
+		);
+	}
+	const fields = timeline.fields.map(([, field]) => String(field));
+	if (JSON.stringify(fields) !== JSON.stringify(CANONICAL_DATE_ORDER)) {
+		throw new Error(
+			`FAIL: the detail view's date controls drifted from the canonical date order (date_posted -> created_at -> date_applied -> date_first_response -> date_last_activity), got ${JSON.stringify(fields)}. The user-facing date order must stay symmetric across the detail pane and the edit form.`,
 		);
 	}
 });
@@ -919,6 +954,101 @@ Deno.test("handleAppsSave: activity_note is append-only - opens empty, sent trim
 	if (noteInput.value !== "") {
 		throw new Error(
 			`FAIL: the note input must be cleared after a successful save (the form stays open; a stale value would double-append), got ${JSON.stringify(noteInput.value)}`,
+		);
+	}
+});
+
+Deno.test("handleAppsSave: display-only controls (id, revision, activity_log) never reach the PUT body, while a typed activity_note does", async () => {
+	resetAppsSlot();
+	const slot = JD.state.applications;
+	slot.selectedId = "a1";
+	slot.detailStatus = "done";
+	slot.detail = /** @type {Application} */ (
+		/** @type {unknown} */ ({
+			...APP_DETAIL_FIXTURE,
+			activity_log: "[2026-12-01] called recruiter",
+		})
+	);
+	slot.createFormOpen = false;
+	slot.editing = false;
+	slot.editError = "";
+	slot.detailError = "";
+	slot.notice = "";
+
+	openDetailEdit();
+
+	const form = doc.getElementById("apps-detail-edit-form");
+	if (!form)
+		throw new Error("harness: #apps-detail-edit-form missing from index.html");
+	const idInput = /** @type {HTMLInputElement | null} */ (
+		form.querySelector('[name="id"]')
+	);
+	const revisionInput = /** @type {HTMLInputElement | null} */ (
+		form.querySelector('[name="revision"]')
+	);
+	const activityLogInput = /** @type {HTMLTextAreaElement | null} */ (
+		form.querySelector('[name="activity_log"]')
+	);
+	if (!idInput || !revisionInput || !activityLogInput)
+		throw new Error(
+			"harness: the display-only controls (id, revision, activity_log) are missing from the edit form",
+		);
+	if (idInput.value !== "a1") {
+		throw new Error(
+			`FAIL: the id display must mirror the record before the invariant is meaningful, got ${JSON.stringify(idInput.value)}`,
+		);
+	}
+	if (revisionInput.value !== "7") {
+		throw new Error(
+			`FAIL: the revision display must mirror the record before the invariant is meaningful, got ${JSON.stringify(revisionInput.value)}`,
+		);
+	}
+	if (activityLogInput.value !== "[2026-12-01] called recruiter") {
+		throw new Error(
+			`FAIL: the activity-log display must mirror the record before the invariant is meaningful, got ${JSON.stringify(activityLogInput.value)}`,
+		);
+	}
+
+	const companyInput = /** @type {HTMLInputElement | null} */ (
+		form.querySelector('[name="company_name"]')
+	);
+	const noteInput = /** @type {HTMLInputElement | null} */ (
+		form.querySelector('[name="activity_note"]')
+	);
+	if (!companyInput || !noteInput)
+		throw new Error("harness: edit form controls missing");
+	companyInput.value = "NewCo";
+	noteInput.value = "called back re: referral";
+
+	sentRequests.length = 0;
+	await handleAppsSave(
+		/** @type {Event} */ (/** @type {unknown} */ ({ preventDefault() {} })),
+	);
+
+	const puts = sentRequests.filter((r) => r.method === "PUT");
+	if (puts.length !== 1) {
+		throw new Error(
+			`FAIL: expected exactly one PUT, got ${puts.length} (${JSON.stringify(sentRequests.map((r) => `${r.method} ${r.path}`))})`,
+		);
+	}
+	const body = /** @type {Record<string, unknown>} */ (
+		/** @type {unknown} */ (puts[0].body)
+	);
+	for (const key of UPDATE_DISPLAY_ONLY_FIELDS) {
+		if (key in body) {
+			throw new Error(
+				`FAIL: display-only key "${key}" reached the PUT body - id/revision/activity_log mirror stored state and are never sent (the append-only activity_note input is the note channel)`,
+			);
+		}
+	}
+	if (body.activity_note !== "called back re: referral") {
+		throw new Error(
+			`FAIL: the typed activity_note must be sent - it is the append-only channel, distinct from the display-only activity_log, got ${JSON.stringify(body.activity_note)}`,
+		);
+	}
+	if (body.company_name !== "NewCo") {
+		throw new Error(
+			`FAIL: the edited company_name must be sent as a value, got ${JSON.stringify(body.company_name)}`,
 		);
 	}
 });
