@@ -101,7 +101,7 @@ await new Promise((r) => setTimeout(r, 25));
  * @param {number} count
  */
 function seedItems(count) {
-	JD.state.applications.items = /** @type {Array<ApplicationListItem>} */ (
+	JD.state.applications.items = /** @type {Array<Application>} */ (
 		Array.from({ length: count }, (_, i) => ({
 			id: `app-${i}`,
 			company_name: `Co-${i}`,

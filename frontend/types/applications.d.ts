@@ -2,6 +2,7 @@ type StageLabel = "not_applicable" | "scheduled" | "passed" | "failed";
 
 interface Application {
 	id: string;
+	created_at: string | null;
 	company_name: string;
 	company_size: string | null;
 	applicants: number | null;
@@ -55,10 +56,6 @@ interface Application {
 	energy_draw: string | null;
 }
 
-interface ApplicationListItem extends Application {
-	created_at: string | null;
-}
-
 interface ApplicationInput {
 	company_name: string;
 	job_title: string;
@@ -105,6 +102,10 @@ interface ApplicationUpdate {
 	date_applied?: string | null;
 	date_first_response?: string | null;
 	date_last_activity?: string | null;
+	/** Client-sent timeline stamps: the manual PUT stores exactly what the client sends. */
+	created_at?: string | null;
+	nudge_count?: number | null;
+	date_last_nudge?: string | null;
 	discovery_source?: string | null;
 	application_method?: string | null;
 	referral_contact?: string | null;
@@ -139,7 +140,7 @@ interface ApplicationUpdate {
 
 interface JDApplicationsState {
 	listStatus: JDViewStatus;
-	items: Array<ApplicationListItem>;
+	items: Array<Application>;
 	listError: string;
 	createFormOpen: boolean;
 	createError: string;

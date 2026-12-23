@@ -24,7 +24,7 @@
         "description": "What the posting looked like at discovery (birth snapshot). Flip when the source record carries posting facts.",
         "properties": {
           "job_description_text": { "type": "string", "description": "The full archived JD text - fetch or ask before importing; title-only tracking is impossible by design." },
-          "job_posting_url": { "type": "string" },
+          "job_posting_url": { "type": "string", "description": "Link to the live or archived posting - fill from the job posting/link whenever the source carries one; omit only when no URL exists anywhere in the source." },
           "date_posted": { "type": "string", "description": "Date the posting went live. Year-first unambiguous formats only (see coalescing contract)." },
           "applicants": { "type": "integer", "description": "Applicant count as listed at discovery (birth snapshot)." },
           "commute_minutes": { "type": "integer", "description": "One-way estimated commute in minutes." },

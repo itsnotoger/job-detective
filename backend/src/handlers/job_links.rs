@@ -127,7 +127,7 @@ pub async fn list_conversation_applications(
                   a.job_title, a.normalized_role, a.seniority, a.work_arrangement, a.location,
                   a.commute_minutes, a.employment_type, a.compensation_listed,
                   a.job_description_text, a.job_posting_url, a.date_posted, a.date_applied,
-                  a.date_first_response, a.date_last_activity, a.discovery_source,
+                  a.date_first_response, a.date_last_activity, a.created_at, a.discovery_source,
                   a.application_method, a.referral_contact, a.resume_version, a.cover_letter_type,
                   a.work_sample_sent, a.prep_time_minutes, a.action_state, a.next_action,
                   a.nudge_count, a.date_last_nudge, a.stage_screen, a.stage_interview_1,

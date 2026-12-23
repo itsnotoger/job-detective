@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT a.id, a.company_name, a.company_size, a.applicants, a.industry,\n                  a.job_title, a.normalized_role, a.seniority, a.work_arrangement, a.location,\n                  a.commute_minutes, a.employment_type, a.compensation_listed,\n                  a.job_description_text, a.job_posting_url, a.date_posted, a.date_applied,\n                  a.date_first_response, a.date_last_activity, a.discovery_source,\n                  a.application_method, a.referral_contact, a.resume_version, a.cover_letter_type,\n                  a.work_sample_sent, a.prep_time_minutes, a.action_state, a.next_action,\n                  a.nudge_count, a.date_last_nudge, a.stage_screen, a.stage_interview_1,\n                  a.stage_interview_2, a.stage_interview_3, a.stage_trial, a.trial_effort_minutes,\n                  a.revision, a.outcome, a.rejection_reason_enum, a.rejection_wording,\n                  a.vibe_user_to_company_score, a.vibe_company_to_user_score,\n                  a.interview_key_takeaway, a.offer_details, a.activity_log, a.verdict_score,\n                  a.company_score, a.boilerplate, a.integrity, a.energy_draw\n           FROM conversation_applications ca\n           JOIN applications a ON a.id = ca.application_id\n           WHERE ca.conversation_id = ?\n           ORDER BY ca.created_at ASC, ca.application_id ASC",
+  "query": "SELECT a.id, a.company_name, a.company_size, a.applicants, a.industry,\n                  a.job_title, a.normalized_role, a.seniority, a.work_arrangement, a.location,\n                  a.commute_minutes, a.employment_type, a.compensation_listed,\n                  a.job_description_text, a.job_posting_url, a.date_posted, a.date_applied,\n                  a.date_first_response, a.date_last_activity, a.created_at, a.discovery_source,\n                  a.application_method, a.referral_contact, a.resume_version, a.cover_letter_type,\n                  a.work_sample_sent, a.prep_time_minutes, a.action_state, a.next_action,\n                  a.nudge_count, a.date_last_nudge, a.stage_screen, a.stage_interview_1,\n                  a.stage_interview_2, a.stage_interview_3, a.stage_trial, a.trial_effort_minutes,\n                  a.revision, a.outcome, a.rejection_reason_enum, a.rejection_wording,\n                  a.vibe_user_to_company_score, a.vibe_company_to_user_score,\n                  a.interview_key_takeaway, a.offer_details, a.activity_log, a.verdict_score,\n                  a.company_score, a.boilerplate, a.integrity, a.energy_draw\n           FROM conversation_applications ca\n           JOIN applications a ON a.id = ca.application_id\n           WHERE ca.conversation_id = ?\n           ORDER BY ca.created_at ASC, ca.application_id ASC",
   "describe": {
     "columns": [
       {
@@ -213,8 +213,19 @@
         }
       },
       {
-        "name": "discovery_source",
+        "name": "created_at",
         "ordinal": 19,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "applications",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "discovery_source",
+        "ordinal": 20,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -225,7 +236,7 @@
       },
       {
         "name": "application_method",
-        "ordinal": 20,
+        "ordinal": 21,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -236,7 +247,7 @@
       },
       {
         "name": "referral_contact",
-        "ordinal": 21,
+        "ordinal": 22,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -247,7 +258,7 @@
       },
       {
         "name": "resume_version",
-        "ordinal": 22,
+        "ordinal": 23,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -258,7 +269,7 @@
       },
       {
         "name": "cover_letter_type",
-        "ordinal": 23,
+        "ordinal": 24,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -269,7 +280,7 @@
       },
       {
         "name": "work_sample_sent",
-        "ordinal": 24,
+        "ordinal": 25,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -280,7 +291,7 @@
       },
       {
         "name": "prep_time_minutes",
-        "ordinal": 25,
+        "ordinal": 26,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -291,7 +302,7 @@
       },
       {
         "name": "action_state",
-        "ordinal": 26,
+        "ordinal": 27,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -302,7 +313,7 @@
       },
       {
         "name": "next_action",
-        "ordinal": 27,
+        "ordinal": 28,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -313,7 +324,7 @@
       },
       {
         "name": "nudge_count",
-        "ordinal": 28,
+        "ordinal": 29,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -324,7 +335,7 @@
       },
       {
         "name": "date_last_nudge",
-        "ordinal": 29,
+        "ordinal": 30,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -335,7 +346,7 @@
       },
       {
         "name": "stage_screen",
-        "ordinal": 30,
+        "ordinal": 31,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -346,7 +357,7 @@
       },
       {
         "name": "stage_interview_1",
-        "ordinal": 31,
+        "ordinal": 32,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -357,7 +368,7 @@
       },
       {
         "name": "stage_interview_2",
-        "ordinal": 32,
+        "ordinal": 33,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -368,7 +379,7 @@
       },
       {
         "name": "stage_interview_3",
-        "ordinal": 33,
+        "ordinal": 34,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -379,7 +390,7 @@
       },
       {
         "name": "stage_trial",
-        "ordinal": 34,
+        "ordinal": 35,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -390,7 +401,7 @@
       },
       {
         "name": "trial_effort_minutes",
-        "ordinal": 35,
+        "ordinal": 36,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -401,7 +412,7 @@
       },
       {
         "name": "revision",
-        "ordinal": 36,
+        "ordinal": 37,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -412,7 +423,7 @@
       },
       {
         "name": "outcome",
-        "ordinal": 37,
+        "ordinal": 38,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -423,7 +434,7 @@
       },
       {
         "name": "rejection_reason_enum",
-        "ordinal": 38,
+        "ordinal": 39,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -434,7 +445,7 @@
       },
       {
         "name": "rejection_wording",
-        "ordinal": 39,
+        "ordinal": 40,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -445,7 +456,7 @@
       },
       {
         "name": "vibe_user_to_company_score",
-        "ordinal": 40,
+        "ordinal": 41,
         "type_info": "Float",
         "origin": {
           "Table": {
@@ -456,7 +467,7 @@
       },
       {
         "name": "vibe_company_to_user_score",
-        "ordinal": 41,
+        "ordinal": 42,
         "type_info": "Float",
         "origin": {
           "Table": {
@@ -467,7 +478,7 @@
       },
       {
         "name": "interview_key_takeaway",
-        "ordinal": 42,
+        "ordinal": 43,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -478,7 +489,7 @@
       },
       {
         "name": "offer_details",
-        "ordinal": 43,
+        "ordinal": 44,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -489,7 +500,7 @@
       },
       {
         "name": "activity_log",
-        "ordinal": 44,
+        "ordinal": 45,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -500,7 +511,7 @@
       },
       {
         "name": "verdict_score",
-        "ordinal": 45,
+        "ordinal": 46,
         "type_info": "Float",
         "origin": {
           "Table": {
@@ -511,7 +522,7 @@
       },
       {
         "name": "company_score",
-        "ordinal": 46,
+        "ordinal": 47,
         "type_info": "Float",
         "origin": {
           "Table": {
@@ -522,7 +533,7 @@
       },
       {
         "name": "boilerplate",
-        "ordinal": 47,
+        "ordinal": 48,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -533,7 +544,7 @@
       },
       {
         "name": "integrity",
-        "ordinal": 48,
+        "ordinal": 49,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -544,7 +555,7 @@
       },
       {
         "name": "energy_draw",
-        "ordinal": 49,
+        "ordinal": 50,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -564,6 +575,7 @@
       true,
       true,
       false,
+      true,
       true,
       true,
       true,
@@ -610,5 +622,5 @@
       true
     ]
   },
-  "hash": "ff886cdc2de018910890a24faaf8aa2c65ef93a36f518b937cf5dc6c49b9643d"
+  "hash": "64f89f41f617f7345e5d77ab8d999487bccd2d7857d841d14b54d995f0eae060"
 }

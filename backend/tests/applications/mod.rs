@@ -670,3 +670,63 @@ async fn applications_lifecycle_check_rejected_by_db() {
     let del_val: Value = serde_json::from_str(&del_text).expect("DELETE body is JSON");
     asserts::field(&del_val, "/status", &json!("deleted"));
 }
+
+#[tokio::test]
+async fn applications_manual_put_persists_created_at_nudge_count_date_last_nudge() {
+    let client = Client::new();
+    let base_url = get_backend_url();
+
+    let company = format!("ClientStamps Co-{}", uuid::Uuid::new_v4().simple());
+    let seed = AppSeed::new(company).job_title("Seed Role");
+    let (status, create_text) = post_json_status(&client, &format!("{base_url}/applications"), &seed.body()).await;
+    asserts::status(status, StatusCode::OK);
+    let created: Value = serde_json::from_str(&create_text).expect("create body is JSON");
+    let app_id = created["id"].as_str().expect("the create response carries an id");
+
+    // The frontend edit view sends these three fields on PUT; the manual PUT
+    // stores exactly what the client sends (date_last_activity precedent).
+    let (status, put_text) = put_json_status(
+        &client,
+        &format!("{base_url}/applications/{app_id}"),
+        &json!({
+            "observed_revision": 1,
+            "created_at": "2026-01-15",
+            "date_last_nudge": "2026-02-01",
+            "nudge_count": 3,
+        }),
+    )
+    .await;
+    asserts::status(status, StatusCode::OK);
+    let put_val: Value = serde_json::from_str(&put_text).expect("PUT body is JSON");
+    asserts::field(&put_val, "/fields_updated", &json!(3));
+
+    let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
+    asserts::status(status, StatusCode::OK);
+    asserts::field(&row, "/created_at", &json!("2026-01-15"));
+    asserts::field(&row, "/date_last_nudge", &json!("2026-02-01"));
+    asserts::field(&row, "/nudge_count", &json!(3));
+    asserts::field(&row, "/revision", &json!(2));
+
+    let (status, put_text) = put_json_status(
+        &client,
+        &format!("{base_url}/applications/{app_id}"),
+        &json!({ "observed_revision": 2, "date_last_nudge": null }),
+    )
+    .await;
+    asserts::status(status, StatusCode::OK);
+    let put_val: Value = serde_json::from_str(&put_text).expect("PUT body is JSON");
+    asserts::field(&put_val, "/fields_updated", &json!(1));
+
+    let (status, row) = get_parsed(&client, &format!("{base_url}/applications/{app_id}")).await;
+    asserts::status(status, StatusCode::OK);
+    assert_eq!(row["date_last_nudge"], Value::Null, "an explicit null clears date_last_nudge");
+    asserts::field(&row, "/created_at", &json!("2026-01-15"));
+    asserts::field(&row, "/nudge_count", &json!(3));
+    asserts::field(&row, "/revision", &json!(3));
+
+    let (status, del_text) =
+        delete_json_status(&client, &format!("{base_url}/applications/{app_id}"), &json!({})).await;
+    asserts::status(status, StatusCode::OK);
+    let del_val: Value = serde_json::from_str(&del_text).expect("DELETE body is JSON");
+    asserts::field(&del_val, "/status", &json!("deleted"));
+}

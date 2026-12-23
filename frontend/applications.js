@@ -19,7 +19,7 @@ async function fetchApplications() {
 				slot.listStatus = "error";
 				slot.listError = `GET /applications returned an unexpected shape (no array): ${JSON.stringify(data).slice(0, 500)}`;
 			} else {
-				slot.items = /** @type {Array<ApplicationListItem>} */ (data);
+				slot.items = /** @type {Array<Application>} */ (data);
 				slot.listStatus = "done";
 				slot.listError = "";
 			}
@@ -296,7 +296,22 @@ function buildAppDetailReadonly(app) {
 			const dt = document.createElement("dt");
 			dt.innerText = label;
 			const dd = document.createElement("dd");
-			dd.innerText = appDetailValue(app, field);
+			if (field === "job_posting_url") {
+				// Real anchor node (never raw HTML).
+				const url = app.job_posting_url;
+				if (typeof url === "string" && url !== "") {
+					const a = document.createElement("a");
+					a.href = url;
+					a.target = "_blank";
+					a.rel = "noopener";
+					a.innerText = url;
+					dd.appendChild(a);
+				} else {
+					dd.innerText = formatAppFieldValue(url);
+				}
+			} else {
+				dd.innerText = appDetailValue(app, field);
+			}
 			dl.append(dt, dd);
 		}
 		frag.appendChild(dl);
@@ -643,6 +658,27 @@ async function handleAppsCreate(e) {
 	renderApplicationsView();
 }
 
+/**
+ * Display-only controls (id, revision, activity_log) mirror stored state but are
+ * never sent on save; keep them in sync with the detail record.
+ * @param {HTMLFormElement} form
+ * @param {Application} detail
+ */
+function refreshEditDisplayControls(form, detail) {
+	/** @type {Array<keyof Application>} */
+	const displayFields = ["id", "revision", "activity_log"];
+	for (const f of displayFields) {
+		const el = form.elements.namedItem(f);
+		if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+			let value = detail[f] == null ? "" : String(detail[f]);
+			// Display-only trim: strip any trailing newline(s) from the activity_log
+			// shown in the edit form. Stored data untouched.
+			if (f === "activity_log") value = value.replace(/[\r\n]+$/, "");
+			el.value = value;
+		}
+	}
+}
+
 function enterEditMode() {
 	const slot = JD.state.applications;
 	const detail = slot.detail;
@@ -673,6 +709,7 @@ function enterEditMode() {
 			input.value = detail[f] == null ? "" : String(detail[f]);
 		}
 	}
+	refreshEditDisplayControls(form, detail);
 	// activity_note is an append-only channel, not a mirrored column: it opens empty
 	// and each save appends exactly one server-dated line backend-side - the form
 	// must never display or rewrite the stored log.
@@ -859,6 +896,9 @@ async function handleAppsSave(e) {
 			if (noteInput instanceof HTMLInputElement) noteInput.value = "";
 			await loadAppDetail(id);
 			await fetchApplications();
+			// Server state advanced (revision bumped, note line appended); mirror it
+			// into the display-only controls while the form stays open.
+			if (slot.detail) refreshEditDisplayControls(form, slot.detail);
 		}
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);

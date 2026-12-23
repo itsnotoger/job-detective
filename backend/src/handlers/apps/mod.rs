@@ -192,7 +192,7 @@ pub async fn fetch_application<'e, E: Executor<'e, Database = sqlx::Sqlite>>(
         r#"SELECT id, company_name, company_size, applicants, industry, job_title,
                   normalized_role, seniority, work_arrangement, location, commute_minutes,
                   employment_type, compensation_listed, job_description_text, job_posting_url,
-                  date_posted, date_applied, date_first_response, date_last_activity,
+                  date_posted, date_applied, date_first_response, date_last_activity, created_at,
                   discovery_source, application_method, referral_contact, resume_version,
                   cover_letter_type, work_sample_sent, prep_time_minutes, action_state, next_action,
                   nudge_count, date_last_nudge, stage_screen, stage_interview_1, stage_interview_2,
@@ -309,6 +309,9 @@ pub async fn apply_application_update<'e, E: Executor<'e, Database = sqlx::Sqlit
     push_tristate!(qb, "date_posted", &fields.date_posted);
     push_tristate!(qb, "date_first_response", &fields.date_first_response);
     push_tristate!(qb, "date_last_activity", &fields.date_last_activity);
+    push_tristate!(qb, "created_at", &fields.created_at);
+    push_tristate!(qb, "nudge_count", &fields.nudge_count);
+    push_tristate!(qb, "date_last_nudge", &fields.date_last_nudge);
     push_tristate!(qb, "application_method", &fields.application_method);
     push_tristate!(qb, "referral_contact", &fields.referral_contact);
     push_tristate!(qb, "work_sample_sent", &fields.work_sample_sent);
@@ -751,5 +754,85 @@ mod tests {
             .await
             .expect("read back job_title");
         assert_eq!(title.as_deref(), Some("NewTitle"), "the tristate field is still applied");
+    }
+
+    async fn manual_stamp_test_pool() -> sqlx::SqlitePool {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("open in-memory sqlite pool");
+        sqlx::query(
+            "CREATE TABLE applications (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, created_at TEXT, nudge_count INTEGER CHECK (nudge_count >= 0), date_last_nudge TEXT)",
+        )
+        .execute(&pool)
+        .await
+        .expect("create the applications fixture table");
+        sqlx::query("INSERT INTO applications (id, revision) VALUES ('a1', 1)")
+            .execute(&pool)
+            .await
+            .expect("seed the fixture row");
+        pool
+    }
+
+    #[tokio::test]
+    async fn manual_put_persists_created_at_nudge_count_and_date_last_nudge() {
+        let pool = manual_stamp_test_pool().await;
+        let payload: ApplicationUpdate = serde_json::from_str(
+            r#"{"observed_revision": 1, "created_at": "2026-01-15", "date_last_nudge": "2026-02-01", "nudge_count": 3}"#,
+        )
+        .expect("deserialize the update payload");
+
+        let fields_updated = {
+            let mut tx = pool.begin().await.expect("begin the transaction");
+            let n = apply_application_update(&mut *tx, "a1", &payload, None).await.expect("the save");
+            tx.commit().await.expect("commit the save");
+            n
+        };
+        assert_eq!(fields_updated, 3, "the three client-sent stamp columns each count as one updated column");
+
+        let created_at: Option<String> = sqlx::query_scalar("SELECT created_at FROM applications WHERE id = 'a1'")
+            .fetch_one(&pool)
+            .await
+            .expect("read back created_at");
+        assert_eq!(created_at.as_deref(), Some("2026-01-15"), "the manual PUT stores exactly what the client sent");
+        let date_last_nudge: Option<String> =
+            sqlx::query_scalar("SELECT date_last_nudge FROM applications WHERE id = 'a1'")
+                .fetch_one(&pool)
+                .await
+                .expect("read back date_last_nudge");
+        assert_eq!(
+            date_last_nudge.as_deref(),
+            Some("2026-02-01"),
+            "the manual PUT stores exactly what the client sent"
+        );
+        let nudge_count: Option<i64> = sqlx::query_scalar("SELECT nudge_count FROM applications WHERE id = 'a1'")
+            .fetch_one(&pool)
+            .await
+            .expect("read back nudge_count");
+        assert_eq!(nudge_count, Some(3), "the manual PUT stores exactly what the client sent");
+        assert_eq!(fetch_revision(&pool, "a1").await, 2, "the save bumps the revision exactly once");
+
+        let clear: ApplicationUpdate = serde_json::from_str(r#"{"observed_revision": 2, "date_last_nudge": null}"#)
+            .expect("deserialize the clear payload");
+        let fields_updated = {
+            let mut tx = pool.begin().await.expect("begin the transaction");
+            let n = apply_application_update(&mut *tx, "a1", &clear, None).await.expect("the clear save");
+            tx.commit().await.expect("commit the clear save");
+            n
+        };
+        assert_eq!(fields_updated, 1, "the explicit null counts as one updated column");
+        let date_last_nudge: Option<String> =
+            sqlx::query_scalar("SELECT date_last_nudge FROM applications WHERE id = 'a1'")
+                .fetch_one(&pool)
+                .await
+                .expect("read back date_last_nudge");
+        assert_eq!(date_last_nudge, None, "an explicit null clears the column");
+        let created_at: Option<String> = sqlx::query_scalar("SELECT created_at FROM applications WHERE id = 'a1'")
+            .fetch_one(&pool)
+            .await
+            .expect("read back created_at");
+        assert_eq!(created_at.as_deref(), Some("2026-01-15"), "an absent field keeps its stored value");
+        assert_eq!(fetch_revision(&pool, "a1").await, 3, "the clear save bumps the revision exactly once");
     }
 }

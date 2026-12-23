@@ -102,6 +102,8 @@ const APPS_EDIT_TEXT_FIELDS = [
 	"date_applied",
 	"date_first_response",
 	"date_last_activity",
+	"created_at",
+	"date_last_nudge",
 	"referral_contact",
 	"resume_version",
 	"work_sample_sent",
@@ -139,6 +141,7 @@ const APPS_EDIT_SELECT_FIELDS = [
 const APPS_EDIT_NUMERIC_FIELDS = [
 	"commute_minutes",
 	"applicants",
+	"nudge_count",
 	"prep_time_minutes",
 	"trial_effort_minutes",
 	"vibe_user_to_company_score",
@@ -171,6 +174,7 @@ const APPS_DETAIL_GROUPS = [
 		title: "Timeline",
 		fields: [
 			["Date posted", "date_posted"],
+			["Created", "created_at"],
 			["Date applied", "date_applied"],
 			["Date first response", "date_first_response"],
 			["Date last activity", "date_last_activity"],
@@ -225,6 +229,13 @@ const APPS_DETAIL_GROUPS = [
 			["Boilerplate", "boilerplate"],
 			["Integrity", "integrity"],
 			["Energy draw", "energy_draw"],
+		],
+	},
+	{
+		title: "Posting & description",
+		fields: [
+			["Job posting URL", "job_posting_url"],
+			["Job description text", "job_description_text"],
 		],
 	},
 ];

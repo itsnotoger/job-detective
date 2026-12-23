@@ -247,6 +247,7 @@
                     <form id="apps-detail-edit-form" hidden novalidate>
                         <fieldset class="apps-field-group">
                             <legend>Role &amp; company</legend>
+                            <label>ID<input type="text" name="id" disabled></label>
                             <label>Company name<input type="text" name="company_name"></label>
                             <label>Job title<input type="text" name="job_title"></label>
                             <label>Normalized role<input type="text" name="normalized_role"></label>
@@ -263,6 +264,7 @@
                         <fieldset class="apps-field-group">
                             <legend>Timeline</legend>
                             <label>Date posted (YYYY-MM-DD)<input type="text" name="date_posted"></label>
+                            <label>Created (YYYY-MM-DD)<input type="text" name="created_at"></label>
                             <label>Date applied (YYYY-MM-DD)<input type="text" name="date_applied"></label>
                             <label>Date first response (YYYY-MM-DD)<input type="text" name="date_first_response"></label>
                             <label>Date last activity (YYYY-MM-DD)<input type="text" name="date_last_activity"></label>
@@ -281,12 +283,15 @@
                             <legend>State &amp; stages</legend>
                             <label>Action state<select name="action_state"><option value="to_apply">to_apply</option><option value="our_turn">our_turn</option><option value="their_turn">their_turn</option><option value="closed">closed</option><option value="reopened">reopened</option></select></label>
                             <label>Next action<input type="text" name="next_action"></label>
+                            <label>Nudge count<input type="number" name="nudge_count" step="1" min="0"></label>
+                            <label>Date last nudge (YYYY-MM-DD)<input type="text" name="date_last_nudge"></label>
                             <label>Stage: screen<select name="stage_screen"><option value="">(not yet reached)</option><option value="not_applicable">not_applicable</option><option value="scheduled">scheduled</option><option value="passed">passed</option><option value="failed">failed</option></select></label>
                             <label>Stage: interview 1<select name="stage_interview_1"><option value="">(not yet reached)</option><option value="not_applicable">not_applicable</option><option value="scheduled">scheduled</option><option value="passed">passed</option><option value="failed">failed</option></select></label>
                             <label>Stage: interview 2<select name="stage_interview_2"><option value="">(not yet reached)</option><option value="not_applicable">not_applicable</option><option value="scheduled">scheduled</option><option value="passed">passed</option><option value="failed">failed</option></select></label>
                             <label>Stage: interview 3<select name="stage_interview_3"><option value="">(not yet reached)</option><option value="not_applicable">not_applicable</option><option value="scheduled">scheduled</option><option value="passed">passed</option><option value="failed">failed</option></select></label>
                             <label>Stage: trial<select name="stage_trial"><option value="">(not yet reached)</option><option value="not_applicable">not_applicable</option><option value="scheduled">scheduled</option><option value="passed">passed</option><option value="failed">failed</option></select></label>
                             <label>Trial effort (minutes)<input type="number" name="trial_effort_minutes" step="1" min="0"></label>
+                            <label>Revision<input type="text" name="revision" disabled></label>
                         </fieldset>
                         <fieldset class="apps-field-group">
                             <legend>Outcomes</legend>
@@ -295,6 +300,7 @@
                             <label>Rejection wording<input type="text" name="rejection_wording"></label>
                             <label>Interview key takeaway<input type="text" name="interview_key_takeaway"></label>
                             <label>Offer details<input type="text" name="offer_details"></label>
+                            <label>Activity log (read-only)<textarea name="activity_log" rows="4" disabled></textarea></label>
                             <label>Add activity note (append-only; adds a [YYYY-MM-DD] line)<input type="text" name="activity_note"></label>
                             <label>Vibe: user to company (1.0 - 10.0)<input type="number" name="vibe_user_to_company_score" step="0.1" min="1" max="10"></label>
                             <label>Vibe: company to user (1.0 - 10.0)<input type="number" name="vibe_company_to_user_score" step="0.1" min="1" max="10"></label>
@@ -312,7 +318,7 @@
                             <label>Job posting URL<input type="text" name="job_posting_url" placeholder="https://..."></label>
                             <label>Job description text<textarea name="job_description_text" rows="4"></textarea></label>
                         </fieldset>
-                        <p class="apps-edit-hint">Save sends ONLY the fields you changed (PUT partial update): untouched fields are omitted, and a field you emptied is sent as an explicit null, clearing the column to NULL. The activity note is append-only: a non-empty note adds one new "[YYYY-MM-DD] note" line (date stamped server-side) to the stored activity log and never rewrites or deletes existing lines; an empty note is not sent. Every save presents the revision you observed - if the application changed since you opened the form (for example through a chat tool path), the write guard rejects the stale save with a 400 naming both revisions; cancel and reopen to resync.</p>
+                        <p class="apps-edit-hint">Save sends ONLY the fields you changed (PUT partial update): untouched fields are omitted, and a field you emptied is sent as an explicit null, clearing the column to NULL. The activity note is append-only: a non-empty note adds one new "[YYYY-MM-DD] note" line (date stamped server-side) to the stored activity log and never rewrites or deletes existing lines; an empty note is not sent. Every save presents the revision you observed - if the application changed since you opened the form (for example through a chat tool path), the write guard rejects the stale save with a 400 naming both revisions; cancel and reopen to resync. ID, Revision, and the Activity log display are read-only context: they mirror stored state and are never sent.</p>
                         <div id="apps-edit-error" class="view-error" hidden></div>
                         <div id="apps-notice-edit" class="view-notice" hidden></div>
                         <div class="view-actions">

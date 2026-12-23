@@ -434,6 +434,7 @@ pub struct Application {
     pub date_applied: Option<String>,
     pub date_first_response: Option<String>,
     pub date_last_activity: Option<String>,
+    pub created_at: Option<String>,
     pub discovery_source: Option<String>,
     pub application_method: Option<String>,
     pub referral_contact: Option<String>,
@@ -526,6 +527,12 @@ pub struct ApplicationUpdate {
     /// feeds the staleness filter.
     #[serde(default, deserialize_with = "wrap_some")]
     pub date_last_activity: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub created_at: Option<Option<String>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub nudge_count: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "wrap_some")]
+    pub date_last_nudge: Option<Option<String>>,
     #[serde(default, deserialize_with = "wrap_some")]
     pub application_method: Option<Option<String>>,
     #[serde(default, deserialize_with = "wrap_some")]

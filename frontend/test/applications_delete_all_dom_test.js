@@ -146,7 +146,7 @@ function deleteAllButton() {
 function seedList(count) {
 	// happy-dom throws assigning undefined/null to innerText where browsers coerce,
 	// so every field the row renderer reads raw must be seeded concrete.
-	JD.state.applications.items = /** @type {Array<ApplicationListItem>} */ (
+	JD.state.applications.items = /** @type {Array<Application>} */ (
 		Array.from({ length: count }, (_, i) => ({
 			id: `app-${i}`,
 			company_name: `Co-${i}`,

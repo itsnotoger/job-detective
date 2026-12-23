@@ -66,7 +66,7 @@ const doc = /** @type {Document} */ (/** @type {unknown} */ (win.document));
 
 // --- The PUT capture stub --------------------------------------------------
 
-const APP_DETAIL_FIXTURE = /** @type {ApplicationListItem} */ (
+const APP_DETAIL_FIXTURE = /** @type {Application} */ (
 	/** @type {unknown} */ ({
 		id: "a1",
 		company_name: "OldCo",
@@ -283,6 +283,8 @@ const REQUIRED_FIELDS = [
 ];
 
 // Mirrors APPS_EDIT_*_FIELDS in applications_fields.js; activity_note is append-only, sent only when typed.
+// created_at/nudge_count/date_last_nudge are client-sent timeline stamps: the manual PUT stores
+// exactly what the client sends (the date_last_activity contract). id/revision/activity_log are display-only.
 const UPDATE_TEXT_FIELDS = [
 	"company_name",
 	"job_title",
@@ -294,6 +296,8 @@ const UPDATE_TEXT_FIELDS = [
 	"date_applied",
 	"date_first_response",
 	"date_last_activity",
+	"created_at",
+	"date_last_nudge",
 	"referral_contact",
 	"resume_version",
 	"work_sample_sent",
@@ -329,6 +333,7 @@ const UPDATE_SELECT_FIELDS = [
 const UPDATE_NUMERIC_FIELDS = [
 	"commute_minutes",
 	"applicants",
+	"nudge_count",
 	"prep_time_minutes",
 	"trial_effort_minutes",
 	"vibe_user_to_company_score",
@@ -339,11 +344,16 @@ const UPDATE_NUMERIC_FIELDS = [
 
 const UPDATE_APPEND_ONLY_FIELDS = ["activity_note"];
 
+// Visible in the edit form but never sent: id/revision are server-assigned,
+// activity_log is append-only server-side (the activity_note input is the channel).
+const UPDATE_DISPLAY_ONLY_FIELDS = ["id", "revision", "activity_log"];
+
 const UPDATE_FIELDS = [
 	...UPDATE_TEXT_FIELDS,
 	...UPDATE_SELECT_FIELDS,
 	...UPDATE_NUMERIC_FIELDS,
 	...UPDATE_APPEND_ONLY_FIELDS,
+	...UPDATE_DISPLAY_ONLY_FIELDS,
 ];
 
 /**
@@ -412,17 +422,17 @@ Deno.test("create form marks exactly the 4 manual-required fields with the req s
 	}
 });
 
-Deno.test("edit form offers exactly the 46 ApplicationUpdate fields (full editable wire)", () => {
+Deno.test("edit form offers exactly the 52 expected controls (46 ApplicationUpdate wire + 6 visible-context)", () => {
 	const names = controlNames("apps-detail-edit-form");
 	const { missing, extra } = diffNames(names, UPDATE_FIELDS);
 	if (missing.length > 0 || extra.length > 0) {
 		throw new Error(
-			`FAIL: #apps-detail-edit-form drifted from the ApplicationUpdate wire shape — missing: ${JSON.stringify(missing)}, extra: ${JSON.stringify(extra)}. The expanded PUT /applications/:id accepts all 45 tristate fields (absent = untouched, explicit null = clear, value = set) plus the append-only activity_note; the form must mirror the wire 1:1.`,
+			`FAIL: #apps-detail-edit-form drifted from its expected control set — missing: ${JSON.stringify(missing)}, extra: ${JSON.stringify(extra)}. The expanded PUT /applications/:id accepts all 45 tristate fields (absent = untouched, explicit null = clear, value = set) plus the append-only activity_note; the form also shows id/revision/activity_log as disabled-or-readonly context. The user must see everything the detail view shows.`,
 		);
 	}
 });
 
-Deno.test("edit form control types match the wire categories (19 text incl. 1 textarea, 18 select, 8 number)", () => {
+Deno.test("edit form control types match the wire categories (21 text incl. 1 textarea, 18 select, 9 number)", () => {
 	const form = doc.getElementById("apps-detail-edit-form");
 	if (!form)
 		throw new Error("harness: #apps-detail-edit-form missing from index.html");
@@ -467,6 +477,254 @@ Deno.test("edit form control types match the wire categories (19 text incl. 1 te
 				`FAIL: numeric field ${name} must be an input[type=number], found ${el.tagName}${el.tagName === "INPUT" ? `[type=${el.getAttribute("type")}]` : ""}`,
 			);
 		}
+	}
+	for (const name of UPDATE_DISPLAY_ONLY_FIELDS) {
+		const el = form.querySelector(`[name="${name}"]`);
+		if (!el)
+			throw new Error(
+				`FAIL: display-only field ${name} has no control in the edit form`,
+			);
+		if (name === "activity_log") {
+			if (!(el instanceof HTMLTextAreaElement) || !el.disabled) {
+				throw new Error(
+					`FAIL: activity_log display must be a disabled textarea (consistent with id/revision, never sent), found ${el.tagName}`,
+				);
+			}
+		} else {
+			if (
+				!(el instanceof HTMLInputElement) ||
+				el.getAttribute("type") !== "text" ||
+				!el.disabled
+			) {
+				const shown =
+					el instanceof HTMLInputElement
+						? `[type=${el.getAttribute("type")}][disabled=${String(el.disabled)}]`
+						: "";
+				throw new Error(
+					`FAIL: display-only field ${name} must be a disabled input[type=text], found ${el.tagName}${shown}`,
+				);
+			}
+		}
+	}
+});
+
+const DETAIL_COVERED_FIELDS = [
+	"id",
+	"company_name",
+	"company_size",
+	"applicants",
+	"industry",
+	"job_title",
+	"normalized_role",
+	"seniority",
+	"work_arrangement",
+	"location",
+	"commute_minutes",
+	"employment_type",
+	"compensation_listed",
+	"job_description_text",
+	"job_posting_url",
+	"date_posted",
+	"date_applied",
+	"date_first_response",
+	"date_last_activity",
+	"created_at",
+	"discovery_source",
+	"application_method",
+	"referral_contact",
+	"resume_version",
+	"cover_letter_type",
+	"work_sample_sent",
+	"prep_time_minutes",
+	"action_state",
+	"next_action",
+	"nudge_count",
+	"date_last_nudge",
+	"stage_screen",
+	"stage_interview_1",
+	"stage_interview_2",
+	"stage_interview_3",
+	"stage_trial",
+	"trial_effort_minutes",
+	"revision",
+	"outcome",
+	"rejection_reason_enum",
+	"rejection_wording",
+	"vibe_user_to_company_score",
+	"vibe_company_to_user_score",
+	"interview_key_takeaway",
+	"offer_details",
+	"activity_log",
+	"verdict_score",
+	"company_score",
+	"boilerplate",
+	"integrity",
+	"energy_draw",
+];
+
+Deno.test("detail view groups cover exactly the 51 application columns", () => {
+	const covered = [];
+	for (const group of window.APPS_DETAIL_GROUPS) {
+		for (const [, field] of group.fields) {
+			covered.push(/** @type {string} */ (field));
+		}
+	}
+	if (covered.length !== DETAIL_COVERED_FIELDS.length) {
+		throw new Error(
+			`FAIL: APPS_DETAIL_GROUPS lists ${covered.length} fields, expected ${DETAIL_COVERED_FIELDS.length} (duplicates count as drift)`,
+		);
+	}
+	const { missing, extra } = diffNames(covered, DETAIL_COVERED_FIELDS);
+	if (missing.length > 0 || extra.length > 0) {
+		throw new Error(
+			`FAIL: the detail view drifted from full column coverage — missing: ${JSON.stringify(missing)}, extra: ${JSON.stringify(extra)}. The user must be able to see everything in the detail view.`,
+		);
+	}
+});
+
+Deno.test("detail pane: job_posting_url renders as a real anchor, created_at comes from the detail response, job_description_text shows", async () => {
+	resetAppsSlot();
+	const slot = JD.state.applications;
+	detailFetchBodyOverride = /** @type {unknown} */ ({
+		...APP_DETAIL_FIXTURE,
+		created_at: "2026-01-01",
+		job_posting_url: "https://example.com/job/123",
+		job_description_text: "SENTINEL_DESCRIPTION",
+	});
+
+	await openApplication("a1");
+
+	const readonlyEl = doc.getElementById("apps-detail-readonly");
+	if (!readonlyEl)
+		throw new Error("harness: #apps-detail-readonly missing from index.html");
+	if (slot.detail?.created_at !== "2026-01-01") {
+		throw new Error(
+			`FAIL: the detail response must carry created_at, got ${JSON.stringify(slot.detail?.created_at)}`,
+		);
+	}
+	if (!readonlyEl.textContent.includes("2026-01-01")) {
+		throw new Error(
+			`FAIL: the detail view must show created_at, got ${JSON.stringify(readonlyEl.textContent.slice(0, 200))}`,
+		);
+	}
+	if (!readonlyEl.textContent.includes("SENTINEL_DESCRIPTION")) {
+		throw new Error("FAIL: the detail view must show job_description_text");
+	}
+	const anchors = readonlyEl.querySelectorAll("a");
+	if (anchors.length !== 1) {
+		throw new Error(
+			`FAIL: exactly one anchor must render (job_posting_url), got ${anchors.length}`,
+		);
+	}
+	const link = /** @type {HTMLAnchorElement} */ (anchors[0]);
+	if (link.getAttribute("href") !== "https://example.com/job/123") {
+		throw new Error(
+			`FAIL: the posting-url anchor must carry the raw href, got ${JSON.stringify(link.getAttribute("href"))}`,
+		);
+	}
+	if (
+		link.getAttribute("target") !== "_blank" ||
+		link.getAttribute("rel") !== "noopener"
+	) {
+		throw new Error(
+			`FAIL: the posting-url anchor must open safely (target=_blank rel=noopener), got target=${JSON.stringify(link.getAttribute("target"))} rel=${JSON.stringify(link.getAttribute("rel"))}`,
+		);
+	}
+	if (link.textContent !== "https://example.com/job/123") {
+		throw new Error(
+			`FAIL: the anchor text must be the URL itself, got ${JSON.stringify(link.textContent)}`,
+		);
+	}
+});
+
+Deno.test("detail pane: a null job_posting_url renders the em-dash placeholder with no anchor", async () => {
+	resetAppsSlot();
+	detailFetchBodyOverride = /** @type {unknown} */ ({
+		...APP_DETAIL_FIXTURE,
+		job_posting_url: null,
+	});
+
+	await openApplication("a1");
+
+	const readonlyEl = doc.getElementById("apps-detail-readonly");
+	if (!readonlyEl)
+		throw new Error("harness: #apps-detail-readonly missing from index.html");
+	if (readonlyEl.querySelectorAll("a").length !== 0) {
+		throw new Error("FAIL: a null posting URL must not render an anchor");
+	}
+	if (!readonlyEl.textContent.includes("—")) {
+		throw new Error(
+			"FAIL: a null posting URL must render as the em-dash placeholder",
+		);
+	}
+});
+
+Deno.test("edit form: display-only controls fill from the record and keep a fresh form clean", () => {
+	resetAppsSlot();
+	const slot = JD.state.applications;
+	slot.detail = {
+		...APP_DETAIL_FIXTURE,
+		created_at: "2021-02-01",
+		nudge_count: 0,
+		// Synthetic pin: the trailing newline is deliberate, to exercise the display-trim path.
+		activity_log: "[2026-12-01] called recruiter\n",
+	};
+	slot.selectedId = "a1";
+	openDetailEdit();
+
+	const form = /** @type {HTMLFormElement | null} */ (
+		doc.getElementById("apps-detail-edit-form")
+	);
+	if (!form)
+		throw new Error("harness: #apps-detail-edit-form missing from index.html");
+	/** @type {Record<string, HTMLInputElement | HTMLTextAreaElement | null>} */
+	const controls = {};
+	const fillChecked = [
+		...UPDATE_DISPLAY_ONLY_FIELDS,
+		"created_at",
+		"nudge_count",
+		"date_last_nudge",
+	];
+	for (const name of fillChecked) {
+		controls[name] =
+			/** @type {HTMLInputElement | HTMLTextAreaElement | null} */ (
+				form.elements.namedItem(name)
+			);
+	}
+	if (controls.id?.value !== "a1") {
+		throw new Error(
+			`FAIL: the ID display must show the record id, got ${JSON.stringify(controls.id?.value)}`,
+		);
+	}
+	if (controls.revision?.value !== "7") {
+		throw new Error(
+			`FAIL: the Revision display must show the stored revision, got ${JSON.stringify(controls.revision?.value)}`,
+		);
+	}
+	if (controls.activity_log?.value !== "[2026-12-01] called recruiter") {
+		throw new Error(
+			`FAIL: the activity-log display must mirror the stored log minus trailing newlines, got ${JSON.stringify(controls.activity_log?.value)}`,
+		);
+	}
+	if (controls.created_at?.value !== "2021-02-01") {
+		throw new Error(
+			`FAIL: the created_at control must fill from the record, got ${JSON.stringify(controls.created_at?.value)}`,
+		);
+	}
+	if (controls.nudge_count?.value !== "0") {
+		throw new Error(
+			`FAIL: the nudge_count control must fill from the record, got ${JSON.stringify(controls.nudge_count?.value)}`,
+		);
+	}
+	if (controls.date_last_nudge?.value !== "") {
+		throw new Error(
+			`FAIL: a NULL date_last_nudge must open empty, got ${JSON.stringify(controls.date_last_nudge?.value)}`,
+		);
+	}
+	if (isAppsEditFormDirty()) {
+		throw new Error(
+			"FAIL: a freshly opened edit form must be clean - the new controls fill from the record and must not fake dirtiness",
+		);
 	}
 });
 
@@ -563,7 +821,7 @@ Deno.test("handleAppsSave: activity_note is append-only - opens empty, sent trim
 	const slot = JD.state.applications;
 	slot.selectedId = "a1";
 	slot.detailStatus = "done";
-	slot.detail = /** @type {ApplicationListItem} */ (
+	slot.detail = /** @type {Application} */ (
 		/** @type {unknown} */ ({
 			...APP_DETAIL_FIXTURE,
 			activity_log: "[2026-12-01] called recruiter",

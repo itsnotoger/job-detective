@@ -59,11 +59,12 @@
 .apps-grid-row > * {
 	display: flex;
 	align-items: center;
-	padding: var(--jd-sp-xs) var(--jd-sp-sm);
+	padding: 1px var(--jd-sp-sm);
 	min-width: 0;
 	white-space: nowrap;
 	overflow: hidden;
-	border: 1px solid var(--jd-gray-200);
+	border-left: 1px solid var(--jd-gray-100);
+	border-right: 1px solid var(--jd-gray-100);
 }
 
 .apps-cell-clip {
@@ -73,17 +74,16 @@
 	white-space: nowrap;
 }
 
-.apps-grid-row + .apps-grid-row {
-	margin-top: -1px;
-}
-
 .apps-grid-row > * + * {
 	border-left-width: 0;
 }
 
+/* Row separators live on the row itself: the adjacent-row selector
+   (.apps-grid-row + .apps-grid-row) stops matching once expand rows interleave. */
 .apps-grid-row:not(.apps-grid-head) {
 	background: var(--jd-gray-25);
 	cursor: pointer;
+	border-bottom: 1px solid var(--jd-gray-100);
 }
 
 .apps-grid-row:not(.apps-grid-head):hover {
@@ -240,13 +240,13 @@
 .apps-expand-detail {
 	grid-column: 1 / -1;
 	padding: var(--jd-sp-xs) var(--jd-sp-sm);
-	border: 1px solid var(--jd-gray-200);
+	border-left: 1px solid var(--jd-gray-100);
+	border-right: 1px solid var(--jd-gray-100);
+	border-bottom: 1px solid var(--jd-gray-100);
 	background: var(--jd-gray-50);
 	white-space: normal;
 	overflow: visible;
 	text-overflow: clip;
-	margin-top: -1px;
-	margin-bottom: -1px;
 }
 
 .apps-detail-readonly {
@@ -303,6 +303,11 @@
 
 .apps-field-group label textarea {
 	resize: vertical;
+}
+
+/* Unbounded by design, unlike the composer's 50vh cap: page-level scroll is this view's standing overflow handling. */
+.apps-field-group label textarea[name="activity_log"] {
+	field-sizing: content;
 }
 
 .req {
