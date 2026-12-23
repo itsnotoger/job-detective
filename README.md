@@ -22,7 +22,7 @@ It is built privacy-first, you own the data. When you self-host, no data leaves 
 
 ## 🛠 Beta Overview
 
-This app is now in open **beta release**. 
+This app is now in open **alpha release**. 
 At the moment only the "developer" flow is supported, meaning you need to at least install `rust` to use this. 
 You also need to bring your own AI. Any local or cloud AI with anthropic-compatible or openai-compatible endpoint can be plugged in.
 Mobile layout for the web interface is not yet supported. 
